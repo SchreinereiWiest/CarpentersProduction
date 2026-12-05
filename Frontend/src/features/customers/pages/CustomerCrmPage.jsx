@@ -4,6 +4,8 @@ import SideBar from "../../../shared/components/sideBar.jsx";
 import PaperlessDocumentViewer from "../../../shared/components/PaperlessDocumentViewer.jsx";
 import { getS3FileUrl } from "../../../shared/cache/project-asset-cache.js";
 import { formatGermanDate } from "../../../shared/utils/date.js";
+import useCompanySettings from "../../../shared/hooks/useCompanySettings.js";
+import { resolveProjectWorkflowStage } from "../../../shared/settings/company-settings.js";
 import { AppointmentForm, CommunicationForm } from "../crm/CustomerCrmForms.jsx";
 import {
   createCustomerAppointment,
@@ -150,6 +152,7 @@ const CommunicationTimeline = ({ communications, busy, onRemove, onSavePhoneNote
 
 export default function CustomerCrmPage() {
   const { userid } = useParams();
+  const { settings } = useCompanySettings();
   const [crm, setCrm] = useState(null);
   const [form, setForm] = useState(null);
   const [viewingPaperless, setViewingPaperless] = useState(null);
@@ -397,7 +400,7 @@ export default function CustomerCrmPage() {
                       {projects.length === 0 && <div className="md:col-span-2"><EmptyState>Keine Projekte zugeordnet.</EmptyState></div>}
                       {projects.map(project => (
                         <Link key={project.id} to={`/Projects/${project.id}`} className="rounded-lg border border-slate-700 bg-slate-800/60 p-4 transition hover:border-slate-600 hover:bg-slate-800">
-                          <div className="flex items-start justify-between gap-3"><h3 className="font-medium">{project.title}</h3><StatusBadge value={project.status} label={project.status} /></div>
+                          <div className="flex items-start justify-between gap-3"><h3 className="font-medium">{project.title}</h3><StatusBadge value="planned" label={resolveProjectWorkflowStage(settings.management.workflowStates, project.managementStage?.stageId)?.label ?? "—"} /></div>
                           <p className="mt-2 line-clamp-2 text-sm text-slate-400">{project.description || "Keine Projektbeschreibung"}</p>
                           <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-500">
                             <span>Start: {formatGermanDate(project.startDate)}</span>

@@ -29,8 +29,15 @@ export const authorizeProject = (parameter = "id") => async (req, res, next) => 
     next();
 };
 
-export const authorizeProjectBody = (field = "projectId") => async (req, res, next) => {
-    req.params.authorizationProjectId = req.body[field];
+export const authorizeProjectBody = (field = "projectId", { optional = false } = {}) => async (req, res, next) => {
+    const projectId = req.body?.[field];
+    if (projectId == null || projectId === "") {
+        return optional ? next() : missing(res, "Project");
+    }
+    if (typeof projectId !== "string") {
+        return res.status(400).json({ message: "Ungültiges Projekt." });
+    }
+    req.params.authorizationProjectId = projectId;
     return authorizeProject("authorizationProjectId")(req, res, next);
 };
 

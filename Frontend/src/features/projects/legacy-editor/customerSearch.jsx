@@ -4,7 +4,8 @@ import axios from "axios";
 export default function CustomerSearch({
 
     selectedCustomer,
-    setSelectedCustomer
+    setSelectedCustomer,
+    onCreateCustomer
 
 }) {
 
@@ -86,7 +87,7 @@ export default function CustomerSearch({
 
                             {
 
-                                selectedCustomer.company ||
+                                selectedCustomer.companyName || selectedCustomer.company ||
 
                                 `${selectedCustomer.firstName} ${selectedCustomer.lastName}`
 
@@ -152,6 +153,16 @@ export default function CustomerSearch({
                                         "   
 
                     />
+
+                    {onCreateCustomer && (
+                        <button
+                            type="button"
+                            onClick={onCreateCustomer}
+                            className="mt-2 rounded-md border border-blue-800 px-3 py-2 text-sm text-blue-300 hover:bg-blue-950"
+                        >
+                            + Neuen Kunden erstellen
+                        </button>
+                    )}
 
                     {
 

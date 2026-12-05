@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import CustomerSearch from "../legacy-editor/customerSearch.jsx";
+import ImportCustomerDialog from "./ImportCustomerDialog.jsx";
 import { downloadFile, uploadJSONFile } from "../../../shared/api/file-api.js";
 import { getGlobalFile } from "../../../shared/cache/global-cache.js";
 import { uploadProjectFile } from "../../../shared/cache/project-cache.js";
@@ -81,6 +82,7 @@ function materialOptionLabel(material) {
 export default function ProjectImportDialog({
   open,
   fixedCustomer = null,
+  canCreateCustomer = false,
   onClose,
   onImported
 }) {
@@ -97,6 +99,7 @@ export default function ProjectImportDialog({
   const [materialsLoading, setMaterialsLoading] = useState(false);
   const [materialError, setMaterialError] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [title, setTitle] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -120,6 +123,7 @@ export default function ProjectImportDialog({
     setMaterialsLoading(false);
     setMaterialError("");
     setSelectedCustomer(null);
+    setCreatingCustomer(false);
     setTitle("");
     setAnalyzing(false);
     setBusy(false);
@@ -137,6 +141,8 @@ export default function ProjectImportDialog({
   if (!open) return null;
 
   const isCpImport = extensionOf(file) === "cpimport";
+  const isProjectArchive = extensionOf(file) === "cproject";
+  const customer = fixedCustomer || selectedCustomer;
 
   const close = () => {
     if (!busy) {
@@ -226,14 +232,13 @@ export default function ProjectImportDialog({
   const importProjectArchive = async () => {
     const formData = new FormData();
     formData.append("projectFile", file);
-    if (fixedCustomer?.id) formData.append("customerId", fixedCustomer.id);
+    if (customer?.id) formData.append("customerId", customer.id);
     const { data } = await axios.post("/api/projects/import", formData);
     return data.projectId;
   };
 
   const importCpProject = async () => {
     if (!inspection) throw new Error("Das cpimport-Paket wurde noch nicht analysiert.");
-    const customer = fixedCustomer || selectedCustomer;
     if (!customer?.id) throw new Error("Bitte wähle einen Kunden aus.");
     if (!title.trim()) throw new Error("Bitte gib einen Projektnamen ein.");
 
@@ -486,9 +491,9 @@ export default function ProjectImportDialog({
             </p>
           )}
 
-          {isCpImport && inspection && (
-            <div className="mt-6 space-y-7">
-              <section className="grid gap-4 lg:grid-cols-2">
+          {(isProjectArchive || (isCpImport && inspection)) && (
+            <section className="mt-6 grid gap-4 lg:grid-cols-2">
+              {isCpImport && (
                 <label className="block">
                   <span className="mb-2 block text-sm font-medium text-gray-300">
                     Projektname
@@ -500,24 +505,32 @@ export default function ProjectImportDialog({
                     className="w-full rounded-lg border border-gray-600 bg-gray-900 px-4 py-3 text-white outline-none focus:border-blue-500"
                   />
                 </label>
-                <div>
-                  <span className="mb-2 block text-sm font-medium text-gray-300">
-                    Kunde
-                  </span>
-                  {fixedCustomer ? (
-                    <div className="rounded-lg border border-gray-600 bg-gray-900 px-4 py-3">
-                      {fixedCustomer.companyName ||
-                        `${fixedCustomer.firstName || ""} ${fixedCustomer.lastName || ""}`.trim()}
-                    </div>
-                  ) : (
-                    <CustomerSearch
-                      selectedCustomer={selectedCustomer}
-                      setSelectedCustomer={setSelectedCustomer}
-                    />
-                  )}
-                </div>
-              </section>
+              )}
+              <div>
+                <span className="mb-2 block text-sm font-medium text-gray-300">
+                  Kunde
+                </span>
+                {fixedCustomer ? (
+                  <div className="rounded-lg border border-gray-600 bg-gray-900 px-4 py-3">
+                    {fixedCustomer.companyName ||
+                      `${fixedCustomer.firstName || ""} ${fixedCustomer.lastName || ""}`.trim()}
+                  </div>
+                ) : (
+                  <CustomerSearch
+                    selectedCustomer={selectedCustomer}
+                    setSelectedCustomer={setSelectedCustomer}
+                    onCreateCustomer={canCreateCustomer && !busy ? () => setCreatingCustomer(true) : undefined}
+                  />
+                )}
+                {isProjectArchive && !customer && (
+                  <p className="text-xs text-gray-400">Ohne Auswahl wird der Kunde aus dem Projektarchiv übernommen.</p>
+                )}
+              </div>
+            </section>
+          )}
 
+          {isCpImport && inspection && (
+            <div className="mt-6 space-y-7">
               <div className="flex flex-wrap gap-2 text-sm">
                 <span className="rounded-full bg-gray-700 px-3 py-1.5">
                   {inspection.cabinets.length} Cabinets
@@ -722,6 +735,15 @@ export default function ProjectImportDialog({
           </button>
         </div>
       </form>
+      {creatingCustomer && (
+        <ImportCustomerDialog
+          onClose={() => setCreatingCustomer(false)}
+          onCreated={customer => {
+            setSelectedCustomer(customer);
+            setCreatingCustomer(false);
+          }}
+        />
+      )}
     </div>
   );
 }

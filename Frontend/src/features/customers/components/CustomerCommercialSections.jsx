@@ -3,11 +3,14 @@ import { Link, useNavigate } from "react-router";
 
 import { createCommission } from "../../commercial/commercialApi.js";
 import { formatGermanDate } from "../../../shared/utils/date.js";
+import useCompanySettings from "../../../shared/hooks/useCompanySettings.js";
+import { resolveProjectWorkflowStage } from "../../../shared/settings/company-settings.js";
 
 const documentLabel = type => type === "invoice" ? "Rechnung" : "Angebot";
 
 export function CustomerProjectsList({ projects, commissions, selectionMode, selectedProjectIds, onToggleProject, onOpenDocument, onRemoveCommission }) {
   const navigate = useNavigate();
+  const { settings } = useCompanySettings();
   const grouped = useMemo(() => {
     const byCommission = new Map(commissions.map(commission => [commission.id, { ...commission, projects: [] }]));
     const standalone = [];
@@ -25,7 +28,7 @@ export function CustomerProjectsList({ projects, commissions, selectionMode, sel
       <tr key={project.id} onClick={() => selectionMode ? onToggleProject(project.id) : navigate(`/Projects/${project.id}`)} className={`cursor-pointer border-t border-slate-700 transition ${selectionMode ? selected ? "bg-blue-950/70 ring-1 ring-inset ring-blue-500" : "bg-slate-700/45 text-slate-300 hover:bg-slate-700/70" : "bg-gray-800 hover:bg-slate-700"}`}>
         <td data-label="Projekt" className={`px-5 py-4 ${nested ? "sm:pl-10" : ""}`}><div className="flex items-center gap-3">{selectionMode && <input aria-label={`${project.title} auswählen`} type="checkbox" tabIndex="-1" checked={selected} readOnly className="h-4 w-4 shrink-0" />}<div className="min-w-0"><p className="truncate font-medium">{project.title}</p><p className="mt-1 truncate text-xs text-slate-500">{project.description || project.projectNumber || "Keine Beschreibung"}</p></div></div></td>
         <td data-label="Start" className="px-5 py-4 text-sm text-slate-300">{formatGermanDate(project.startDate)}</td>
-        <td data-label="Status" className="px-5 py-4"><span className={`rounded-full px-2 py-1 text-xs font-medium ${project.status === "active" ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>{project.status}</span></td>
+        <td data-label="Status" className="px-5 py-4"><span className="rounded-full bg-sky-500/15 px-2 py-1 text-xs font-medium text-sky-300">{resolveProjectWorkflowStage(settings.management.workflowStates, project.managementStage?.stageId)?.label ?? "—"}</span></td>
         <td data-label="Aktionen" className="px-5 py-4 text-right">{!selectionMode && <button type="button" onClick={event => { event.stopPropagation(); onOpenDocument({ type: "project", id: project.id, label: project.title }); }} className="rounded-lg border border-emerald-800 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-950">Beleg</button>}</td>
       </tr>
     );

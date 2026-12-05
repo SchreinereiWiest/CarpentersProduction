@@ -401,6 +401,7 @@ export function useEmployeeCalendar(companySettings) {
 
         assigningEntryId,
         assignmentMessage,
+        setAssignmentMessage,
 
         editingSlot,
         setEditingSlot,

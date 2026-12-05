@@ -470,6 +470,10 @@ export function getWorkTypeLabel(workTypes, workType, customWorkType) {
     return workTypes.find(type => type.id === workType)?.label ?? workType;
 }
 
+export function resolveProjectWorkflowStage(stages, stageId) {
+    return stages.find(stage => stage.id === stageId) ?? stages[0];
+}
+
 export async function loadCompanySettings() {
     const data = await getGlobalFile({
         file: "settings-company.json",

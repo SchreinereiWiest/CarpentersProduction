@@ -1,4 +1,12 @@
 const PROJECT_STATUSES = new Set(["active", "inactive", "archive"]);
+export const PROJECT_START_STAGES = new Set(["approval", "production", "installation"]);
+
+export function initializeProjectStartDate(db, projectId, startDate) {
+  return db.project.updateMany({
+    where: { id: projectId, startDate: null },
+    data: { startDate }
+  });
+}
 
 export function newProjectData(body, userId) {
   return {

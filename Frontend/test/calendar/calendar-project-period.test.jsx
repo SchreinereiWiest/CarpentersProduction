@@ -48,4 +48,33 @@ describe("Projektzeitraum im Kalender", () => {
       allDay: true
     }));
   });
+
+  it("übernimmt beim Klick in der Wochenansicht die Stunde in einen Einzeltermin", async () => {
+    render(<MemoryRouter initialEntries={["/Calendar?view=week&date=2026-03-02"]}><CalendarPage /></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole("button", { name: /05\.03.*um 14:00/ }));
+    expect(screen.getByLabelText("Startdatum")).toHaveValue("2026-03-05");
+    expect(screen.getByLabelText("Startzeit")).toHaveValue("14:00");
+    expect(screen.getByLabelText("Endzeit")).toHaveValue("15:00");
+    expect(screen.getByRole("checkbox", { name: /Ganztägig/ })).not.toBeChecked();
+  });
+
+  it("übernimmt in der Monatsansicht den Tag per Einzelklick und öffnet ihn per Doppelklick", async () => {
+    render(<MemoryRouter initialEntries={["/Calendar?view=month&date=2026-03-01"]}><CalendarPage /></MemoryRouter>);
+
+    const firstDay = await screen.findByRole("button", { name: /05\.03.*für neuen Termin/ });
+    fireEvent.click(firstDay, { detail: 1 });
+    expect(await screen.findByLabelText("Startdatum")).toHaveValue("2026-03-05");
+
+    const nextDay = screen.getByRole("button", { name: /07\.03.*für neuen Termin/ });
+    fireEvent.click(nextDay, { detail: 1 });
+    fireEvent.click(nextDay, { detail: 2 });
+    fireEvent.doubleClick(nextDay, { detail: 2 });
+    expect(await screen.findByRole("button", { name: /07\.03.*um 23:00/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /07\.03.*um 23:00/ }));
+    expect(screen.getByLabelText("Startdatum")).toHaveValue("2026-03-07");
+    expect(screen.getByLabelText("Startzeit")).toHaveValue("23:00");
+    expect(screen.getByLabelText("Enddatum")).toHaveValue("2026-03-08");
+  });
 });

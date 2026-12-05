@@ -13,7 +13,7 @@ export function loadTimeEntries(db, year) {
   const start = new Date(new Date(`${year - 1}-01-01T00:00:00Z`).getTime() - 86400000);
   const end = new Date(`${year + 2}-01-01T00:00:00Z`);
   return db.timeEntry.findMany({
-    where: { startedAt: { gte: start, lt: end }, endedAt: { not: null }, duration: { gt: 0 } },
+    where: { projectId: { not: null }, startedAt: { gte: start, lt: end }, endedAt: { not: null }, duration: { gt: 0 } },
     select: TIME_ENTRY_SELECT,
   });
 }

@@ -39,6 +39,8 @@ export default function EditTimeModal({
 
     const blockStart = block?.start ?? "07:00";
     const blockEnd = block?.end ?? "09:00";
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState("");
 
     const [entry, setEntry] = useState(() => {
         let startTime = blockStart;
@@ -83,6 +85,27 @@ export default function EditTimeModal({
 
     const remaining = Math.max(0, calculateOffset(entry.start, blockEnd) || 0);
 
+    const save = async () => {
+        setSaving(true);
+        setError("");
+        try {
+            await onSave({
+                ...entry,
+                position: slot.position,
+                id: slot.id,
+                offset: calculateOffset(blockStart, entry.start),
+                customWorkType: entry.workType === CUSTOM_WORK_TYPE_ID ? entry.customWorkType.trim() : null,
+                color: "#10B981",
+                manual: true,
+                date: slot.date
+            }, mode, Cal);
+        } catch (saveError) {
+            setError(saveError.response?.data?.message || "Die Zeit konnte nicht verbucht werden.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
     return (
 
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
@@ -123,8 +146,12 @@ export default function EditTimeModal({
                         >
 
                             <option value="">
-                                Projekt auswählen
+                                Ohne Projekt (unproduktiv)
                             </option>
+
+                            {entry.projectId && !projects.some(project => project.id === entry.projectId) && (
+                                <option value={entry.projectId}>Bisheriges Projekt</option>
+                            )}
 
                             {projects.map(project => (
 
@@ -341,11 +368,14 @@ export default function EditTimeModal({
 
                 </div>
 
+                {error && <p className="mt-4 text-sm text-red-300" role="alert">{error}</p>}
+
                 <div className="mt-8 flex justify-between">
 
                     <button
 
                         onClick={() => onDelete(slot)}
+                        disabled={saving}
 
                         className="rounded-lg bg-red-600 px-5 py-2"
 
@@ -360,6 +390,7 @@ export default function EditTimeModal({
                         <button
 
                             onClick={onClose}
+                            disabled={saving}
 
                             className="rounded-lg bg-gray-700 px-5 py-2"
 
@@ -371,53 +402,10 @@ export default function EditTimeModal({
 
                         <button
 
-                            onClick={() =>
-
-                                onSave({
-
-                                    position: {
-
-                                        day: slot.position.day,
-
-                                        block: slot.position.block,
-
-                                    },
-
-                                    id: slot.id,
-
-                                    offset: calculateOffset(
-                                        blockStart,
-                                        entry.start
-                                    ),
-
-                                    duration: entry.duration,
-
-                                    projectId: entry.projectId,
-
-                                    workType: entry.workType,
-
-                                    customWorkType: entry.workType === CUSTOM_WORK_TYPE_ID
-                                        ? entry.customWorkType.trim()
-                                        : null,
-
-                                    timeEntryId: entry.timeEntryId,
-
-                                    color: "#10B981",
-
-                                    manual: true,
-
-                                    start: entry.start,
-
-                                    end: entry.end,
-
-                                    date: slot.date,
-
-                                }, mode, Cal)
-
-                            }
+                            onClick={save}
 
                             disabled={
-                                !entry.projectId ||
+                                saving ||
                                 !entry.workType ||
                                 !entry.start ||
                                 !entry.end ||
@@ -430,7 +418,7 @@ export default function EditTimeModal({
 
                         >
 
-                            Speichern
+                            {saving ? "Wird gespeichert …" : "Speichern"}
 
                         </button>
 

@@ -37,13 +37,15 @@ export default function CalendarPage() {
     return ["day", "week", "month"].includes(requested) ? requested : "week";
   });
   const [focusDate, setFocusDate] = useState(() => {
-    const requested = new Date(searchParams.get("date") || "");
+    const value = searchParams.get("date") || "";
+    const requested = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
     return Number.isNaN(requested.getTime()) ? new Date() : requested;
   });
   const [events, setEvents] = useState([]);
   const [projects, setProjects] = useState([]);
   const [filters, setFilters] = useState(initialFilters);
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [draftSlot, setDraftSlot] = useState(null);
   const [selectionStart, setSelectionStart] = useState(null);
   const [panelOpen, setPanelOpen] = useState(() => !projectPeriod && typeof window !== "undefined" && window.innerWidth >= 1280);
   const [loadedRange, setLoadedRange] = useState("");
@@ -113,10 +115,15 @@ export default function CalendarPage() {
     setPanelOpen(true);
   };
 
-  const createAt = date => {
-    setFocusDate(new Date(date));
+  const createAt = (date, allDay) => {
+    setDraftSlot({ date, allDay });
     setSelectedEvent(null);
     setPanelOpen(true);
+  };
+
+  const openDay = date => {
+    setFocusDate(date);
+    setView("day");
   };
 
   const save = async payload => {
@@ -225,7 +232,7 @@ export default function CalendarPage() {
             ) : view === "week" ? (
               <WeekView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} />
             ) : (
-              <MonthView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} periodSelection={projectPeriod ? { start: selectionStart, end: selectionEnd } : null} onSelectDay={projectPeriod ? selectProjectPeriodDay : null} />
+              <MonthView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} onOpenDay={openDay} periodSelection={projectPeriod ? { start: selectionStart, end: selectionEnd } : null} onSelectDay={projectPeriod ? selectProjectPeriodDay : null} />
             )}
           </div>
         </section>
@@ -243,16 +250,17 @@ export default function CalendarPage() {
               </div>
 
               <CalendarEventForm
-                key={`${selectedEvent?.id ?? "new"}:${selectedEvent?.updatedAt ?? focusDate.toISOString()}`}
+                key={selectedEvent ? `${selectedEvent.id}:${selectedEvent.updatedAt}` : `new:${(draftSlot?.date ?? focusDate).toISOString()}:${draftSlot?.allDay}`}
                 event={selectedEvent}
-                focusDate={focusDate}
+                focusDate={draftSlot?.date ?? focusDate}
+                draftAllDay={draftSlot?.allDay}
                 projects={projects}
                 admin={admin}
                 readOnly={eventReadOnly}
                 saving={saving}
                 onSave={save}
                 onDelete={remove}
-                onNew={() => setSelectedEvent(null)}
+                onNew={() => createAt(focusDate)}
               />
 
               <div className="my-6 border-t border-slate-700" />

@@ -4,8 +4,10 @@ import prisma, { systemPrisma } from "../../../infrastructure/database/prisma.js
 import { getTenantId } from "../../../infrastructure/database/tenant-context.js";
 import { requestYear } from "../services/http.js";
 import { write } from "../services/persistence.js";
+import { READ_OPTIONS } from "../services/defaults/persistence.defaults.js";
 import { invalid, number, textValue, uuid, yearValue } from "../services/validation/values.js";
 import { presentWorkAssignment, removeWorkAssignments, upsertWorkAssignment, WORK_ASSIGNMENT_KIND, workAssignmentPeopleInclude } from "../../assignments/work-assignment.service.js";
+import { initializeProjectStartDate, PROJECT_START_STAGES } from "../../projects/project.logic.js";
 
 const goalInclude = { checkpoints: { orderBy: [{ date: "asc" }, { createdAt: "asc" }] } };
 
@@ -60,9 +62,10 @@ async function assertEmployee(userId) {
 /** Liefert den gesamten Management-Arbeitsbereich ohne alte Buchungsdaten. */
 export async function getManagementWorkspace(req, res) {
   const year = requestYear(req);
-  const yearStart = new Date(`${year}-01-01T00:00:00.000Z`);
-  const nextYearStart = new Date(`${year + 1}-01-01T00:00:00.000Z`);
-  const [memberships, projects, assignments, workAssignments, projectStages, projectSchedules, employeeProfiles, timeRows, vacationEvents, goals, goalYearRows, period] = await Promise.all([
+  // Am Jahreswechsel gilt in Berlin MEZ.
+  const yearStart = new Date(`${year}-01-01T00:00:00+01:00`);
+  const nextYearStart = new Date(`${year + 1}-01-01T00:00:00+01:00`);
+  const [memberships, projects, assignments, workAssignments, projectStages, projectSchedules, employeeProfiles, timeSummary, vacationEvents, goals, goalYearRows, period] = await Promise.all([
     systemPrisma.tenantMembership.findMany({
       where: { tenantId: req.tenant.id, user: { deletedAt: null } },
       include: { user: { select: { id: true, firstName: true, lastName: true, login: true, email: true, isActive: true } } },
@@ -94,17 +97,26 @@ export async function getManagementWorkspace(req, res) {
       orderBy: [{ plannedStart: "asc" }, { plannedEnd: "asc" }]
     }),
     prisma.managementEmployeeProfile.findMany({ where: { year } }),
-    prisma.timeEntry.groupBy({
-      by: ["userId", "workType", "customWorkType"],
-      where: {
-        userId: { not: null }, duration: { gt: 0 },
-        OR: [
-          { startedAt: { gte: yearStart, lt: nextYearStart } },
-          { startedAt: null, createdAt: { gte: yearStart, lt: nextYearStart } }
-        ]
-      },
-      _sum: { duration: true }
-    }),
+    prisma.$transaction(async db => {
+      const groups = await Promise.all([true, false].map(async hasProject => {
+        const timeRows = await db.timeEntry.groupBy({
+          by: ["userId", "workType", "customWorkType"],
+          where: {
+            projectId: hasProject ? { not: null } : null,
+            userId: { not: null }, duration: { gt: 0 },
+            OR: [
+              { startedAt: { gte: yearStart, lt: nextYearStart } },
+              { startedAt: null, createdAt: { gte: yearStart, lt: nextYearStart } }
+            ]
+          },
+          _sum: { duration: true }
+        });
+        return timeRows.map(({ userId, workType, customWorkType, _sum }) => ({
+          userId, workType, customWorkType, hasProject, minutes: _sum.duration || 0
+        }));
+      }));
+      return groups.flat();
+    }, READ_OPTIONS),
     prisma.calendarEvent.findMany({
       where: { type: { in: ["vacation", "company-closed"] }, startAt: { lt: nextYearStart }, endAt: { gt: yearStart } },
       select: { id: true, ownerUserId: true, type: true, title: true, startAt: true, endAt: true, allDay: true },
@@ -137,12 +149,7 @@ export async function getManagementWorkspace(req, res) {
       vacationDays: Number(item.vacationDays),
       annualSalary: Number(item.annualSalary)
     })),
-    timeSummary: timeRows.map(item => ({
-      userId: item.userId,
-      workType: item.workType,
-      customWorkType: item.customWorkType,
-      minutes: item._sum.duration || 0
-    })),
+    timeSummary,
     vacationEvents,
     goals: goals.map(presentGoal),
     goalYears: goalYearRows.map(item => item.year),
@@ -348,11 +355,15 @@ export async function saveProjectStage(req, res) {
   const position = Math.max(0, Math.min(100000, Math.round(Number(req.body?.position) || 0)));
   const result = await write(req, "project-stage.save", async db => {
     await assertProject(db, projectId);
-    return db.managementProjectStage.upsert({
+    const stage = await db.managementProjectStage.upsert({
       where: { tenantId_projectId: { tenantId: getTenantId(), projectId } },
       create: { projectId, stageId, position },
       update: { stageId, position }
     });
+    if (PROJECT_START_STAGES.has(stageId)) {
+      await initializeProjectStartDate(db, projectId, stage.updatedAt);
+    }
+    return stage;
   });
   res.json(result);
 }

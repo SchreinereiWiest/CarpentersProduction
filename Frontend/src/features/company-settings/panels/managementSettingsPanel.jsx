@@ -95,7 +95,7 @@ export default function ManagementSettingsPanel() {
 
       <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
         <div className="flex items-start justify-between gap-4">
-          <div><h2 className="font-semibold">Projektstatus im Management</h2><p className="mt-1 text-sm text-gray-400">Die Reihenfolge entspricht den Spalten von links nach rechts. Der allgemeine Projektstatus bleibt davon getrennt.</p></div>
+          <div><h2 className="font-semibold">Projektstatus im Management</h2><p className="mt-1 text-sm text-gray-400">Neue Projekte erscheinen in der ersten Spalte. Die Spaltennamen werden auch in der Projektübersicht angezeigt.</p></div>
           <button type="button" onClick={() => add("workflowStates")} className="rounded-lg bg-blue-600 px-4 py-2 text-sm">Status hinzufügen</button>
         </div>
         <div className="mt-4 space-y-2">

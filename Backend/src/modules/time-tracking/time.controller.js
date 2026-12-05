@@ -249,17 +249,9 @@ export const newTime = async (req, res) => {
 
             data: {
 
-                project: {
-                    connect: {
-                        id: req.params.id
-                    }
-                },
+                projectId: req.authorizedProject?.id ?? null,
 
-                user: {
-                    connect: {
-                        id: await requestedUserId(req)
-                    }
-                },
+                userId: await requestedUserId(req),
 
                 workType: req.body.workType,
 
@@ -469,7 +461,7 @@ export const updateTimeEntry = async (req, res) => {
         const entry = await prisma.timeEntry.update({
             where: { id: req.params.id },
             data: {
-                projectId: req.body.projectId,
+                projectId: req.body.projectId === undefined ? undefined : (req.authorizedProject?.id ?? null),
                 workType: req.body.workType,
                 customWorkType: req.body.customWorkType?.trim() || null,
                 ...timing

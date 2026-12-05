@@ -16,7 +16,9 @@ import {
     getProjectDocumentCalculationSource,
     isCalculationSource
 } from "../../../../Engine/src/contracts/project/calculation-source.js";
-import { newProjectData, projectUpdateData } from "./project.logic.js";
+import { initializeProjectStartDate, newProjectData, projectUpdateData } from "./project.logic.js";
+
+const managementStage = { select: { stageId: true } };
 
 export const newProject = async (req, res) => {
 
@@ -56,10 +58,7 @@ export const updateProject = async (req, res) => {
             const data = projectUpdateData(current, req.body);
             if (data.startDate) {
                 const { startDate, ...projectData } = data;
-                await transaction.project.updateMany({
-                    where: { id: current.id, startDate: null },
-                    data: { startDate }
-                });
+                await initializeProjectStartDate(transaction, current.id, startDate);
                 return transaction.project.update({
                     where: { id: current.id },
                     data: projectData
@@ -246,6 +245,7 @@ export const getAllProjectsID = async (req, res) => {
         ],
 
         include: {
+          managementStage,
           commission: { select: { id: true, title: true, commissionNumber: true } }
         }
       });
@@ -286,6 +286,7 @@ export const getAllProjects = async (req, res) => {
           },
         ],
         include : {
+            managementStage,
             customer: { select: { id: true, firstName: true, lastName: true, companyName: true } },
             commission: { select: { id: true, title: true, commissionNumber: true } }
         }
@@ -316,6 +317,7 @@ export const getProject = async (req, res) => {
     id: req.params.id,
   },
   include: {
+    managementStage,
     files: true,
     paperlessDocuments: {
       orderBy: { linkedAt: "desc" }
@@ -752,6 +754,7 @@ export const getOfflineProjects = async (req, res) => {
                 : { id: { in: requestedIds } })
         },
         include: {
+            managementStage,
             customer: {
                 include: {
                     addresses: { where: { deletedAt: null } }

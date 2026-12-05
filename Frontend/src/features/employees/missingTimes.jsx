@@ -120,7 +120,7 @@ export default function MissingTimes({
 
                                 <div className="font-semibold">
 
-                                    {entry.project?.title || entry.projectId}
+                                    {entry.project?.title || entry.projectId || "Ohne Projekt"}
 
                                 </div>
 

@@ -71,9 +71,8 @@ services:
       - CARPENTERS_PUBLIC_URL=${CARPENTERS_PUBLIC_URL:-http://10.10.100.52}
 
     volumes:
-      - ./Backend:/app
+      - ./Backend/src:/app/src
       - ./Engine:/Engine:ro
-      - /app/node_modules
 
     # Ermöglicht dem Backend-Container den Zugriff auf eine auf demselben
     # Linux-Host laufende Open-WebUI-Instanz (z. B. Port 3000).
@@ -139,9 +138,8 @@ services:
       - NODE_ENV=development
       - VALKEY_URL=redis://valkey:6379/0
     volumes:
-      - ./Backend:/app
+      - ./Backend/src:/app/src
       - ./Engine:/Engine:ro
-      - /app/node_modules
     depends_on:
       carpenters-valkey:
         condition: service_healthy

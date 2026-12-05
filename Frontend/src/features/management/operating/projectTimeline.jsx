@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { dateInBerlin } from "@Engine/management/utils/dates.mjs";
 import { useManagement } from "../hooks/useManagement.js";
 
 const CELL_WIDTH = 38;
@@ -15,6 +16,7 @@ const calendarTypes = [
   ["appointment", "Termin"]
 ];
 const key = value => String(value || "").slice(0, 10);
+const projectStartDay = project => project?.startDate ? dateInBerlin(project.startDate) : "";
 const localDate = value => new Date(`${key(value)}T12:00:00`);
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const addDays = (value, amount) => { const date = value instanceof Date ? new Date(value) : localDate(value); date.setDate(date.getDate() + amount); return date; };
@@ -94,7 +96,7 @@ export default function ProjectTimeline() {
   const selectedProject = workspace.projects.find(project => project.id === selectedProjectId);
   const rows = plans[selectedProjectId] || [];
   const initialBound = overviewBounds || bounds(rows);
-  const [viewStart, setViewStart] = useState(initialBound?.start || key(selectedProject?.startDate) || dateKey(new Date()));
+  const [viewStart, setViewStart] = useState(initialBound?.start || projectStartDay(selectedProject) || dateKey(new Date()));
   const [visibleCount, setVisibleCount] = useState(() => {
     if (!overviewBounds) return 90;
     const duration = distance(overviewBounds.start, overviewBounds.end) + 1;
@@ -118,7 +120,7 @@ export default function ProjectTimeline() {
     setSelectedProjectId(projectId);
     const project = workspace.projects.find(item => item.id === projectId);
     const projectRows = plans[projectId] || [];
-    setViewStart(bounds(projectRows)?.start || key(project?.startDate) || dateKey(new Date()));
+    setViewStart(bounds(projectRows)?.start || projectStartDay(project) || dateKey(new Date()));
     setDrawing(null);
   };
   const openEditor = projectId => {

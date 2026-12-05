@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { getWorkTypeLabel } from "../../../shared/settings/company-settings.js";
+import { dateInBerlin, today } from "@Engine/management/utils/dates.mjs";
+import { getWorkTypeLabel, resolveProjectWorkflowStage } from "../../../shared/settings/company-settings.js";
 import { useManagement } from "../hooks/useManagement.js";
 import { buildEmployeeMetrics } from "../utils/workforceMetrics.js";
 
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Berlin" });
 const plusDays = (value, days) => {
   const date = new Date(`${value}T12:00:00`);
   date.setDate(date.getDate() + days);
@@ -35,6 +35,7 @@ export default function ManagementOverview() {
     return groups;
   }, {}), [workspace.workAssignments]);
   const assignedProjectIds = new Set(workspace.assignments.map(item => item.projectId));
+  const stageByProject = new Map((workspace.projectStages || []).map(item => [item.projectId, item.stageId]));
   const activeEmployees = workspace.employees.filter(item => item.isActive);
   const profile = (workspace.employeeProfiles || []).find(item => item.userId === selectedEmployeeId);
   const profileKey = `${selectedEmployeeId}:${profile?.updatedAt || "new"}`;
@@ -66,7 +67,8 @@ export default function ManagementOverview() {
   };
   const openCalendarPlanning = (assignment, project, employee) => {
     const schedule = (workspace.projectSchedules || []).find(item => item.projectId === project.id);
-    const preliminaryStart = String(schedule?.plannedStart || project.startDate || today()).slice(0, 10);
+    const preliminaryStart = schedule?.plannedStart?.slice(0, 10)
+      || (project.startDate ? dateInBerlin(project.startDate) : today());
     const preliminaryEnd = String(schedule?.plannedEnd || project.installationDate || plusDays(preliminaryStart, 7)).slice(0, 10);
     navigate(`/Calendar?view=month&date=${preliminaryStart}`, { state: { projectPeriod: {
       assignmentId: assignment.id,
@@ -135,7 +137,7 @@ export default function ManagementOverview() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <Link to={`/Projects/${project.id}`} className="font-semibold text-blue-300 hover:underline">{project.title}</Link>
-                    <p className="mt-1 text-xs text-gray-500">{customerName(project.customer)} · Projektstatus {project.status}</p>
+                    <p className="mt-1 text-xs text-gray-500">{customerName(project.customer)} · {resolveProjectWorkflowStage(companySettings.management.workflowStates, stageByProject.get(project.id))?.label ?? "—"}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">{workAssignment?.status === "completed" && <span className="rounded-full bg-emerald-950 px-2.5 py-1 text-xs text-emerald-300">Abgeschlossen gemeldet</span>}{assignment.calendarEvent && <span className="rounded-full bg-green-950 px-2.5 py-1 text-xs text-green-300">{displayDate(assignment.calendarEvent.startAt)} – {displayInclusiveEnd(assignment.calendarEvent.endAt)}</span>}</div>
                 </div>
@@ -161,7 +163,7 @@ export default function ManagementOverview() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold">Mitarbeiterdaten {year}</h2>
-          <p className="mt-1 text-sm text-gray-400">Produktive Zeit, Jahreskapazität, Urlaub und Gehalt je Mitarbeiter getrennt auswerten.</p>
+          <p className="mt-1 text-sm text-gray-400">Arbeitszeit, Jahreskapazität, Urlaub und Gehalt je Mitarbeiter auswerten.</p>
         </div>
         <Field label="Mitarbeiter auswählen">
           <select value={selectedEmployeeId} onChange={event => setSelectedEmployeeId(event.target.value)} className={`${inputClass} min-w-64`}>
@@ -171,8 +173,10 @@ export default function ManagementOverview() {
       </div>
 
       {selectedEmployee && <div className="mt-5 space-y-5">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Metric label="Produktive Stunden" value={hours(metrics.productiveMinutes)} />
+          <Metric label="Unproduktive Stunden" value={hours(metrics.unproductiveMinutes)} />
+          <Metric label="Gebuchte Stunden gesamt" value={hours(metrics.productiveMinutes + metrics.unproductiveMinutes)} />
           <Metric label="Maximale Jahresarbeitszeit" value={hours(metrics.maximumMinutes)} />
           <Metric label="Nach erfasstem Urlaub verfügbar" value={hours(Math.max(0, metrics.maximumMinutes - metrics.vacationMinutes))} />
           <Metric label="Erfasstes Jahresgehalt" value={money.format(Number(profileDraft.annualSalary || 0))} />

@@ -85,6 +85,12 @@ pnpm exec prisma migrate dev --name BESCHREIBUNG
 
 Für eine bestehende Produktionsmigration ist statt `migrate dev` der kontrollierte Befehl `pnpm exec prisma migrate deploy` vorgesehen.
 
+Nach Änderungen am Prisma-Schema werden Backend und Kontaktverlauf-Worker in der Entwicklungsumgebung neu gebaut. Beide Container laden den zum Schema passenden Prisma-Client aus ihrem Image.
+
+```bash
+docker compose up -d --build --no-deps carpenters-backend contact-history-worker
+```
+
 ## CORS
 
 Die erlaubten Origins werden kommasepariert über `ALLOWED_ORIGINS` konfiguriert. Jeder Wert muss vollständig mit Schema und gegebenenfalls Port angegeben werden, beispielsweise `https://example.test`. Dieselbe Liste schützt CORS und mutierende Requests vor fremden Origins.

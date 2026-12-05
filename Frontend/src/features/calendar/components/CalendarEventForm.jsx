@@ -26,20 +26,25 @@ const personalTypes = [
   ["other", "Sonstiges"]
 ];
 
-const blankForm = ({ date, admin }) => ({
-  scope: admin ? "production" : "personal",
-  type: admin ? "project" : "appointment",
-  title: "",
-  description: "",
-  projectId: "",
-  allDay: admin,
-  isPrivate: false,
-  startDate: dateKey(date),
-  startTime: "08:00",
-  endDate: dateKey(date),
-  endTime: "09:00",
-  duration: 1
-});
+const blankForm = ({ date, admin, draftAllDay }) => {
+  const timedSlot = draftAllDay === false;
+  const end = new Date(date);
+  if (timedSlot) end.setHours(end.getHours() + 1);
+  return {
+    scope: admin ? "production" : "personal",
+    type: admin && !timedSlot ? "project" : "appointment",
+    title: "",
+    description: "",
+    projectId: "",
+    allDay: draftAllDay ?? admin,
+    isPrivate: false,
+    startDate: dateKey(date),
+    startTime: timedSlot ? timeKey(date) : "08:00",
+    endDate: dateKey(end),
+    endTime: timedSlot ? timeKey(end) : "09:00",
+    duration: 1
+  };
+};
 
 const eventForm = event => ({
   scope: event.scope,
@@ -59,6 +64,7 @@ const eventForm = event => ({
 export default function CalendarEventForm({
   event,
   focusDate,
+  draftAllDay,
   projects,
   admin,
   readOnly,
@@ -67,7 +73,7 @@ export default function CalendarEventForm({
   onDelete,
   onNew
 }) {
-  const [form, setForm] = useState(() => event ? eventForm(event) : blankForm({ date: focusDate, admin }));
+  const [form, setForm] = useState(() => event ? eventForm(event) : blankForm({ date: focusDate, admin, draftAllDay }));
   const [error, setError] = useState("");
 
   const typeOptions = form.scope === "production" ? productionTypes : personalTypes;

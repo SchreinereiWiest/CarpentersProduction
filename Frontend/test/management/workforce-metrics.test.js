@@ -21,7 +21,7 @@ describe("Mitarbeiter-Jahreswerte", () => {
     expect(vacationMinutesForYear(settings, [{ startAt: start, endAt: end, allDay: false }], 2026)).toBe(105);
   });
 
-  it("aggregates productive time separately for the selected employee", () => {
+  it("summiert produktive und projektfreie Zeiten für den ausgewählten Mitarbeiter", () => {
     const metrics = buildEmployeeMetrics({
       employeeId: "anna",
       year: 2026,
@@ -30,10 +30,15 @@ describe("Mitarbeiter-Jahreswerte", () => {
       vacationEvents: [],
       timeSummary: [
         { userId: "anna", workType: "cutting", minutes: 120 },
-        { userId: "max", workType: "cutting", minutes: 500 }
+        { userId: "anna", workType: "cutting", hasProject: false, minutes: 35 },
+        { userId: "anna", workType: "custom", hasProject: false, minutes: 45 },
+        { userId: "max", workType: "cutting", minutes: 500 },
+        { userId: "max", workType: "cutting", hasProject: false, minutes: 100 }
       ]
     });
     expect(metrics.productiveMinutes).toBe(120);
+    expect(metrics.unproductiveMinutes).toBe(80);
+    expect(metrics.productiveRows).toHaveLength(1);
     expect(metrics.entitlementMinutes).toBe(30 * 477);
   });
 });

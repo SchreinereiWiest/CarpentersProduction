@@ -5,6 +5,8 @@ import { useAuth } from '../../app/providers/AuthContext.js';
 import ProjectImportDialog from './import/ProjectImportDialog.jsx';
 import { getProjectRecords } from '../../shared/projects/project-records.js';
 import { formatGermanDate } from '../../shared/utils/date.js';
+import useCompanySettings from '../../shared/hooks/useCompanySettings.js';
+import { resolveProjectWorkflowStage } from '../../shared/settings/company-settings.js';
 import {
     ensureGuidedTourDemoProject,
     isGuidedTourDemoProject
@@ -15,6 +17,7 @@ function ProjectOverview() {
     const navigate = useNavigate();
     const location = useLocation();
     const { user } = useAuth();
+    const { settings } = useCompanySettings();
 
     const [projects, setProjects] = useState([]);
     const [showImport, setShowImport] = useState(false);
@@ -102,8 +105,8 @@ function ProjectOverview() {
                 ) : (project.localOnly ? "Ohne Kunde (lokal)" : "—")}
             </td>
             <td data-label="Start" className="xl:py-4 py-3 px-6 truncate">{formatGermanDate(project.startDate)}</td>
-            <td data-label="Priorität" className="xl:py-4 py-3 px-6 truncate">{project.priority}</td>
-            <td data-label="Status" className="xl:py-4 py-3 px-6 truncate">{project.status}</td>
+            <td data-label="Status" className="xl:py-4 py-3 px-6 truncate">{resolveProjectWorkflowStage(settings.management.workflowStates, project.managementStage?.stageId)?.label ?? "—"}</td>
+            <td data-label="State" className="xl:py-4 py-3 px-6 truncate">{project.status}</td>
         </tr>
     );
 
@@ -160,8 +163,8 @@ function ProjectOverview() {
                                     <th className="w-1/4 xl:py-4 py-2 px-6 text-left text-gray-300 font-bold uppercase">Title</th>
                                     <th className="w-1/4 xl:py-4 py-2 px-6 text-left text-gray-300 font-bold uppercase">Customer</th>
                                     <th className="w-1/4 xl:py-4 py-2 px-6 text-left text-gray-300 font-bold uppercase">StartDate</th>
-                                    <th className="w-1/4 xl:py-4 py-2 px-6 text-left text-gray-300 font-bold uppercase">priority</th>
                                     <th className="w-1/4 xl:py-4 py-2 px-6 text-left text-gray-300 font-bold uppercase">Status</th>
+                                    <th className="w-1/4 xl:py-4 py-2 px-6 text-left text-gray-300 font-bold uppercase">State</th>
 
                                 </tr>
                             </thead>
@@ -192,6 +195,7 @@ function ProjectOverview() {
 
         <ProjectImportDialog
             open={showImport}
+            canCreateCustomer={["admin", "manager"].includes(user?.role) && user?.features?.includes("crm") === true}
             onClose={() => setShowImport(false)}
             onImported={async projectId => {
                 await fetchProjects();

@@ -69,6 +69,7 @@ export async function getCustomerCrm(req, res) {
         where: { deletedAt: null },
         orderBy: { createdAt: "desc" },
         include: {
+          managementStage: { select: { stageId: true } },
           calendarEvents: {
             where: { scope: "production" },
             orderBy: { startAt: "asc" }

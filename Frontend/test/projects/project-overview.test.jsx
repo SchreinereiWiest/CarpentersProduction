@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,7 +39,8 @@ describe("Projektübersicht", () => {
         commission: { id: "commission-1", title: "Hausausbau Muster", commissionNumber: "K-2026-1" },
         startDate: "2026-11-01T00:00:00.000Z",
         priority: "high",
-        status: "active"
+        status: "active",
+        managementStage: { stageId: "production" }
       }
     ]);
   });
@@ -56,6 +57,13 @@ describe("Projektübersicht", () => {
     );
 
     expect(await screen.findByText("Kommission · Hausausbau Muster")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map(header => header.textContent)).toEqual([
+      "Title", "Customer", "StartDate", "Status", "State"
+    ]);
+    const projectRow = screen.getByRole("row", { name: /Küche Erdgeschoss/ });
+    expect(within(projectRow).getAllByRole("cell").slice(-2).map(cell => cell.textContent)).toEqual([
+      "Fertigung", "active"
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Anna Muster" }));
     expect(await screen.findByText("Kundenseite")).toBeInTheDocument();
     expect(screen.queryByText("Projektseite")).not.toBeInTheDocument();

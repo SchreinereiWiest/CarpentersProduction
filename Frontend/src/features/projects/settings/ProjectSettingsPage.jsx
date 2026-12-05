@@ -421,10 +421,10 @@ export default function ProjectSettings() {
 
             <section data-tour="project-settings-status" className="bg-gray-800 border border-gray-700 rounded-xl xl:p-6 p-4 xl:mb-6 mb-4">
               <div className="mb-5">
-                <h2 className="text-lg font-semibold">Projektstatus</h2>
+                <h2 className="text-lg font-semibold">Projektsichtbarkeit</h2>
 
                 <p className="text-sm text-gray-400 mt-1">
-                  Lege fest, in welchem Zustand sich das Projekt befindet.
+                  Aktive Projekte sind für das Team sichtbar.
                 </p>
               </div>
 
@@ -454,7 +454,7 @@ export default function ProjectSettings() {
                   </div>
 
                   <p className="text-xs text-gray-400 mt-2">
-                    Projekt befindet sich in Bearbeitung.
+                    Für das Team sichtbar
                   </p>
                 </button>
 
@@ -483,7 +483,7 @@ export default function ProjectSettings() {
                   </div>
 
                   <p className="text-xs text-gray-400 mt-2">
-                    Projekt ist momentan pausiert.
+                    Für Ersteller und Verwaltung sichtbar
                   </p>
                 </button>
 
@@ -512,7 +512,7 @@ export default function ProjectSettings() {
                   </div>
 
                   <p className="text-xs text-gray-400 mt-2">
-                    Projekt wurde abgeschlossen.
+                    Aus der allgemeinen Projektübersicht ausblenden
                   </p>
                 </button>
               </div>

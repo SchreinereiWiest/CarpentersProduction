@@ -14,11 +14,14 @@ import { getProjectFile } from "../../shared/cache/project-cache.js";
 import { getGlobalFile } from "../../shared/cache/global-cache.js";
 import { getS3FileBlob } from "../../shared/cache/project-asset-cache.js";
 import { getProjectRecord } from "../../shared/projects/project-records.js";
+import useCompanySettings from "../../shared/hooks/useCompanySettings.js";
+import { formatGermanDate } from "../../shared/utils/date.js";
 import { renderPdfPages } from "./measurement/import/pdf.js";
 import { parseDxf } from "./measurement/import/dxf.js";
 import {
   DEFAULT_COMPANY_SETTINGS,
-  loadCompanySettings
+  loadCompanySettings,
+  resolveProjectWorkflowStage
 } from "../../shared/settings/company-settings.js";
 
 //Untermenü in Kontakte, um ein neues Projekt für den Kunden zu erstellen.
@@ -36,6 +39,8 @@ function ShowProject() {
   const [creatingPDF, setCreatingPDF] = useState(false);
   const [pdfError, setPdfError] = useState("");
   const { projectId } = useParams();
+  const { settings: companySettings } = useCompanySettings();
+  const workflowStage = resolveProjectWorkflowStage(companySettings.management.workflowStates, project?.managementStage?.stageId);
 
   useEffect(() => {
     const fetchProject = async () => {
@@ -79,7 +84,7 @@ fetchProject();
     setPdfError("");
 
     try {
-      const [cabinets, partsList, nesting, aufmas, materialResponse, cncSettings, companySettings] = await Promise.all([
+      const [cabinets, partsList, nesting, aufmas, materialResponse, cncSettings, printCompanySettings] = await Promise.all([
         loadOptionalProjectFile("cabinet"),
         loadOptionalProjectFile("list"),
         loadOptionalProjectFile("nesting"),
@@ -150,7 +155,7 @@ fetchProject();
                 planPage,
                 dxf,
                 measurementLabelOffsetY:
-                  companySettings.userInterface?.measurementLabelOffsetY ?? -30
+                  printCompanySettings.userInterface?.measurementLabelOffsetY ?? -30
               }),
               width: 1000,
               height: 650,
@@ -175,7 +180,7 @@ fetchProject();
         materials: materialResponse.data?.materials ?? [],
         cncConfig: cncSettings?.cncDefault ?? cncSettings ?? undefined,
         expose: aufmas?.expose,
-        companySettings,
+        companySettings: printCompanySettings,
         appendPartsList: appendPartsListPDF
       });
     } catch (error) {
@@ -239,6 +244,10 @@ fetchProject();
                     <h2 className="mt-2 truncate text-xl font-bold sm:text-2xl">
                         {project?.title}
                     </h2>
+                    {project && <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-gray-400">
+                        {workflowStage && <span className="rounded-full bg-blue-950 px-3 py-1 text-blue-200">{workflowStage.label}</span>}
+                        {project.startDate && <span>Start am {formatGermanDate(project.startDate)}</span>}
+                    </div>}
 
                     {/* Beschreibung + Bilder */}
                     <div data-tour="project-home-content" className="flex flex-col md:flex-row">

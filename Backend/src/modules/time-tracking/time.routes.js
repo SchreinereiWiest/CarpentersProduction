@@ -1,6 +1,5 @@
 import { authenticate, requireFeature } from "../../middleware/auth.middleware.js";
 import express from "express";
-import prisma from "../../infrastructure/database/prisma.js";
 import {
     assignTimeEntry,
     createGeneratedTimeData,
@@ -20,10 +19,11 @@ router.get("/day/:date", getDayEntrys);
 router.get("/open", getOpenEntrys);
 
 router.post("/new/:id", authorizeProject(), newTime);
+router.post("/new", authorizeProjectBody("projectId", { optional: true }), newTime);
 
 router.patch("/:id/assign", authorizeTimeEntry(), assignTimeEntry);
 
-router.patch("/:id", authorizeTimeEntry(), authorizeProjectBody(), updateTimeEntry);
+router.patch("/:id", authorizeTimeEntry(), authorizeProjectBody("projectId", { optional: true }), updateTimeEntry);
 
 router.post("/uploadWeek/:id/:date", authorizeUserResource(), createGeneratedTimeData);
 

@@ -54,8 +54,12 @@ export function vacationMinutesForYear(settings, events, year) {
 }
 
 export function buildEmployeeMetrics({ employeeId, year, settings, timeSummary, vacationEvents, vacationDays }) {
-  const productiveRows = (timeSummary || []).filter(row => row.userId === employeeId);
+  const employeeRows = (timeSummary || []).filter(row => row.userId === employeeId);
+  const productiveRows = employeeRows.filter(row => row.hasProject !== false);
   const productiveMinutes = productiveRows.reduce((sum, row) => sum + Number(row.minutes || 0), 0);
+  const unproductiveMinutes = employeeRows
+    .filter(row => row.hasProject === false)
+    .reduce((sum, row) => sum + Number(row.minutes || 0), 0);
   const companyFreeMinutes = vacationMinutesForYear(
     settings,
     (vacationEvents || []).filter(event => event.type === "company-closed"),
@@ -72,6 +76,7 @@ export function buildEmployeeMetrics({ employeeId, year, settings, timeSummary, 
   return {
     productiveRows,
     productiveMinutes,
+    unproductiveMinutes,
     maximumMinutes,
     companyFreeMinutes,
     vacationMinutes,

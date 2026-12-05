@@ -322,7 +322,7 @@ export function TimeSlot({
                         px-2
                     ">
 
-                        {data.projects.find(p => p.id === slot.projectId)?.title || slot.projectId}
+                        {data.projects.find(p => p.id === slot.projectId)?.title || slot.projectId || "Ohne Projekt"}
 
                     </div>
 

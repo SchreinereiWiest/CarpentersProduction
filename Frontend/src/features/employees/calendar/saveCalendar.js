@@ -11,7 +11,7 @@ export async function saveEditedSlot(entry, mode, Cal) {
         : new Date(startDate.getTime() + entry.duration * 60 * 1000);
 
     const payload = {
-        projectId: entry.projectId,
+        projectId: entry.projectId || null,
         workType: entry.workType,
         customWorkType: entry.customWorkType,
         duration: entry.duration,
@@ -26,7 +26,7 @@ export async function saveEditedSlot(entry, mode, Cal) {
         await axios.patch(`/api/time/${timeEntryId}`, payload);
     } else {
         const { data: createdEntry } = await axios.post(
-            `/api/time/new/${entry.projectId}`,
+            "/api/time/new",
             payload
         );
         timeEntryId = createdEntry.id;
@@ -34,6 +34,7 @@ export async function saveEditedSlot(entry, mode, Cal) {
 
     const persistedEntry = {
         ...entry,
+        projectId: payload.projectId,
         timeEntryId,
         manual: true
     };
@@ -49,7 +50,15 @@ export async function saveEditedSlot(entry, mode, Cal) {
     Cal.setEditModalOpen(false);
     Cal.setEditingSlot(null);
 
-    await Cal.saveWeek(update, Cal);
+    try {
+        await Cal.saveWeek(update, Cal);
+    } catch (error) {
+        console.error("Kalenderwoche konnte nicht gespeichert werden:", error);
+        Cal.setAssignmentMessage({
+            type: "error",
+            text: "Die Zeit wurde verbucht. Die Kalenderwoche konnte nicht gespeichert werden."
+        });
+    }
 }
 
 export async function saveWeek(data, Cal) {
