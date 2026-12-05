@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import axios from "axios";
+import { uploadProjectFile } from "../../src/shared/cache/project-cache.js";
 
 const plate = {
     id: "part-1",
@@ -95,6 +97,8 @@ describe("Cutting-Eticket", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Bauteil in Grafik auswählen" }));
         const stripPanel = screen.getByText("Bauteile im Strip").parentElement;
         const printButton = await within(stripPanel).findByRole("button", { name: "Eticket drucken" });
+        const finishedButton = within(stripPanel).getByRole("button", { name: "Als fertig markieren" });
+        expect(printButton.compareDocumentPosition(finishedButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         fireEvent.click(printButton);
 
         expect(screen.getByRole("dialog")).toHaveTextContent("Eticket-Dialog PID 000042 · 1d");
@@ -104,5 +108,18 @@ describe("Cutting-Eticket", () => {
         render(<CuttingPage />);
 
         expect(await screen.findByText("Strip-Außenmaße 260 × 140 mm")).toBeInTheDocument();
+    });
+
+    it("blendet Eticket bei deaktivierter Einstellung aus und speichert Fertig weiterhin", async () => {
+        vi.mocked(axios.get)
+            .mockResolvedValueOnce({ data: { materials: [] } })
+            .mockResolvedValueOnce({ data: { enabled: false, printerConfigured: true } });
+        await act(async () => { render(<CuttingPage />); });
+        fireEvent.click(screen.getByRole("button", { name: "Bauteil in Grafik auswählen" }));
+        const stripPanel = within(screen.getByText("Bauteile im Strip").parentElement);
+        expect(stripPanel.queryByRole("button", { name: "Eticket drucken" })).not.toBeInTheDocument();
+        fireEvent.click(stripPanel.getByRole("button", { name: "Als fertig markieren" }));
+        expect(await stripPanel.findByRole("button", { name: "Als offen markieren" })).toBeInTheDocument();
+        expect(uploadProjectFile.mock.calls[0][0].data[0].strips[0].plates[0].finished).toBe(true);
     });
 });

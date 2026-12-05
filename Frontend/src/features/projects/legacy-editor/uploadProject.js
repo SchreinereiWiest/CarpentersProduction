@@ -3,7 +3,8 @@ import {uploadProjectFile} from "../../../shared/cache/project-cache.js";
 import {storeLocalProjectAsset} from "../../../shared/cache/project-asset-cache.js";
 import {uploadJSONFile} from "../../../shared/api/file-api.js";
 import { uploadCabinetDocuments } from "../cabinet/services/projectSave.js";
-import { readPlateEdges } from "../plateEdges.js";
+import { getManualPartOrigin } from "@Engine/cabinet/projectSave.js";
+import { exportPlateEdges } from "./plateEdgeConfiguration.js";
 import {
     createLocalProject,
     getLocalProject,
@@ -77,27 +78,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
         return originalNumber ?? "";
     };
 
-    const getManualOrigin = (source) => source?._manualOrigin ?? {
-        _generatedId: source?._generatedId,
-        _cabinetId: source?._cabinetId,
-        PID: source?.PID,
-        Plattentyp: source?.Plattentyp,
-        Objektname: source?.Objektname
-    };
-
-    const exportEdges = (part, source) => {
-        const materialNumber = value => getMaterial(value)?.materialNumber ?? value;
-        const fields = Object.fromEntries(Object.entries(readPlateEdges(source)).map(([key, original]) => [
-            key, part[key] == null ? original : materialNumber(part[key])
-        ]));
-        return {
-            ...fields,
-            Kante: Object.values(fields).join(":"),
-            ...(Object.hasOwn(part, "EdgeMaterialId") && { EdgeMaterialId: materialNumber(part.EdgeMaterialId) }),
-            ...(Object.hasOwn(part, "EdgeMaterialId2") && { EdgeMaterialId2: materialNumber(part.EdgeMaterialId2) }),
-            ...(part.EdgeMaterialSlots && { EdgeMaterialSlots: part.EdgeMaterialSlots })
-        };
-    };
+    const getEdgeMaterialNumber = value => getMaterial(value)?.materialNumber ?? value;
 
     console.log(corpuses);
     const cadData = corpuses.map(corpus => {
@@ -135,7 +116,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
             Maserung: corpusMaterial?.maser ? "Ja" : source.Maserung ?? "",
 
-            ...exportEdges(corpus, source),
+            ...exportPlateEdges(corpus, source, getEdgeMaterialNumber),
 
             Notiz: source.Notiz ?? "",
 
@@ -143,7 +124,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
             ...(corpus.manual || source.manual ? {
                 manual: true,
-                _manualOrigin: getManualOrigin(source)
+                _manualOrigin: getManualPartOrigin(source)
             } : {}),
 
             Children: (corpus.Children ?? []).map(child => {
@@ -175,7 +156,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
                     Maserung: material?.maser ? "Ja" : childSource.Maserung ?? "",
 
-                    ...exportEdges(child, childSource),
+                    ...exportPlateEdges(child, childSource, getEdgeMaterialNumber),
 
                     Notiz: childSource.Notiz ?? "",
 
@@ -183,7 +164,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
                     ...(child.manual || childSource.manual ? {
                         manual: true,
-                        _manualOrigin: getManualOrigin(childSource)
+                        _manualOrigin: getManualPartOrigin(childSource)
                     } : {})
 
                 };

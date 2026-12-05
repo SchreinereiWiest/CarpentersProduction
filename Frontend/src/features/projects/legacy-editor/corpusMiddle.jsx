@@ -1,15 +1,7 @@
 import { platePresets } from "./helper.js";
 import MaterialSelect from "../cabinet/components/editor/properties/MaterialSelect.jsx";
-import { getEdgeMaterials } from "../../../shared/materials/material-utils.js";
-import { PLATE_EDGE_FIELDS } from "../plateEdges.js";
-import { readPlateEdgeConfiguration, writePlateEdgeConfiguration } from "./plateEdgeConfiguration.js";
-
-
-const materialLabel = material =>
-  [
-    material.materialNumber || material.name || "Material",
-    material.thickness == null ? "" : `(${material.thickness} mm)`
-  ].filter(Boolean).join(" ");
+import PlateEdgeEditor from "./PlateEdgeEditor.jsx";
+import { changePlateMaterial, formatPlateMaterial } from "./plateEdgeConfiguration.js";
 
 export default function CorpusMiddle({ EditorState }) {
   const {
@@ -46,17 +38,6 @@ export default function CorpusMiddle({ EditorState }) {
   } = EditorState;
 
   const plate = activePlate ?? (activeCorpus?.type === "plate" ? activeCorpus : null);
-  const { materials: edgeMaterials, slots: selectedEdges } = readPlateEdgeConfiguration(plate);
-  const availableEdgeMaterials = getEdgeMaterials(materials);
-
-  const getMaterial = id => materials.find(material => String(material.id) === String(id));
-  const optionsForSlot = id => {
-    if (id === "" || availableEdgeMaterials.some(material => String(material.id) === String(id))) {
-      return availableEdgeMaterials;
-    }
-    return [...availableEdgeMaterials, getMaterial(id) ?? { id, materialNumber: id }];
-  };
-
   const updatePlate = (plateId, changes) => {
     if (!activeCorpus) return;
     const updatedCorpus = activeCorpus.type === "plate"
@@ -75,36 +56,8 @@ export default function CorpusMiddle({ EditorState }) {
   };
 
   const handlePlateMaterialChange = (child, materialId) => {
-    const { materials: nextMaterials, slots } = readPlateEdgeConfiguration(child);
-    if (!nextMaterials.primary || String(nextMaterials.primary) === String(child.MID)) {
-      nextMaterials.primary = materialId;
-    }
-    if (nextMaterials.secondary && String(nextMaterials.secondary) === String(child.MID)) {
-      nextMaterials.secondary = materialId;
-    }
-    updatePlate(child.id, { MID: materialId, ...writePlateEdgeConfiguration(child, nextMaterials, slots) });
+    updatePlate(child.id, changePlateMaterial(child, materialId));
     if (child.id === plate?.id) setKorpusMaterialId(materialId);
-  };
-
-  const handleEdgeMaterialChange = (type, materialId) => {
-    if (!plate) return;
-    updatePlate(plate.id, writePlateEdgeConfiguration(plate, { ...edgeMaterials, [type]: materialId }, selectedEdges));
-  };
-
-  const toggleEdge = side => {
-    if (!plate) return;
-    const state = selectedEdges[side];
-    const next = state === "" || state === "custom" ? "primary" : state === "primary" ? "secondary" : "";
-    updatePlate(plate.id, writePlateEdgeConfiguration(plate, edgeMaterials, { ...selectedEdges, [side]: next }));
-  };
-
-  const edgeTitle = (side, label) => {
-    const state = selectedEdges[side];
-    if (!state) return `${label} – Keine Kante`;
-    const slotLabel = state === "primary" ? "Standard" : state === "secondary" ? "Material 2" : "Weitere Kante";
-    const id = state === "custom" ? plate?.[PLATE_EDGE_FIELDS[side]] : edgeMaterials[state];
-    const material = getMaterial(id);
-    return `${label} – ${slotLabel} (${material?.materialNumber ?? (id || "Kein Material")})`;
   };
 
   const openPlate = (child) => {
@@ -242,182 +195,6 @@ export default function CorpusMiddle({ EditorState }) {
     }
   };
 
-  const getEdgeButtonClass = (state) => {
-    if (state === "primary") {
-      return "bg-orange-600 border-orange-400 text-white";
-    }
-
-    if (state === "secondary") {
-      return "bg-green-600 border-green-400 text-white";
-    }
-
-    if (state === "custom") {
-      return "bg-blue-700 border-blue-400 text-white";
-    }
-
-    return "bg-gray-800 border-gray-700 text-gray-300 hover:bg-gray-700";
-  };
-
-  /*
-   * ------------------------------------------------------------
-   * Kanteneditor
-   * ------------------------------------------------------------
-   */
-
-const renderEdgeEditor = () => (
-  <div className="mt-2 rounded-lg border border-gray-700 bg-gray-900 p-4">
-
-    <div className="text-sm font-semibold text-gray-300 mb-3">
-      Kanten
-    </div>
-
-    <div className="grid grid-cols-[1fr_auto] gap-4 items-start">
-
-      {/* ============================================
-          LINKE SEITE – Kantenmaterialien
-          ============================================ */}
-      <div className="space-y-3">
-
-        {/* Standard-Kantenmaterial */}
-        <div>
-          <MaterialSelect
-            label="Kantenmaterial Standard"
-            value={edgeMaterials.primary}
-            materials={optionsForSlot(edgeMaterials.primary)}
-            emptyLabel="Kantenmaterial auswählen..."
-            getOptionLabel={materialLabel}
-            onChange={value => handleEdgeMaterialChange("primary", value)}
-            onClick={event => event.stopPropagation()}
-          />
-        </div>
-
-        {/* Alternatives Kantenmaterial */}
-        <div>
-          <MaterialSelect
-            label="Kantenmaterial 2"
-            value={edgeMaterials.secondary}
-            materials={optionsForSlot(edgeMaterials.secondary)}
-            emptyLabel="Kantenmaterial auswählen..."
-            getOptionLabel={materialLabel}
-            onChange={value => handleEdgeMaterialChange("secondary", value)}
-            onClick={event => event.stopPropagation()}
-          />
-        </div>
-
-        {/* Legende */}
-        <div className="pt-1 text-xs text-gray-500 space-y-1">
-          <div>
-            <span className="text-orange-400">Orange</span>
-            {" "} = Kantenmaterial Standard
-          </div>
-
-          <div>
-            <span className="text-green-400">Grün</span>
-            {" "} = Kantenmaterial 2
-          </div>
-
-          <div>
-            Grau = keine Kante
-          </div>
-          {Object.values(selectedEdges).includes("custom") && (
-            <div><span className="text-blue-400">Blau</span> = weiteres Kantenmaterial</div>
-          )}
-        </div>
-      </div>
-
-      {/* ============================================
-          RECHTE SEITE – Kantenbuttons
-          ============================================ */}
-      <div className="flex justify-center items-center h-full">
-
-        <div className="grid grid-cols-3 grid-rows-3 gap-2">
-
-          {/* oben */}
-          <div />
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleEdge("top");
-            }}
-            className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
-              selectedEdges.top
-            )}`}
-            title={edgeTitle("top", "Oben")}
-          >
-            O
-          </button>
-
-          <div />
-
-          {/* links */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleEdge("left");
-            }}
-            className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
-              selectedEdges.left
-            )}`}
-            title={edgeTitle("left", "Links")}
-          >
-            L
-          </button>
-
-          {/* mitte */}
-          <div className="flex items-center justify-center text-sm text-gray-500">
-            Platte
-          </div>
-
-          {/* rechts */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleEdge("right");
-            }}
-            className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
-              selectedEdges.right
-            )}`}
-            title={edgeTitle("right", "Rechts")}
-          >
-            R
-          </button>
-
-          {/* unten */}
-          <div />
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleEdge("bottom");
-            }}
-            className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
-              selectedEdges.bottom
-            )}`}
-            title={edgeTitle("bottom", "Unten")}
-          >
-            U
-          </button>
-
-          <div />
-
-        </div>
-      </div>
-
-    </div>
-  </div>
-);
-
-  /*
-   * ------------------------------------------------------------
-   * Platte
-   * ------------------------------------------------------------
-   */
-
   const renderPlateCard = child => {
     const isActive = activePlate?.id === child.id;
 
@@ -473,7 +250,7 @@ const renderEdgeEditor = () => (
                 value={child.MID ?? ""}
                 materials={materials}
                 emptyLabel="Material auswählen..."
-                getOptionLabel={materialLabel}
+                getOptionLabel={formatPlateMaterial}
                 onChange={value => handlePlateMaterialChange(child, value)}
                 onClick={event => event.stopPropagation()}
               />
@@ -493,7 +270,7 @@ const renderEdgeEditor = () => (
         {isActive && (
           <div className="border-t border-blue-400/30 px-3 pb-4">
 
-            {renderEdgeEditor()}
+            <PlateEdgeEditor plate={plate} materials={materials} onChange={changes => updatePlate(plate.id, changes)} />
 
             {/* Löschen */}
             <button
@@ -694,7 +471,7 @@ const renderEdgeEditor = () => (
 
         {/* Kanteneditor */}
         <div className="xl:min-w-[260px]">
-          {renderEdgeEditor()}
+          <PlateEdgeEditor plate={plate} materials={materials} onChange={changes => updatePlate(plate.id, changes)} />
         </div>
 
 

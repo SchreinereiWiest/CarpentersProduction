@@ -9,6 +9,7 @@ import { loadCadFile } from '../measurement/import/cadLoader.js';
 import { processContent } from './listProcess.js';
 import { createPartsListPDF } from './createPDF.js';
 import PlateEdgeIcon from "./PlateEdgeIcon.jsx";
+import PartEditDialog from "./PartEditDialog.jsx";
 import {getProjectFile, uploadProjectFile} from "../../../shared/cache/project-cache.js";
 import {downloadFile, uploadJSONFile} from "../../../shared/api/file-api.js";
 import {
@@ -16,16 +17,23 @@ import {
     updateLocalProjectRecord
 } from "../../../shared/projects/project-records.js";
 
-function PartRow({ part }) {
+function PartRow({ part, onEdit }) {
     return (
-        <tr className="border-b border-gray-700/70 transition hover:bg-gray-700/60">
+        <tr onDoubleClick={onEdit} className="cursor-pointer touch-manipulation border-b border-gray-700/70 transition hover:bg-gray-700/60">
             <td data-label="Bauteil" className="break-words px-3 py-2.5">
-                <span>
+                <button
+                    type="button"
+                    title="Doppelklick zum Bearbeiten"
+                    aria-label={`${part.Objektname || "Bauteil"} bearbeiten`}
+                    aria-haspopup="dialog"
+                    onClick={event => { if (event.detail === 0) onEdit(); }}
+                    className="break-words text-left hover:underline focus-visible:underline"
+                >
                     {part.Objektname}
                     {part.Herkunftsobjekt && (
                         <span className="ml-2 text-sm text-gray-400">({part.Herkunftsobjekt})</span>
                     )}
-                </span>
+                </button>
             </td>
             <td data-label="Material" className="break-words px-3 text-gray-300">{part.MID || "–"}</td>
             <td data-label="L" className="text-center tabular-nums">{part.L}</td>
@@ -47,6 +55,7 @@ function ListMaterial() {
     const [notes, setNotes] = useState("");
 
     const [processedContent, setProcessedContent] = useState();
+    const [partEditor, setPartEditor] = useState(null);
 
     const [updating, setUpdating] = useState(false);
 
@@ -142,6 +151,31 @@ function ListMaterial() {
         }
     }
 
+    async function persistPart(nextPart) {
+        const { root, part } = partEditor;
+        const rootIndex = processedContent.indexOf(root);
+        const partIndex = root === part ? -1 : (root.Children ?? []).indexOf(part);
+        if (rootIndex === -1 || (root !== part && partIndex === -1)) {
+            throw new Error("Die Teileliste wurde geändert. Öffne das Bauteil erneut.");
+        }
+
+        const nextContent = [...processedContent];
+        if (root === part) {
+            nextContent.splice(rootIndex, 1, ...(nextPart ? [nextPart] : []));
+        } else {
+            const children = [...root.Children];
+            children.splice(partIndex, 1, ...(nextPart ? [nextPart] : []));
+            nextContent[rootIndex] = { ...root, Children: children };
+        }
+        await uploadProjectFile({
+            projectId,
+            file: "list.json",
+            data: nextContent,
+            uploadFunction: { upload: uploadJSONFile, path: `/api/projects/generated/${projectId}/list` }
+        });
+        setProcessedContent(nextContent);
+    }
+
     //load generated data from server if exists, otherwise create and upload new data
     useEffect(() => {
 
@@ -214,7 +248,8 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
             <div data-tour="project-parts-list" className="w-full p-3 sm:p-5 lg:w-2/3 xl:p-8">
 
                 {leftItems?.length > 0 && (
-                    <table className="responsive-card-table w-full table-fixed overflow-hidden rounded-xl border border-gray-700 bg-gray-800">
+                    <div className="overflow-hidden rounded-xl border border-gray-700 bg-gray-800">
+                    <table className="responsive-card-table w-full table-fixed">
                         <colgroup className="hidden md:table-column-group">
                             <col />
                             <col className="w-[22%]" />
@@ -249,12 +284,15 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
                                                 </div>
                                             </td>
                                         </tr>
-                                        {item.Children.map(child => <PartRow key={child.PID} part={child} />)}
+                                        {item.Children.map(child => (
+                                            <PartRow key={child.PID} part={child} onEdit={() => setPartEditor({ root: item, part: child })} />
+                                        ))}
                                     </>
-                                ) : <PartRow part={item} />}
+                                ) : <PartRow part={item} onEdit={() => setPartEditor({ root: item, part: item })} />}
                             </tbody>
                         ))}
                     </table>
+                    </div>
                 )}
 
             </div>
@@ -367,6 +405,10 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
         </div>
 
     </main>
+
+    {partEditor && (
+        <PartEditDialog part={partEditor.part} onClose={() => setPartEditor(null)} onPersist={persistPart} />
+    )}
 
 </div>
 );

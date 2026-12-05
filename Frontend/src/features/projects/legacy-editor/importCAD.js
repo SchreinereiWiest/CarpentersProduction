@@ -1,4 +1,4 @@
-import { readPlateEdges } from "../plateEdges.js";
+import { importPlateEdges } from "./plateEdgeConfiguration.js";
 
 function detectPreset(plate) {
 
@@ -51,18 +51,7 @@ export function importCadData(cadData, materials = []) {
         return material?.id ?? "";
     };
 
-    const importEdges = part => {
-        const resolveEdge = value => value == null ? "" : getMaterialId(value) || value;
-        const fields = Object.fromEntries(Object.entries(readPlateEdges(part)).map(([key, value]) => [
-            key, resolveEdge(value)
-        ]));
-        return {
-            ...fields,
-            ...(Object.hasOwn(part, "EdgeMaterialId") && { EdgeMaterialId: resolveEdge(part.EdgeMaterialId) }),
-            ...(Object.hasOwn(part, "EdgeMaterialId2") && { EdgeMaterialId2: resolveEdge(part.EdgeMaterialId2) }),
-            ...(part.EdgeMaterialSlots && { EdgeMaterialSlots: part.EdgeMaterialSlots })
-        };
-    };
+    const resolveEdge = value => value == null ? "" : getMaterialId(value) || value;
 
     return cadData.map((item) => {
 
@@ -94,7 +83,7 @@ export function importCadData(cadData, materials = []) {
         depth: item.T ? Number(item.T) : null,
 
         MID: getMaterialId(item.MID),
-        ...importEdges(item),
+        ...importPlateEdges(item, resolveEdge),
 
         preset: "def",
 
@@ -126,7 +115,7 @@ export function importCadData(cadData, materials = []) {
 
             type: child.Plattentyp,
 
-            ...importEdges(child),
+            ...importPlateEdges(child, resolveEdge),
 
             Maserung: child.Maserung ?? "",
 

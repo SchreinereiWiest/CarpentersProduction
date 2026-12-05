@@ -4,6 +4,14 @@ const isManualPart = part => part?.manual === true;
 
 const getOriginalPart = part => part?._manualOrigin ?? part;
 
+export const getManualPartOrigin = part => part?._manualOrigin ?? {
+    _generatedId: part?._generatedId,
+    _cabinetId: part?._cabinetId,
+    PID: part?.PID,
+    Plattentyp: part?.Plattentyp,
+    Objektname: part?.Objektname
+};
+
 const samePartIdentity = (generated, existing) => {
     const original = getOriginalPart(existing);
     const generatedId = original?._generatedId ?? existing?._generatedId;

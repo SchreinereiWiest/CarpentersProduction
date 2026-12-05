@@ -120,7 +120,7 @@ function CutingView() {
     const [customer, setCustomer] = useState(null);
     const [showEticket, setShowEticket] = useState(false);
     const [cncSettings, setCncSettings] = useState(() => ({
-        eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), printerConfigured: false }
+        eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), enabled: false, printerConfigured: false }
     }));
 
     useEffect(() => {
@@ -159,7 +159,7 @@ function CutingView() {
             if (!isCurrentRequest) return;
             const data = cncResult.status === "fulfilled" ? cncResult.value : null;
             const publicEticket = eticketResult.status === "fulfilled" ? eticketResult.value.data : null;
-            const source = publicEticket ?? data?.eticket ?? DEFAULT_ETICKET_SETTINGS;
+            const source = publicEticket ?? data?.eticket ?? (data ? DEFAULT_ETICKET_SETTINGS : { enabled: false });
             setCncSettings({
                 ...(data ?? {}),
                 eticket: {
@@ -274,7 +274,7 @@ function CutingView() {
         });
         return references;
     }, [materialCatalog]);
-    const activeEticketData = selectedPart?.plate?.original?.PID
+    const activeEticketData = cncSettings.eticket.enabled && selectedPart?.plate?.original?.PID
         ? createNestingEticketData({
             projectId,
             project,
@@ -476,6 +476,28 @@ function CutingView() {
                                             Eticket drucken
                                         </button>
                                     )}
+                                    {selectedPart && (
+                                        <button
+                                            type="button"
+                                            onClick={toggleSelectedPartFinished}
+                                            disabled={savingFinishedPart}
+                                            className={`mt-3 w-full rounded border px-3 py-2 text-sm transition ${finishedPartKeys.has(selectedPart.key)
+                                                ? "border-gray-500 bg-gray-700 text-gray-200 hover:bg-gray-600"
+                                                : "border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-600"
+                                                } disabled:cursor-wait disabled:opacity-60`}
+                                        >
+                                            {savingFinishedPart
+                                                ? "Speichert …"
+                                                : finishedPartKeys.has(selectedPart.key)
+                                                ? "Als offen markieren"
+                                                : "Als fertig markieren"}
+                                        </button>
+                                    )}
+                                    {finishedSaveError && (
+                                        <div role="alert" className="mt-2 text-xs text-red-300">
+                                            {finishedSaveError}
+                                        </div>
+                                    )}
                                 </>
                             ) : (
                                 <div className="mt-2 text-sm text-gray-400">
@@ -530,25 +552,6 @@ function CutingView() {
                                                         {materialLoadError}
                                                     </div>
                                                 )}
-                                                {finishedSaveError && (
-                                                    <div className="mt-2 text-xs text-red-300">
-                                                        {finishedSaveError}
-                                                    </div>
-                                                )}
-                                                <button
-                                                    onClick={toggleSelectedPartFinished}
-                                                    disabled={savingFinishedPart}
-                                                    className={`mt-3 w-full rounded border px-3 py-2 text-sm transition ${finishedPartKeys.has(selectedPart.key)
-                                                        ? "border-gray-500 bg-gray-700 text-gray-200 hover:bg-gray-600"
-                                                        : "border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-600"
-                                                        } disabled:cursor-wait disabled:opacity-60`}
-                                                >
-                                                    {savingFinishedPart
-                                                        ? "Speichert …"
-                                                        : finishedPartKeys.has(selectedPart.key)
-                                                        ? "Als offen markieren"
-                                                        : "Als fertig markieren"}
-                                                </button>
                                             </>
                                         ) : (
                                             <div className="text-sm text-gray-400">
