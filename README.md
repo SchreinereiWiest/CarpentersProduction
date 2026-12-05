@@ -2,6 +2,25 @@
 
 CarpentersProduction ist eine Webanwendung für Kunden-, Projekt-, Datei-, Material- und Zeiterfassungsprozesse einer Schreinerei. Das Repository enthält ein React-Frontend, ein Express-Backend, ein Prisma-Datenmodell für PostgreSQL und eine Docker-Infrastruktur mit Traefik und Garage.
 
+## Gemeinsamen Traefik starten
+
+Der zentrale Traefik läuft als eigenes Compose-Projekt und erstellt das
+gemeinsame Docker-Netzwerk `traefik-proxy`. Bei der Umstellung einer laufenden
+Standardinstallation zuerst mit `docker stop carpentersproduction-traefik-1`
+Port 80 freigeben. Anschließend den zentralen Proxy starten.
+
+```bash
+docker compose -f ~/Dokumente/Development/compose.yaml up -d
+```
+
+Die drei Anwendungen hängen ihre gerouteten Dienste in `traefik-proxy` ein.
+Für die direkten Backend-Verbindungen wird das externe Docker-Netzwerk
+`MoebelDesign` bei Bedarf einmalig angelegt.
+
+```bash
+docker network inspect MoebelDesign >/dev/null 2>&1 || docker network create MoebelDesign
+```
+
 ## Dokumentation starten
 
 Die Dokumentation läuft standardmäßig als statische Material-for-MkDocs-Site im Compose-Verbund. Vor dem ersten Compose-Aufruf wird die root `.env` angelegt und mindestens das PostgreSQL-Passwort gesetzt:
@@ -57,11 +76,9 @@ Die vollständige Entwicklungsumgebung wird aus dem Repository-Stamm gestartet:
 docker compose up --build
 ```
 
-CarpentersProduction ist der Haupt-Stack und muss vor MoebelDesignSuite und
-MoebelDesignLicencing gestartet werden. Er betreibt den einzigen
-Traefik-Container, erzeugt das gemeinsame Netzwerk `carpenters-proxy` und stellt
-Carpenters unter `http://av.localhost` bereit. Die abhängigen Stacks binden das
-Netzwerk ausschließlich als externes Netzwerk ein.
+CarpentersProduction ist unter `http://av.localhost` erreichbar. Der zentrale
+Traefik leitet `/api` an das Backend weiter und veröffentlicht Garage unter
+`http://storage.localhost`.
 
 Nur das Backend lokal starten:
 

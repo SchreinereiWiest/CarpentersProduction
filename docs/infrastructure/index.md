@@ -2,22 +2,24 @@
 
 ## Docker Compose
 
-Der vorhandene Compose-Verbund definiert sechs Dienste:
+Der Compose-Verbund enthält die Anwendungsdienste und ihre Infrastruktur.
 
 | Dienst | Aufgabe | Interner Port |
 |---|---|---:|
-| `traefik` | Reverse Proxy und Routing | 80, Dashboard 8080 |
-| `frontend` | React/Vite-Anwendung | 5173 |
-| `backendjs` | Express-API | 5000 |
+| `carpenters-frontend` | React/Vite-Anwendung | 5173 |
+| `carpenters-backend` | Express-API | 5000 |
 | `documentation` | statisch gebautes MkDocs über Nginx | 80 |
-| `postgres` | PostgreSQL 16 | 5432 |
+| `carpenters-postgres` | PostgreSQL 16 | 5432 |
 | `garage` | S3-kompatibler Objektspeicher | 3900 |
+| `carpenters-valkey` | Job-Warteschlange | 6379 |
+| `contact-history-worker` | Hintergrundverarbeitung der Kontakthistorie | |
+| `measurement-ocr` | Hintergrundverarbeitung für OCR | |
 
-Alle Dienste verwenden `carpenters-network`. Traefik priorisiert `/api` vor dem allgemeinen Frontend-Router.
+Alle Dienste verwenden `carpenters-network`. Frontend, Backend, Dokumentation und Garage sind zusätzlich an `traefik-proxy` angeschlossen.
 
 ## Dokumentation
 
-`Dockerfile.docs` baut die Markdown-Dateien in einer Python-Builder-Stufe mit `mkdocs build --strict`. Das fertige `site/` wird anschließend von einem kleinen Nginx-Container ausgeliefert. Traefik veröffentlicht diesen Dienst unter `http://10.10.100.52/docs/`, entfernt den Prefix `/docs` und gibt der Route eine höhere Priorität als dem allgemeinen Frontend-Router.
+`Dockerfile.docs` baut die Markdown-Dateien in einer Python-Builder-Stufe mit `mkdocs build --strict`. Das fertige `site/` wird anschließend von einem kleinen Nginx-Container ausgeliefert. Traefik veröffentlicht diesen Dienst unter `http://docs.localhost/`.
 
 ```bash
 docker compose up -d --build documentation
@@ -41,7 +43,7 @@ Persistente Garage-Daten liegen laut Compose unter `infra/garage/meta` und `infr
 
 ## Traefik
 
-Das Dashboard ist im Ist-Stand als unsicheres Dashboard auf Port 8080 aktiviert. Hostregeln und IP-Adressen sind direkt in `compose.yaml` hinterlegt. Vor einem produktiven Einsatz sollten TLS, Dashboard-Schutz und konfigurierbare Hosts eingerichtet werden.
+Der zentrale Proxy läuft mit `~/Dokumente/Development/compose.yaml` und erstellt beim Start das Netzwerk `traefik-proxy`. Er veröffentlicht den HTTP-EntryPoint `web` auf Port 80. Die Hostregeln stehen als Labels bei den gerouteten Diensten in `compose.yaml`. Unter `av.localhost` priorisiert Traefik `/api` vor dem allgemeinen Frontend-Router.
 
 ## Kubernetes
 

@@ -32,7 +32,7 @@ Derzeit sind aus der geprüften Liste keine offenen Befunde dieser Priorität ve
 
 ## Infrastruktur
 
-- Das Traefik-Dashboard ist als `api.insecure=true` konfiguriert und veröffentlicht Port 8080.
+- Der zentrale Entwicklungsproxy veröffentlicht die Anwendungsrouten per HTTP auf Port 80.
 - Deployment-Hosts und Datenbankzugangsdaten stehen im lokalen, ignorierten Compose-Stand. Produktive Secrets sollten über eine Secret-Verwaltung injiziert und bei möglicher früherer Offenlegung rotiert werden.
 - Es gibt keinen Health-Endpunkt und keine expliziten Security-Header. Das Audit-Log deckt aktuell erfolgreiche Projektlöschungen ab, noch nicht alle mutierenden Aktionen.
 

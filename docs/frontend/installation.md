@@ -18,14 +18,15 @@ Vite lauscht wegen `server.host: true` auf allen Interfaces. Dateibeobachtung ve
 
 ## Compose
 
-Aus dem Repository-Stamm:
+Den zentralen Proxy starten und dann aus dem Repository-Stamm Compose aufrufen.
 
 ```bash
-docker compose up -d --build frontend backendjs
-docker compose logs -f frontend
+docker compose -f ~/Dokumente/Development/compose.yaml up -d
+docker compose up -d --build carpenters-frontend carpenters-backend
+docker compose logs -f carpenters-frontend
 ```
 
-Der Frontend-Container stellt Vite intern auf Port `5173` bereit. Traefik veröffentlicht die Anwendung über die Host-Regel `10.10.100.52` auf dem Web-EntryPoint. `/api` besitzt eine höhere Router-Priorität und wird an das Backend weitergeleitet; `/docs/` geht an den Dokumentationscontainer.
+Der Frontend-Container stellt Vite intern auf Port `5173` bereit. Traefik veröffentlicht das Frontend unter `http://av.localhost` und leitet `/api` an das Backend weiter. Die Dokumentation ist unter `http://docs.localhost` erreichbar.
 
 ## Befehle
 

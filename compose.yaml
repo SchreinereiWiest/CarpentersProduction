@@ -1,21 +1,4 @@
 services:
-  traefik:
-    image: traefik:v3.7.15
-    restart: unless-stopped
-    command:
-      - --providers.docker=true
-      - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=carpenters-proxy
-      - --entrypoints.web.address=:80
-    ports:
-      - "80:80"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks:
-      carpenters-proxy:
-        aliases:
-          - storage.localhost
-
   carpenters-frontend:
     build:
       context: ./Frontend
@@ -35,7 +18,7 @@ services:
 
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=carpenters-proxy"
+      - "traefik.docker.network=traefik-proxy"
       - "traefik.http.routers.carpenters-frontend.rule=Host(`av.localhost`)"
       - "traefik.http.routers.carpenters-frontend.priority=1"
       - "traefik.http.routers.carpenters-frontend.entrypoints=web"
@@ -44,7 +27,7 @@ services:
 
     networks:
       - carpenters-network
-      - carpenters-proxy
+      - traefik-proxy
  
   carpenters-backend:
     build:
@@ -81,7 +64,7 @@ services:
 
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=carpenters-proxy"
+      - "traefik.docker.network=traefik-proxy"
       - "traefik.http.routers.carpenters-backend.rule=Host(`av.localhost`) && PathPrefix(`/api`)"
       - "traefik.http.routers.carpenters-backend.priority=100"
       - "traefik.http.routers.carpenters-backend.entrypoints=web"
@@ -106,7 +89,7 @@ services:
         aliases:
           - backendjs
       MoebelDesign:
-      carpenters-proxy:
+      traefik-proxy:
 
   carpenters-valkey:
     image: valkey/valkey:8-alpine
@@ -177,7 +160,7 @@ services:
 
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=carpenters-proxy"
+      - "traefik.docker.network=traefik-proxy"
       - "traefik.http.routers.carpenters-documentation.rule=Host(`docs.localhost`)"
       - "traefik.http.routers.carpenters-documentation.entrypoints=web"
       - "traefik.http.routers.carpenters-documentation.service=carpenters-documentation"
@@ -185,7 +168,7 @@ services:
 
     networks:
       - carpenters-network
-      - carpenters-proxy
+      - traefik-proxy
 
   carpenters-postgres:
     image: postgres:16
@@ -220,7 +203,7 @@ services:
 
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=carpenters-proxy"
+      - "traefik.docker.network=traefik-proxy"
       - "traefik.http.routers.carpenters-garage.rule=Host(`storage.localhost`)"
       - "traefik.http.routers.carpenters-garage.priority=50"
       - "traefik.http.routers.carpenters-garage.entrypoints=web"
@@ -237,13 +220,13 @@ services:
 
     networks:
       carpenters-network: {}
-      carpenters-proxy: {}
+      traefik-proxy: {}
 
 networks:
   carpenters-network:
     driver: bridge
-  carpenters-proxy:
-    name: carpenters-proxy
+  traefik-proxy:
+    name: traefik-proxy
     external: true
   MoebelDesign:
     name: MoebelDesign

@@ -21,7 +21,7 @@ Diese Dokumentation beschreibt den aktuellen Stand des vollständigen Repositori
 - Backend: Node.js, Express 5 und ECMAScript-Module
 - Persistenz: PostgreSQL über Prisma
 - Objektspeicher: Garage über die S3-kompatible AWS-SDK-Schnittstelle
-- Routing: Traefik im Docker-Compose-Verbund
+- Routing: zentraler Traefik im eigenen Compose-Projekt
 - Dokumentation: MkDocs mit Material-Theme
 
 !!! info "Dokumentationsprinzip"
