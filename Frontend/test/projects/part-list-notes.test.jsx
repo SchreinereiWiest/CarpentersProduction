@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,6 +68,7 @@ function mockNativeDialog() {
 
 describe("Notizen in der Teileliste", () => {
     afterEach(() => {
+        cleanup();
         for (const method of ["showModal", "close"]) {
             if (dialogMethods[method]) Object.defineProperty(HTMLDialogElement.prototype, method, dialogMethods[method]);
             else delete HTMLDialogElement.prototype[method];

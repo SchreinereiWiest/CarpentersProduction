@@ -3,45 +3,15 @@ import SideBar from '../../shared/components/sideBar.jsx'
 import axios from 'axios';
 import {MaterialModal} from "./materialModal.jsx"
 import { updateQuantity } from './updateMaterial.jsx';
-
-const normalizeText = value => String(value ?? "").trim().toLocaleLowerCase("de-DE");
-
-
-function groupMaterials(materials, query) {
-    const normalizedQuery = normalizeText(query);
-    const groups = new Map();
-
-    materials
-        .filter(material => !normalizedQuery || [
-            material.name,
-            material.materialNumber,
-            material.manufacturer,
-            material.category,
-            material.thickness
-        ].some(value => normalizeText(value).includes(normalizedQuery)))
-        .forEach(material => {
-            const category = String(material.category ?? "").trim();
-            const key = normalizeText(category) || "__uncategorized__";
-            const group = groups.get(key) ?? {
-                key,
-                label: category || "Ohne Kategorie",
-                materials: []
-            };
-
-            group.materials.push(material);
-            groups.set(key, group);
-        });
-
-    return [...groups.values()].sort((left, right) =>
-        left.label.localeCompare(right.label, "de-DE", { sensitivity: "base" })
-    );
-}
+import { getMaterialThickness } from "../../shared/materials/material-utils.js";
+import InventoryDisplayDialog from "./InventoryDisplayDialog.jsx";
+import { DEFAULT_INVENTORY_DISPLAY, getInventoryFilterOptions, getStock, groupInventoryMaterials, thicknessLabel } from "./inventoryDisplay.js";
 
 function increaseQuantity(material, setMaterials) {
 
     updateQuantity(
         material.id,
-        material.quantity + 1,
+        getStock(material) + 1,
         setMaterials
     );
 
@@ -50,13 +20,13 @@ function increaseQuantity(material, setMaterials) {
 
 function decreaseQuantity(material, setMaterials) {
 
-    if (material.quantity <= 0) {
+    if (getStock(material) <= 0) {
         return;
     }
 
     updateQuantity(
         material.id,
-        material.quantity - 1,
+        getStock(material) - 1,
         setMaterials
     );
 }
@@ -113,10 +83,18 @@ loadMaterials();
 const [showMaterialModal, setShowMaterialModal] = useState(false);
 const [selectedMaterial, setSelectedMaterial] = useState(null);
 const [searchQuery, setSearchQuery] = useState("");
+const [displaySettings, setDisplaySettings] = useState(DEFAULT_INVENTORY_DISPLAY);
+const [showDisplayDialog, setShowDisplayDialog] = useState(false);
 const materialGroups = useMemo(
-    () => groupMaterials(materials, searchQuery),
-    [materials, searchQuery]
+    () => groupInventoryMaterials(materials, searchQuery, displaySettings),
+    [materials, searchQuery, displaySettings]
 );
+const filterOptions = useMemo(() => getInventoryFilterOptions(materials), [materials]);
+const hasFilters = !displaySettings.showZeroStock || displaySettings.hiddenThicknesses.length > 0 || displaySettings.hiddenCategories.length > 0;
+const hasCustomSort = displaySettings.sort.some((rule, index) => {
+    const defaultRule = DEFAULT_INVENTORY_DISPLAY.sort[index];
+    return rule.field !== defaultRule.field || rule.direction !== defaultRule.direction;
+});
 const visibleMaterialCount = materialGroups.reduce(
     (count, group) => count + group.materials.length,
     0
@@ -193,6 +171,18 @@ return (
 
         </div>
 
+        {showDisplayDialog && (
+            <InventoryDisplayDialog
+                settings={displaySettings}
+                options={filterOptions}
+                onClose={() => setShowDisplayDialog(false)}
+                onApply={settings => {
+                    setDisplaySettings(settings);
+                    setShowDisplayDialog(false);
+                }}
+            />
+        )}
+
         {showMaterialModal && (
 
         <MaterialModal
@@ -244,7 +234,8 @@ return (
                     <label htmlFor="material-search" className="sr-only">
                         Materialien suchen
                     </label>
-                    <div className="relative max-w-xl">
+                    <div className="flex items-center gap-2">
+                    <div className="relative w-full max-w-xl">
                         <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500" aria-hidden="true">
                             ⌕
                         </span>
@@ -257,7 +248,23 @@ return (
                             className="w-full rounded-lg border border-gray-700 bg-gray-800 py-2.5 pl-10 pr-4 text-white outline-none placeholder:text-gray-500 focus:border-blue-500"
                         />
                     </div>
-                    {searchQuery && (
+                    <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        title="Filter und Sortierung"
+                        onClick={() => setShowDisplayDialog(true)}
+                        className={`inline-flex shrink-0 items-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition ${hasFilters || hasCustomSort
+                            ? "border-blue-500/70 bg-blue-950 text-blue-200"
+                            : "border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700"
+                        }`}
+                    >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true">
+                            <path d="M4 5h16l-6 7v5l-4 2v-7z" />
+                        </svg>
+                        Filter <span className="sr-only">und Sortierung</span>
+                    </button>
+                    </div>
+                    {(searchQuery || hasFilters) && (
                         <p className="mt-2 text-sm text-gray-400">
                             {visibleMaterialCount} {visibleMaterialCount === 1 ? "Material" : "Materialien"} gefunden
                         </p>
@@ -319,7 +326,10 @@ return (
 
                     <tbody>
 
-                        {materialGroups.map(group => (
+                        {materialGroups.map(group => {
+                        const showThicknessDividers = displaySettings.sort[0].field === "thickness" &&
+                            getMaterialThickness(group.materials[0]) !== getMaterialThickness(group.materials.at(-1));
+                        return (
                         <Fragment key={group.key}>
                         <tr className="inventory-category-divider bg-gray-900/70">
                             <td colSpan={6} className="px-6 py-3">
@@ -335,10 +345,23 @@ return (
                             </td>
                         </tr>
 
-                        {group.materials.map(material => (
+                        {group.materials.map((material, index) => {
+                        const thickness = getMaterialThickness(material);
+                        const thicknessChanged = index > 0 && thickness !== getMaterialThickness(group.materials[index - 1]);
+                        return (
+                        <Fragment key={material.id}>
+                        {showThicknessDividers && (index === 0 || thicknessChanged) && (
+                            <tr className="inventory-thickness-divider bg-gray-800/70 text-gray-400">
+                                <td colSpan={6} className="px-6 py-1.5">
+                                    <div className="flex items-center gap-3">
+                                        <span className="shrink-0 text-xs tabular-nums">{thicknessLabel(thickness)}</span>
+                                        <span aria-hidden="true" className="h-px flex-1 bg-gray-700" />
+                                    </div>
+                                </td>
+                            </tr>
+                        )}
 
                         <tr
-                            key={material.id}
                             tabIndex={0}
                             title="Material bearbeiten"
                             onClick={() => {
@@ -346,20 +369,21 @@ return (
                                 setShowMaterialModal(true);
                             }}
                             onKeyDown={(event) => {
-                                if (event.key === "Enter" || event.key === " ") {
+                                if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                                     event.preventDefault();
                                     setSelectedMaterial(material);
                                     setShowMaterialModal(true);
                                 }
                             }}
-                            className="
+                            className={`
                                             border-b
                                             border-gray-700
                                             cursor-pointer
                                             hover:bg-gray-700/50
                                             focus:bg-gray-700/50
                                             focus:outline-none
-                                        ">
+                                            ${!showThicknessDividers && thicknessChanged ? "inventory-thickness-change" : ""}
+                                        `}>
 
                             <td data-label="Material" className="
                                                 px-6
@@ -399,10 +423,7 @@ return (
 
                             <td data-label="Stärke" className="px-6 py-4">
 
-                                {material.thickness
-                                ? `${material.thickness} mm`
-                                : "-"
-                                }
+                                {thickness === null ? "–" : thicknessLabel(thickness)}
 
                             </td>
 
@@ -444,7 +465,7 @@ return (
                                             disabled:cursor-not-allowed
                                             disabled:opacity-40
                                         "
-                                        disabled={material.quantity <= 0}
+                                        disabled={getStock(material) <= 0}
                                     >
                                         −
                                     </button>
@@ -455,7 +476,7 @@ return (
                                         text-center
                                         font-semibold
                                     ">
-                                        {material.quantity ?? 0}
+                                        {getStock(material)}
                                     </span>
 
 
@@ -487,15 +508,19 @@ return (
                             </td>
 
                         </tr>
-
-                        ))}
                         </Fragment>
-                        ))}
+                        );
+                        })}
+                        </Fragment>
+                        );
+                        })}
 
                         {visibleMaterialCount === 0 && (
                             <tr>
                                 <td colSpan={6} className="px-6 py-10 text-center text-gray-400">
-                                    Keine Materialien für „{searchQuery}“ gefunden.
+                                    {searchQuery
+                                        ? `Keine Materialien für „${searchQuery}“ gefunden.`
+                                        : hasFilters ? "Keine Materialien entsprechen den Filtern." : "Keine Materialien vorhanden."}
                                 </td>
                             </tr>
                         )}

@@ -310,19 +310,19 @@ textarea {
         text-transform: uppercase;
     }
 
-    .responsive-card-table :is(.inventory-category-divider, .parts-group-heading) {
+    .responsive-card-table :is(.inventory-category-divider, .inventory-thickness-divider, .parts-group-heading) {
         border: 0;
         border-radius: 0;
         background: transparent;
     }
 
-    .responsive-card-table :is(.inventory-category-divider, .parts-group-heading) td {
+    .responsive-card-table :is(.inventory-category-divider, .inventory-thickness-divider, .parts-group-heading) td {
         display: block;
         padding: 0.5rem 0 !important;
         text-align: left !important;
     }
 
-    .responsive-card-table :is(.inventory-category-divider, .parts-group-heading) td::before {
+    .responsive-card-table :is(.inventory-category-divider, .inventory-thickness-divider, .parts-group-heading) td::before {
         display: none;
     }
 
@@ -369,6 +369,10 @@ textarea {
         text-align: center;
         box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.3);
     }
+}
+
+.responsive-card-table .inventory-thickness-change {
+    border-top: 2px solid color-mix(in srgb, currentColor 32%, transparent);
 }
 
 /* Production tablet layout: prioritize the central canvas below 1300px. */

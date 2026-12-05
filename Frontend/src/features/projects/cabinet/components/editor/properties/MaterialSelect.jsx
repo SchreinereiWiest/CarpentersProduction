@@ -1,13 +1,19 @@
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
+import {
+    compareMaterialsByThicknessAndCategory,
+    getMaterialCategory,
+    getMaterialCategoryKey,
+    getMaterialThickness
+} from "../../../../../../shared/materials/material-utils.js";
 
 
 const defaultMaterialLabel = material => {
     const number = String(material?.materialNumber ?? "").trim();
     const name = String(material?.name ?? "").trim();
-    const thickness = Number(material?.thickness);
+    const thickness = getMaterialThickness(material);
     const description = [number, name].filter(Boolean).join(" · ");
 
-    return Number.isFinite(thickness)
+    return thickness !== null
         ? `${description || "Material"} (${thickness} mm)`
         : description || "Material";
 };
@@ -51,6 +57,7 @@ export default function MaterialSelect({
                     material?.name,
                     material?.materialNumber,
                     material?.manufacturer,
+                    material?.category,
                     material?.thickness
                 ]
                     .filter(valuePart => valuePart !== null && valuePart !== undefined)
@@ -58,6 +65,7 @@ export default function MaterialSelect({
                     .toLocaleLowerCase("de-DE")
                     .includes(normalizedQuery);
             })
+            .sort(compareMaterialsByThicknessAndCategory)
             .slice(0, 10);
     }, [getOptionLabel, materials, query]);
 
@@ -200,11 +208,24 @@ export default function MaterialSelect({
                 >
                     {suggestions.map((material, index) => {
                         const disabled = isOptionDisabled(material);
+                        const category = getMaterialCategory(material);
+                        const startsCategory = index > 0
+                            ? getMaterialCategoryKey(material) !== getMaterialCategoryKey(suggestions[index - 1])
+                            : Boolean(category);
 
                         return (
+                            <Fragment key={material.id}>
+                            {startsCategory && (
+                                <div
+                                    role="presentation"
+                                    aria-hidden="true"
+                                    className={`px-3 py-1 text-[11px] font-medium text-gray-400 ${index > 0 ? "mt-1 border-t border-gray-700" : ""}`}
+                                >
+                                    {category || "Ohne Kategorie"}
+                                </div>
+                            )}
                             <button
                                 id={`${listboxId}-${material.id}`}
-                                key={material.id}
                                 type="button"
                                 role="option"
                                 aria-selected={String(material.id) === String(value ?? "")}
@@ -220,6 +241,7 @@ export default function MaterialSelect({
                             >
                                 {getOptionLabel(material)}
                             </button>
+                            </Fragment>
                         );
                     })}
 
