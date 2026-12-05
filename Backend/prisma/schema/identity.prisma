@@ -157,6 +157,8 @@ model User {
   commercialDocumentsAssigned  CommercialDocument[]        @relation("CommercialDocumentAssignee")
   workAssignmentsAssigned      WorkAssignment[]             @relation("WorkAssignmentAssignee")
   workAssignmentsCreated       WorkAssignment[]             @relation("WorkAssignmentCreatedBy")
+  workAssignmentParticipants   WorkAssignmentParticipant[]
+  workAssignmentActivities     WorkAssignmentActivity[]
 
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
@@ -171,26 +173,62 @@ model WorkAssignment {
   tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   kind      String
-  sourceId  String @map("source_id") @db.Uuid
-  assigneeId String @map("assignee_id") @db.Uuid
-  assignee   User   @relation("WorkAssignmentAssignee", fields: [assigneeId], references: [id], onDelete: Cascade)
+  sourceId  String? @map("source_id") @db.Uuid
+  assigneeId String? @map("assignee_id") @db.Uuid
+  assignee   User?   @relation("WorkAssignmentAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdById String @map("created_by") @db.Uuid
   createdBy   User   @relation("WorkAssignmentCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
 
   title       String
   info        String?
   href        String
+  projectId   String?   @map("project_id") @db.Uuid
+  project     Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  isPrivate   Boolean   @default(false) @map("is_private")
+  dueDate     DateTime? @map("due_date") @db.Date
+  version     Int       @default(1)
   status      String    @default("open")
   completedAt DateTime? @map("completed_at")
   dismissedAt DateTime? @map("dismissed_at")
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
+  participants WorkAssignmentParticipant[]
+  activities   WorkAssignmentActivity[]
 
   @@unique([tenantId, kind, sourceId, assigneeId])
   @@unique([tenantId, id])
   @@index([assigneeId, status, updatedAt])
   @@index([createdById, status, updatedAt])
+  @@index([tenantId, kind, sourceId])
   @@map("work_assignments")
+}
+
+model WorkAssignmentParticipant {
+  tenantId     String @map("tenant_id") @db.Uuid
+  assignmentId String @map("assignment_id") @db.Uuid
+  userId       String @map("user_id") @db.Uuid
+  assignment   WorkAssignment @relation(fields: [tenantId, assignmentId], references: [tenantId, id], onDelete: Cascade)
+  user         User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, assignmentId, userId])
+  @@index([tenantId, userId])
+  @@map("work_assignment_participants")
+}
+
+model WorkAssignmentActivity {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  assignmentId String   @map("assignment_id") @db.Uuid
+  actorId      String?  @map("actor_id") @db.Uuid
+  assignment   WorkAssignment @relation(fields: [tenantId, assignmentId], references: [tenantId, id], onDelete: Cascade)
+  actor        User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  kind         String
+  body         String?
+  details      Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, assignmentId, createdAt])
+  @@map("work_assignment_activities")
 }
 
 model AuditLog {

@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMPANY_SETTINGS } from "../../src/shared/settings/company-settings.js";
 
-const mocks = vi.hoisted(() => ({ request: vi.fn(), get: vi.fn() }));
-vi.mock("axios", () => ({ default: Object.assign(mocks.request, { get: mocks.get }) }));
+const mocks = vi.hoisted(() => ({ request: vi.fn(), get: vi.fn(), post: vi.fn() }));
+vi.mock("axios", () => ({ default: Object.assign(mocks.request, { get: mocks.get, post: mocks.post }) }));
 vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: ({ selected }) => <div data-testid="sidebar">{selected}</div> }));
 vi.mock("../../src/shared/settings/company-settings.js", async importOriginal => {
   const original = await importOriginal();
@@ -54,24 +54,30 @@ beforeEach(() => {
     goalYears: [year - 1],
     rateCalculation: null
   };
-  mocks.get.mockImplementation(async () => ({ data: structuredClone(workspace) }));
+  mocks.get.mockImplementation(async url => {
+    if (url === "/api/work-assignments/options") return { data: { assignees: workspace.employees.filter(item => item.isActive), projects: workspace.projects } };
+    if (url === "/api/work-assignments") return { data: { assignments: [] } };
+    return { data: structuredClone(workspace) };
+  });
+  mocks.post.mockResolvedValue({ data: { assignment: { id: "task-1" } } });
   mocks.request.mockImplementation(async () => ({ data: { success: true } }));
 });
 
 describe("neuer Management-Arbeitsbereich", () => {
   it("zeigt alle registrierten Mitarbeiter und weist einen Auftrag mit Info zu", async () => {
     open("/Management");
-    expect(await screen.findByRole("heading", { name: "Auftrag zuweisen" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Aufträge zuweisen" })).toBeInTheDocument();
     expect(screen.getAllByText("Anna Holz").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Max Bank").length).toBeGreaterThan(0);
-    fireEvent.change(screen.getByLabelText("Mitarbeiter"), { target: { value: "employee-1" } });
-    fireEvent.change(screen.getByLabelText("Auftrag / Projekt"), { target: { value: "project-1" } });
-    fireEvent.change(screen.getByLabelText("Info und erledigte Arbeiten"), { target: { value: "Zuschnitt erledigt" } });
-    fireEvent.click(screen.getByRole("button", { name: "Zuweisen" }));
-    await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(expect.objectContaining({
-      method: "post",
-      url: "/api/management/assignments",
-      data: { assigneeId: "employee-1", projectId: "project-1", info: "Zuschnitt erledigt" }
+    fireEvent.click(screen.getByRole("button", { name: "+ Auftrag" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Neuer Auftrag" }));
+    fireEvent.click(await dialog.findByLabelText("Anna Holz"));
+    fireEvent.change(dialog.getByLabelText("Titel"), { target: { value: "Zuschnitt prüfen" } });
+    fireEvent.change(dialog.getByLabelText("Projekt (optional)"), { target: { value: "project-1" } });
+    fireEvent.change(dialog.getByLabelText("Beschreibung"), { target: { value: "Zuschnitt erledigt" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Auftrag erstellen" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/work-assignments", expect.objectContaining({
+      assigneeIds: ["employee-1"], projectId: "project-1", title: "Zuschnitt prüfen", info: "Zuschnitt erledigt", isPrivate: false
     })));
   });
 

@@ -3,6 +3,7 @@ import SideBar from '../../shared/components/sideBar.jsx'
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../app/providers/AuthContext.js';
 import ProjectImportDialog from './import/ProjectImportDialog.jsx';
+import WorkAssignmentsPanel from '../assignments/WorkAssignmentsPanel.jsx';
 import { getProjectRecords } from '../../shared/projects/project-records.js';
 import { formatGermanDate } from '../../shared/utils/date.js';
 import useCompanySettings from '../../shared/hooks/useCompanySettings.js';
@@ -18,6 +19,7 @@ function ProjectOverview() {
     const location = useLocation();
     const { user } = useAuth();
     const { settings } = useCompanySettings();
+    const canViewProjects = user?.features?.includes("work-preparation") === true;
 
     const [projects, setProjects] = useState([]);
     const [showImport, setShowImport] = useState(false);
@@ -44,6 +46,7 @@ function ProjectOverview() {
     };
 
     useEffect(() => {
+        if (!canViewProjects) return;
         let active = true;
         getProjectRecords(projectsEndpoint).then(prepareProjects).then(projects => {
             if (active) {
@@ -67,7 +70,7 @@ function ProjectOverview() {
         return () => {
             active = false;
         };
-    }, [projectsEndpoint, onboardingTour, prepareProjects]);
+    }, [canViewProjects, projectsEndpoint, onboardingTour, prepareProjects]);
 
     const groupedProjects = useMemo(() => {
         const commissions = new Map();
@@ -118,6 +121,7 @@ function ProjectOverview() {
 
         <main className="h-full min-w-0 flex-1 overflow-y-auto pt-4 sm:pt-5 xl:pt-10">
 
+            {canViewProjects && <>
             <div data-tour="projects-actions" className="mx-4 flex flex-wrap items-center gap-3 sm:mx-8">
             <button
              onClick={() => navigate(`/projects/create`, {
@@ -191,9 +195,13 @@ function ProjectOverview() {
                             </tbody>
                         </table>    
                     </div>
+            </>}
+            <div className="mx-4 my-6 sm:mx-8">
+                <WorkAssignmentsPanel key={user?.role} initialView={user?.role === "admin" ? "team" : "relevant"} initialStatus="" />
+            </div>
         </main>
 
-        <ProjectImportDialog
+        {canViewProjects && <ProjectImportDialog
             open={showImport}
             canCreateCustomer={["admin", "manager"].includes(user?.role) && user?.features?.includes("crm") === true}
             onClose={() => setShowImport(false)}
@@ -202,7 +210,7 @@ function ProjectOverview() {
                 setShowImport(false);
                 navigate(`/Projects/${projectId}`);
             }}
-        />
+        />}
 
     </div>
     </>

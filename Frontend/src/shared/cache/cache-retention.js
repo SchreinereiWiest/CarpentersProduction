@@ -7,8 +7,6 @@ import {
     openDb,
     setMetadata
 } from "./indexed-db.js";
-import { clearGlobalMemoryCache } from "./global-cache.js";
-import { clearProjectMemoryCache } from "./project-cache.js";
 import { clearProjectAssetMemory } from "./project-asset-cache.js";
 
 export const DEFAULT_CACHE_RETENTION_DAYS = 30;
@@ -132,8 +130,6 @@ const cleanup = async retentionDays => {
     });
 
     if (filesDeleted > 0) {
-        clearGlobalMemoryCache();
-        clearProjectMemoryCache();
         clearProjectAssetMemory();
     }
     await setMetadata(LAST_CLEANUP_KEY, Date.now());

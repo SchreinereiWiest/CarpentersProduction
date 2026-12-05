@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useApp } from '../../app/providers/AppContext.js';
+import { useAuth } from '../../app/providers/AuthContext.js';
 import { Link } from "react-router";
 import ProtectedElement from '../../app/routing/ProtectedElement.jsx';
 import { isWorkspacePane } from '../workspace/workspace-settings.js';
@@ -9,6 +10,7 @@ import { isWorkspacePane } from '../workspace/workspace-settings.js';
 function SideBar({selected=0, onNavigate}) {
 
     const {SideBarCollapsed, setSideBarCollapsed} = useApp();
+    const projectsLabel = useAuth()?.user?.features?.includes("work-preparation") ? "Projekte" : "Aufträge";
 
     const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -109,8 +111,8 @@ return (
             </Link>
         </ProtectedElement>
 
-        <ProtectedElement requiredRole="user" requiredFeature="work-preparation">
-        <Link to="/Projects" aria-label="Projekte" title="Projekte" className={SideBarCollapsed ? selected===2
+        <ProtectedElement requiredRole="user">
+        <Link to="/Projects" aria-label={projectsLabel} title={projectsLabel} className={SideBarCollapsed ? selected===2
             ? "bg-gray-900 text-white flex-shrink-0 inline-flex items-center justify-center h-14 w-full rounded-lg"
             : "text-gray-400 hover:bg-gray-700 flex-shrink-0 inline-flex items-center justify-center h-14 w-full rounded-lg"
             : selected===2
@@ -125,7 +127,7 @@ return (
                 <path
                     d="M2.813 15c-.725 0-1.313.588-1.313 1.313V18a3 3 0 0 0 3 3h15a3 3 0 0 0 3-3v-1.688c0-.724-.588-1.312-1.313-1.312h-4.233a3 3 0 0 0-2.496 1.336l-.164.246a1.5 1.5 0 0 1-1.248.668h-2.092a1.5 1.5 0 0 1-1.248-.668l-.164-.246A3 3 0 0 0 7.046 15H2.812Z" />
             </svg>
-            <span className={SideBarCollapsed ? "hidden" : "pl-2 block" }>Projekte</span>
+            <span className={SideBarCollapsed ? "hidden" : "pl-2 block" }>{projectsLabel}</span>
         </Link>
         </ProtectedElement>
 

@@ -8,7 +8,6 @@
 | `AuthContext` | aktuelle Identität und Ladezustand | bis zum Reload; Quelle ist `/api/auth/me` |
 | Komponenten-State | Formulare, Auswahl, Editor-, Kamera- und Modalzustände | Lebensdauer der Seite/Komponente |
 | Custom Hooks | Unternehmenssettings und Mitarbeiterkalender | Lebensdauer der konsumierenden Seite |
-| Memory Cache | geladene Projekt- und globale JSON-Dateien | bis zum Reload |
 | IndexedDB | Projektdateien und globale Settings | browserpersistent bis zur Invalidierung/Expiration |
 
 ## API-Helfer
@@ -19,24 +18,20 @@ Direkte Axios-Aufrufe werden für Stammdaten, Material, Zeiten, Dateien und Arch
 
 ## Cache-Lesepfad
 
-Projektdateien (`list`, `cabinet`, `nesting`) und globale Einstellungsdateien verwenden dieselbe Reihenfolge:
+Projektdateien wie `list`, `cabinet` und `nesting` sowie globale Einstellungsdateien werden zuerst in IndexedDB gelesen. Dort sind bestätigte Cache-Stände für fünf Minuten gültig. Bei fehlenden, abgelaufenen oder als veraltet markierten Dateien wartet der Lesezugriff auf die Versionsprüfung. Der Dateiinhalt wird nur bei fehlendem Cache-Stand oder abweichender Version geladen. Parallele Lesezugriffe derselben Datei teilen sich den Abruf.
 
-1. Wert aus dem Modul-`Map` lesen.
-2. IndexedDB-Datenbank `carpentersproduction`, Store `projectFiles`, abfragen.
-3. Ablaufzeit anhand der Cache-Einstellung prüfen.
-4. Bei Miss über Backend/Garage laden.
-5. Memory Cache und IndexedDB aktualisieren.
+`uploadProjectFile` und `uploadGlobalFile` schließen zuerst den Schreibvorgang in IndexedDB ab. Nachfolgende Ansichten erhalten diesen lokalen Stand, während die Warteschlange ihn zum Server überträgt. Beim Projektexport wartet die Anwendung auf die Synchronisierung, weil der Server das Archiv erstellt.
 
-Projektkeys besitzen das Format `project:{projectId}:{file}`, globale Keys `global:{file}`. `uploadProjectFile` und `uploadGlobalFile` schreiben erst zum Server und aktualisieren danach beide Cache-Ebenen.
+Der Cache prüft aktive Dateien alle fünf Minuten. Serverereignisse markieren betroffene Dateien als veraltet und stoßen die Prüfung früher an. Eine laufende Serveraktualisierung übernimmt ihren Inhalt nur, wenn der Cache-Eintrag inzwischen unverändert geblieben ist. Offline stehen lokale Änderungen und die zuletzt bestätigten, aktuell nicht als veraltet bekannten Dateien zur Verfügung.
 
 ## Invalidierung
 
 - `invalidateProjectFile`: genau eine Projektdatei entfernen.
 - `invalidateProject`: alle Einträge einer Projekt-ID per Cursor entfernen.
-- `invalidateAllProjects`: gesamten Store leeren.
+- `invalidateAllProjects`: Projektdateien und Projektanhänge entfernen.
 - `invalidateGlobalFile`: genau eine globale Datei entfernen.
 
-Der Memory Cache besitzt aktuell keine exportierte Invalidierungsfunktion. Ein IndexedDB-Delete entfernt daher nicht automatisch bereits geladene Werte aus dem laufenden Tab.
+Projektkeys besitzen das Format `project:{projectId}:{file}`, globale Keys `global:{file}`. JSON-Lesezugriffe verwenden IndexedDB auch über Tabgrenzen hinweg.
 
 ## Unternehmenssettings
 

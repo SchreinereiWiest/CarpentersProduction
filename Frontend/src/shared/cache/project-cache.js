@@ -1,11 +1,12 @@
 import {
     getCachedProjectFile,
     getCachedProjectFileByKey,
+    getProjectCacheKey,
     invalidateProjectFile,
     listProjectFiles,
+    projectFileEntry,
     setCachedProjectFile
 } from "./project-indexed-db.js";
-import { touchCachedFile } from "./indexed-db.js";
 import { downloadFile, readDownloadMetadata, uploadJSONFile } from "../api/file-api.js";
 import { OfflineResourceUnavailableError } from "../offline/offline-errors.js";
 import { createUuid } from "../utils/uuid.js";
@@ -19,34 +20,20 @@ import {
     CALCULATION_SOURCE_HEADER
 } from "@Engine/contracts/project/calculation-source.js";
 import { isLocalProject } from "../offline/local-projects.js";
+import { hasLocalJsonChanges, isFreshJson, queueJsonRefresh } from "./json-cache-refresh.js";
 
-const memoryCache = new Map();
-const activeRevalidations = new Map();
 const activeUploads = new Map();
 let activeSync = null;
-const REVALIDATE_INTERVAL_MS = 5 * 60 * 1000;
 const ACTIVE_CACHE_WINDOW_MS = 60 * 60 * 1000;
-const cacheKey = (projectId, file) => `${projectId}:${file}`;
 const isOffline = () => typeof navigator !== "undefined" && !navigator.onLine;
 const newMutationId = createUuid;
 const generatedPath = entry =>
     `/api/projects/generated/${entry.projectId}/${entry.file.replace(/\.json$/i, "")}`;
 
-const remember = entry => {
-    memoryCache.set(cacheKey(entry.projectId, entry.file), entry);
-    return entry;
-};
-
-export const clearProjectMemoryCache = () => memoryCache.clear();
-
-/** Entfernt eine einzelne Projektdatei aus Speicher und IndexedDB, damit ein serverseitig geänderter Inhalt sofort neu geladen werden kann. */
-export const invalidateProjectFileCache = async ({ projectId, file }) => {
-    memoryCache.delete(cacheKey(projectId, file));
-    await invalidateProjectFile({ projectId, file });
-};
+export const invalidateProjectFileCache = invalidateProjectFile;
 
 const storeEntry = async entry => {
-    const stored = remember(await setCachedProjectFile(entry));
+    const stored = await setCachedProjectFile(entry);
     if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("offline-cache-changed"));
     }
@@ -58,7 +45,7 @@ const missingOfflineFile = (projectId, file) => {
         id: `missing-file:${projectId}:${file}`,
         type: "warning",
         title: "Offline-Inhalt nicht verfügbar",
-        message: `${file} wurde für dieses Projekt nicht heruntergeladen.`,
+        message: `${file} ist für dieses Projekt nicht in der aktuellen Version verfügbar.`,
         persistent: false
     });
     throw new OfflineResourceUnavailableError(`${projectId}/${file}`);
@@ -66,93 +53,26 @@ const missingOfflineFile = (projectId, file) => {
 
 const isNetworkError = error => !error.response || error.code === "ERR_NETWORK";
 
-const revalidateProjectFile = async ({
-    projectId,
-    file,
-    cached,
-    loadFromServer,
-    force = false,
-    redownload = false
-}) => {
-    if (isOffline()
-        || !cached
-        || ["local", "pending", "conflict", "error"].includes(cached.syncStatus)
-        || !loadFromServer?.download?.getDescriptor) {
-        return cached;
-    }
-    if (!force && Date.now() - (cached.lastValidatedAt ?? 0) < REVALIDATE_INTERVAL_MS) return cached;
-
-    const descriptor = await loadFromServer.download.getDescriptor(loadFromServer.path, {
-        offlineManagedResource: true,
-        backgroundCacheValidation: true
-    });
-    if (descriptor.exists === false) {
-        await invalidateProjectFile({ projectId, file });
-        memoryCache.delete(cacheKey(projectId, file));
-        window.dispatchEvent(new CustomEvent("s3-cache-updated", {
-            detail: { scope: "project", projectId, file, removed: true }
-        }));
-        return null;
-    }
-
-    if (!redownload && descriptor.serverVersion != null && cached.serverVersion === descriptor.serverVersion) {
-        return storeEntry({
-            ...cached,
-            fileId: cached.fileId ?? descriptor.fileId ?? null,
-            calculationSource: descriptor.calculationSource ?? cached.calculationSource ?? null,
-            sourcePath: loadFromServer.path,
-            lastAccessedAt: Date.now(),
-            lastValidatedAt: Date.now()
-        });
-    }
-
-    const data = loadFromServer.download.fromDescriptor
-        ? await loadFromServer.download.fromDescriptor(descriptor)
-        : await loadFromServer.download(loadFromServer.path);
-    if (data == null) return cached;
-    const metadata = readDownloadMetadata(data);
-    const version = metadata.serverVersion ?? descriptor.serverVersion ?? cached.serverVersion;
-    const entry = await storeEntry({
+const refreshProjectFile = ({ projectId, file, ...options }) => queueJsonRefresh({
+    key: getProjectCacheKey(projectId, file),
+    ...options,
+    buildEntry: ({ path, data, cached, metadata }) => projectFileEntry({
         projectId,
         file,
         data,
-        fileId: metadata.fileId ?? descriptor.fileId ?? cached.fileId ?? null,
-        serverVersion: version,
-        baseVersion: version,
-        baseData: data,
-        localRevision: 0,
-        syncStatus: "synced",
-        calculationSource: metadata.calculationSource ?? descriptor.calculationSource ?? null,
-        sourcePath: loadFromServer.path,
-        lastAccessedAt: Date.now(),
-        lastValidatedAt: Date.now(),
-        retentionProtected: cached.retentionProtected
-    });
-    window.dispatchEvent(new CustomEvent("s3-cache-updated", {
-        detail: { scope: "project", projectId, file, version }
-    }));
-    return entry;
-};
-
-const queueProjectRevalidation = options => {
-    const key = cacheKey(options.projectId, options.file);
-    if (activeRevalidations.has(key)) {
-        const active = activeRevalidations.get(key);
-        return options.redownload
-            ? active.then(() => queueProjectRevalidation(options))
-            : active;
+        fileId: metadata.fileId ?? cached?.fileId ?? null,
+        serverVersion: metadata.serverVersion ?? null,
+        calculationSource: metadata.calculationSource ?? cached?.calculationSource ?? null,
+        sourcePath: path,
+        lastAccessedAt: cached?.lastAccessedAt,
+        retentionProtected: cached?.retentionProtected
+    }),
+    onChange: entry => {
+        if (options.background) window.dispatchEvent(new CustomEvent("s3-cache-updated", {
+            detail: { scope: "project", projectId, file, version: entry?.serverVersion, removed: !entry }
+        }));
     }
-    const task = revalidateProjectFile(options)
-        .catch(error => {
-            if (!isNetworkError(error)) {
-                console.warn(`Cache-Prüfung für ${options.file} fehlgeschlagen`, error);
-            }
-            return { cacheRefreshFailed: true, error };
-        })
-        .finally(() => activeRevalidations.delete(key));
-    activeRevalidations.set(key, task);
-    return task;
-};
+});
 
 export const getProjectFile = async ({
     projectId,
@@ -163,68 +83,24 @@ export const getProjectFile = async ({
     const result = (data, calculationSource = null) => includeCalculationSource
         ? { data, calculationSource }
         : data;
-    const key = cacheKey(projectId, file);
-    const memoryEntry = memoryCache.get(key);
-    const cached = memoryEntry ?? await getCachedProjectFile({ projectId, file });
-    const localOnly = await isLocalProject(projectId);
-    if (cached) remember(cached);
-    if (memoryEntry) void touchCachedFile(memoryEntry.key);
-
-    if (localOnly) {
+    const cached = await getCachedProjectFile({ projectId, file });
+    if (hasLocalJsonChanges(cached) || await isLocalProject(projectId)) {
         return result(cached?.data ?? null, cached?.calculationSource);
     }
-
-    if (cached && ["pending", "conflict", "error"].includes(cached.syncStatus)) {
-        return result(cached.data, cached.calculationSource);
-    }
     if (isOffline()) {
-        if (cached) return result(cached.data, cached.calculationSource);
+        if (cached && cached.lastValidatedAt !== 0) return result(cached.data, cached.calculationSource);
         return missingOfflineFile(projectId, file);
     }
-    if (cached) {
-        void queueProjectRevalidation({ projectId, file, cached, loadFromServer, force: true });
-        return result(cached.data, cached.calculationSource);
-    }
+    if (isFreshJson(cached)) return result(cached.data, cached.calculationSource);
 
     try {
-        const descriptorLoader = loadFromServer.download.getDescriptor;
-        let descriptor = null;
-        if (descriptorLoader) {
-            descriptor = await descriptorLoader(loadFromServer.path, { offlineManagedResource: true });
-            if (descriptor.exists === false) {
-                return result(null, descriptor.calculationSource);
-            }
-        }
-
-        const data = descriptor && loadFromServer.download.fromDescriptor
-            ? await loadFromServer.download.fromDescriptor(descriptor)
-            : await loadFromServer.download(loadFromServer.path);
-        if (data == null) return result(null, descriptor?.calculationSource);
-        const metadata = readDownloadMetadata(data);
-        const entry = await storeEntry({
-            projectId,
-            file,
-            data,
-            fileId: metadata.fileId ?? descriptor?.fileId ?? null,
-            serverVersion: metadata.serverVersion ?? descriptor?.serverVersion ?? null,
-            baseVersion: metadata.serverVersion ?? descriptor?.serverVersion ?? null,
-            baseData: data,
-            localRevision: 0,
-            syncStatus: "synced",
-            calculationSource: metadata.calculationSource ?? descriptor?.calculationSource ?? null,
-            sourcePath: loadFromServer.path,
-            lastAccessedAt: Date.now(),
-            lastValidatedAt: Date.now()
-        });
-        return result(entry.data, entry.calculationSource);
+        const { entry, calculationSource } = await refreshProjectFile({ projectId, file, loadFromServer });
+        return result(entry?.data ?? null, entry?.calculationSource ?? calculationSource);
     } catch (error) {
-        if (cached && (error.code === "ERR_NETWORK" || error.code === "OFFLINE_RESOURCE_UNAVAILABLE" || !error.response)) {
-            return result(cached.data, cached.calculationSource);
-        }
-        if (!cached && (error.code === "ERR_NETWORK" || error.code === "OFFLINE_RESOURCE_UNAVAILABLE" || !error.response)) {
-            return missingOfflineFile(projectId, file);
-        }
-        throw error;
+        if (!isNetworkError(error)) throw error;
+        const latest = await getCachedProjectFile({ projectId, file });
+        if (latest && latest.lastValidatedAt !== 0) return result(latest.data, latest.calculationSource);
+        return missingOfflineFile(projectId, file);
     }
 };
 
@@ -352,6 +228,7 @@ const sendEntry = async (entry, upload = uploadJSONFile) => {
             baseData: entry.data,
             localRevision: 0,
             syncStatus: "synced",
+            lastValidatedAt: Date.now(),
             updatedLocallyAt: null,
             idempotencyKey: null,
             remoteData: null,
@@ -560,21 +437,24 @@ export const refreshCachedProjectFiles = async ({
     const now = Date.now();
     const entries = await listProjectFiles();
     for (const cached of entries) {
-        if (["local", "pending", "conflict", "error"].includes(cached.syncStatus)) continue;
+        if (hasLocalJsonChanges(cached) || (!force && !redownload && isFreshJson(cached))) continue;
         if (!includeInactive
             && now - (cached.lastAccessedAt ?? cached.cachedAt ?? 0) > ACTIVE_CACHE_WINDOW_MS) continue;
         const path = cached.sourcePath ?? generatedPath(cached);
         result.total += 1;
-        const refreshed = await queueProjectRevalidation({
-            projectId: cached.projectId,
-            file: cached.file,
-            cached,
-            force,
-            redownload,
-            loadFromServer: { download: downloadFile, path }
-        });
-        if (refreshed?.cacheRefreshFailed) result.failed += 1;
-        else result.refreshed += 1;
+        try {
+            await refreshProjectFile({
+                projectId: cached.projectId,
+                file: cached.file,
+                force,
+                redownload,
+                background: true,
+                loadFromServer: { download: downloadFile, path }
+            });
+            result.refreshed += 1;
+        } catch {
+            result.failed += 1;
+        }
     }
     return result;
 };

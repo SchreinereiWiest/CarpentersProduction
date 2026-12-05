@@ -1,7 +1,5 @@
 import { markCachedFileStale } from "../cache/indexed-db.js";
-import { clearGlobalMemoryCache } from "../cache/global-cache.js";
 import { markServerReachable, verifyServerConnection } from "./http-client.js";
-import { clearProjectMemoryCache } from "../cache/project-cache.js";
 import { refreshActiveS3Caches } from "../cache/cache-refresh.js";
 
 export const connectFileChangeEvents = () => {
@@ -25,10 +23,7 @@ export const connectFileChangeEvents = () => {
                 const affected = await markCachedFileStale(change);
                 if (!affected) return;
 
-                clearGlobalMemoryCache();
-                clearProjectMemoryCache();
-                window.dispatchEvent(new CustomEvent("s3-cache-invalidated", { detail: change }));
-                await refreshActiveS3Caches({ force: true });
+                await refreshActiveS3Caches({ afterCurrent: true });
             } catch (error) {
                 console.warn("Dateiänderung konnte nicht in den lokalen Cache übernommen werden", error);
             }

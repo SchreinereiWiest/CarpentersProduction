@@ -6,20 +6,19 @@ const mocks = vi.hoisted(() => ({
   loadDocument: vi.fn(),
   saveDocument: vi.fn(),
   createDocument: vi.fn(),
-  loadAssignees: vi.fn(),
-  assignDocument: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
   user: { id: "admin-1", role: "admin" }
 }));
 
 vi.mock("../src/app/providers/AuthContext.js", () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock("../src/shared/components/sideBar.jsx", () => ({ default: () => <nav aria-label="Sidebar"/> }));
+vi.mock("axios", () => ({ default: { get: mocks.get, post: mocks.post } }));
 vi.mock("../src/shared/settings/company-settings.js", () => ({ loadCompanySettings: vi.fn(async () => ({ branding: { logoDataUrl: "data:image/png;base64,AAAA" } })) }));
 vi.mock("../src/features/commercial/commercialApi.js", () => ({
   loadCommercialDocument: mocks.loadDocument,
   saveCommercialDocument: mocks.saveDocument,
   createCommercialDocument: mocks.createDocument,
-  loadCommercialDocumentAssignees: mocks.loadAssignees,
-  assignCommercialDocument: mocks.assignDocument
 }));
 
 import CommercialDocumentEditorPage from "../src/features/commercial/CommercialDocumentEditorPage.jsx";
@@ -100,16 +99,21 @@ describe("strukturierter Belegeditor", () => {
   it("weist einen festgesetzten Beleg einem Mitarbeiter zur Bearbeitung zu", async () => {
     const employeeId = "11111111-1111-4111-8111-111111111111";
     mocks.loadDocument.mockResolvedValue({ ...document, fieldValues: { editorLocked: true }, assignedTo: null });
-    mocks.loadAssignees.mockResolvedValue([{ id: employeeId, name: "Anna Holz", role: "user" }]);
-    mocks.assignDocument.mockResolvedValue({ ...document, fieldValues: { editorLocked: true }, assignedToId: employeeId, assignedTo: { id: employeeId, firstName: "Anna", lastName: "Holz" } });
+    mocks.get.mockImplementation(async url => ({ data: url.endsWith("/options")
+      ? { assignees: [{ id: employeeId, name: "Anna Holz", role: "user" }], projects: [] }
+      : { assignments: [] } }));
+    mocks.post.mockResolvedValue({ data: { assignment: { id: "task-1" } } });
 
     render(<MemoryRouter initialEntries={["/Belege/document-1"]}><Routes><Route path="/Belege/:documentId" element={<CommercialDocumentEditorPage/>}/></Routes></MemoryRouter>);
 
     fireEvent.click(await screen.findByRole("button", { name: "Bearbeitung zuweisen" }));
-    fireEvent.change(await screen.findByLabelText("Bearbeiter"), { target: { value: employeeId } });
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Bearbeitung zuweisen" })).getByRole("button", { name: "Bearbeitung zuweisen" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Neuer Auftrag" }));
+    fireEvent.click(await dialog.findByLabelText("Anna Holz"));
+    fireEvent.click(dialog.getByRole("button", { name: "Auftrag erstellen" }));
 
-    await waitFor(() => expect(mocks.assignDocument).toHaveBeenCalledWith("document-1", employeeId));
-    expect(await screen.findByText("Die Belegbearbeitung wurde zugewiesen.")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/work-assignments", expect.objectContaining({
+      kind: "commercial_document", sourceId: "document-1", assigneeIds: [employeeId], isPrivate: false
+    })));
+    expect(await screen.findByText("Der Auftrag zum Beleg wurde gespeichert.")).toBeInTheDocument();
   });
 });

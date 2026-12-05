@@ -45,6 +45,53 @@ export const openDb = () => {
 
 const globalKey = file => `global:${file}`;
 
+export const readCachedFile = async key => {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+        const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(key);
+        request.onsuccess = () => resolve(request.result ?? null);
+        request.onerror = () => reject(request.error);
+    });
+};
+
+// Prüfen und schreiben in derselben Transaktion, auch wenn ein anderer Tab speichert.
+export const replaceCachedFile = async (key, expected, replacement) => {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE_NAME, "readwrite");
+        const store = transaction.objectStore(STORE_NAME);
+        const request = store.get(key);
+        let applied = false;
+        transaction.oncomplete = () => resolve(applied);
+        transaction.onabort = () => reject(transaction.error);
+        request.onsuccess = () => {
+            const current = request.result ?? null;
+            if (Boolean(current) !== Boolean(expected) || (current && (
+                current.cachedAt !== expected.cachedAt
+                || current.lastValidatedAt !== expected.lastValidatedAt
+                || current.announcedServerVersion !== expected.announcedServerVersion
+                || current.announcedFileId !== expected.announcedFileId
+                || current.fileId !== expected.fileId
+                || current.version !== expected.version
+                || current.serverVersion !== expected.serverVersion
+                || current.syncStatus !== expected.syncStatus
+                || current.idempotencyKey !== expected.idempotencyKey
+                || current.mutationId !== expected.mutationId
+            ))) return;
+            if (replacement) {
+                store.put({
+                    ...replacement,
+                    lastAccessedAt: Math.max(current?.lastAccessedAt ?? 0, replacement.lastAccessedAt ?? 0),
+                    retentionProtected: current?.retentionProtected || replacement.retentionProtected
+                });
+            } else {
+                store.delete(key);
+            }
+            applied = true;
+        };
+    });
+};
+
 export const getCachedGlobalFile = async ({ file }) => {
     const db = await openDb();
     return new Promise((resolve, reject) => {
@@ -62,7 +109,7 @@ export const getCachedGlobalFile = async ({ file }) => {
     });
 };
 
-export const setCachedGlobalFile = async ({
+export const globalFileEntry = ({
     file,
     data,
     version = null,
@@ -77,34 +124,34 @@ export const setCachedGlobalFile = async ({
     lastAccessedAt = Date.now(),
     lastValidatedAt = Date.now(),
     retentionProtected = false
-}) => {
-    const db = await openDb();
-    const entry = {
-        key: globalKey(file),
-        file,
-        data,
-        version: version ?? Date.now(),
-        fileId,
-        sourcePath,
-        uploadPath,
-        syncStatus,
-        localRevision,
-        mutationId,
-        updatedLocallyAt,
-        error,
-        lastAccessedAt,
-        lastValidatedAt,
-        retentionProtected,
-        cachedAt: Date.now(),
-        scope: "global"
-    };
+}) => ({
+    key: globalKey(file),
+    file,
+    data,
+    version: version ?? Date.now(),
+    fileId,
+    sourcePath,
+    uploadPath,
+    syncStatus,
+    localRevision,
+    mutationId,
+    updatedLocallyAt,
+    error,
+    lastAccessedAt,
+    lastValidatedAt,
+    retentionProtected,
+    cachedAt: Date.now(),
+    scope: "global"
+});
 
+export const setCachedGlobalFile = async options => {
+    const db = await openDb();
+    const entry = globalFileEntry(options);
     return new Promise((resolve, reject) => {
-        const request = db.transaction(STORE_NAME, "readwrite")
-            .objectStore(STORE_NAME)
-            .put(entry);
-        request.onsuccess = () => resolve(entry);
-        request.onerror = () => reject(request.error);
+        const transaction = db.transaction(STORE_NAME, "readwrite");
+        transaction.objectStore(STORE_NAME).put(entry);
+        transaction.oncomplete = () => resolve(entry);
+        transaction.onabort = () => reject(transaction.error);
     });
 };
 
@@ -168,9 +215,13 @@ export const markCachedFileStale = async change => {
             const cursor = event.target.result;
             if (!cursor) return resolve(affected);
             const entry = cursor.value;
-            const hasLocalChanges = ["project", "global"].includes(entry.scope)
-                && ["pending", "conflict", "error"].includes(entry.syncStatus);
-            if (cacheEntryMatchesChange(entry, change) && !hasLocalChanges) {
+            const hasLocalChanges = ["local", "pending", "conflict", "error"].includes(entry.syncStatus) || entry.localOnly;
+            const sameFile = change.fileId && change.fileId === entry.fileId;
+            const currentVersion = entry.serverVersion ?? entry.version;
+            const alreadyCurrent = change.action !== "deleted" && sameFile
+                && currentVersion != null && change.serverVersion != null
+                && Number(currentVersion) >= Number(change.serverVersion);
+            if (cacheEntryMatchesChange(entry, change) && !hasLocalChanges && !alreadyCurrent) {
                 affected += 1;
                 if (change.action === "deleted") {
                     cursor.delete();
@@ -178,7 +229,8 @@ export const markCachedFileStale = async change => {
                     cursor.update({
                         ...entry,
                         lastValidatedAt: 0,
-                        announcedServerVersion: change.serverVersion ?? null
+                        announcedServerVersion: change.serverVersion ?? null,
+                        announcedFileId: change.fileId ?? null
                     });
                 }
             }

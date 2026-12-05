@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useParams } from "react-router";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 
 import CacheRefreshBoundary from "../shared/components/offline/CacheRefreshBoundary.jsx";
 import OfflineStatusCenter from "../shared/components/offline/OfflineStatusCenter.jsx";
@@ -53,6 +53,11 @@ function LegacyCadRedirect() {
   return <Navigate to={`/Projects/Aufmas/${projectId}`} replace />;
 }
 
+function LegacyAssignmentsRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={{ pathname: "/Projects", search, hash: "#auftraege" }} replace />;
+}
+
 const protectedPage = (element, requiredRole = "user", requiredFeatures = []) => (
   <ProtectedRoute requiredRole={requiredRole} requiredFeatures={requiredFeatures}>{element}</ProtectedRoute>
 );
@@ -69,6 +74,7 @@ export default function AppRouter() {
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/init" element={protectedPage(<OnboardingPage />, "admin")} />
           <Route path="/" element={protectedPage(<DashboardPage />, undefined)} />
+          <Route path="/Aufgaben" element={<LegacyAssignmentsRedirect />} />
 
           <Route path="/Management" element={protectedPage(<ManagementLayout />, "admin", ["business-management"])}>
             <Route index element={<ManagementOverview />} />
@@ -89,7 +95,7 @@ export default function AppRouter() {
             <Route index element={<ManagementDocuments />} />
           </Route>
 
-          <Route path="/Projects" element={protectedPage(<ProjectOverviewPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects" element={protectedPage(<ProjectOverviewPage />)} />
           <Route path="/Calendar" element={protectedPage(<CalendarPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/:projectId" element={protectedPage(<ProjectHomePage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Aufmas/:projectId" element={protectedPage(<MeasurementPage />, "user", ["work-preparation"])} />

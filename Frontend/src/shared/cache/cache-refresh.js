@@ -1,6 +1,5 @@
 import {
     refreshCachedGlobalFiles,
-    S3_REVALIDATE_INTERVAL_MS,
     syncPendingGlobalFiles
 } from "./global-cache.js";
 import { refreshCachedProjectAssets } from "./project-asset-cache.js";
@@ -11,22 +10,43 @@ import {
     setSyncing
 } from "../offline/offline-status.js";
 import { MANUAL_CACHE_REFRESH_COMPLETE_EVENT } from "./cache-events.js";
+import { S3_REVALIDATE_INTERVAL_MS } from "./json-cache-refresh.js";
 
 let installed = false;
 let activeRefresh = null;
+let activeUploadRetry = null;
+let queuedRefresh = null;
+let forceQueuedRefresh = false;
 
-export const refreshActiveS3Caches = ({ force = false } = {}) => {
-    if (activeRefresh || typeof navigator === "undefined" || !navigator.onLine) return activeRefresh;
-    activeRefresh = Promise.allSettled([
+export const refreshActiveS3Caches = ({ force = false, afterCurrent = false } = {}) => {
+    if (typeof navigator === "undefined" || !navigator.onLine) return activeRefresh;
+    if (activeRefresh) {
+        if (!force && !afterCurrent) return activeRefresh;
+        // Ein Ereignis kann eintreffen, nachdem sein Cache-Eintrag bereits geprüft wurde.
+        forceQueuedRefresh ||= force;
+        queuedRefresh ??= activeRefresh.then(() => {
+            const force = forceQueuedRefresh;
+            queuedRefresh = null;
+            forceQueuedRefresh = false;
+            return refreshActiveS3Caches({ force });
+        });
+        return queuedRefresh;
+    }
+    activeUploadRetry ??= Promise.allSettled([
         syncPendingProjectFiles(),
-        syncPendingGlobalFiles(),
+        syncPendingGlobalFiles()
+    ]).finally(() => {
+        activeUploadRetry = null;
+    });
+    const task = Promise.allSettled([
         refreshCachedGlobalFiles({ force }),
         refreshCachedProjectFiles({ force }),
         refreshCachedProjectAssets({ force })
     ]).finally(() => {
-        activeRefresh = null;
+        if (activeRefresh === task) activeRefresh = null;
     });
-    return activeRefresh;
+    activeRefresh = task;
+    return task;
 };
 
 const summarizeRefresh = settled => settled.reduce((summary, item) => {
@@ -52,7 +72,7 @@ export const redownloadCachedS3Files = async () => {
         return { total: 0, refreshed: 0, failed: 0 };
     }
 
-    if (activeRefresh) await activeRefresh;
+    while (activeRefresh) await activeRefresh;
     setSyncing(true);
     try {
         activeRefresh = Promise.allSettled([

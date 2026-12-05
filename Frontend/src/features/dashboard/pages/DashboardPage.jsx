@@ -1,3 +1,5 @@
+import WorkAssignmentModal from "../../assignments/WorkAssignmentModal.jsx";
+import { assignmentDueDate, assignmentStatuses } from "../../assignments/workAssignmentApi.js";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { Link } from "react-router";
@@ -37,20 +39,19 @@ function Module({ title, eyebrow, action, children }) {
 
 const assignmentKindLabel = kind => ({ project: "Projekt", commercial_document: "Beleg", paperless_document: "Dokument" })[kind] || "Auftrag";
 
-function AssignmentModule({ assignments, completed, onComplete, onDismiss, busyId }) {
+function AssignmentModule({ assignments, completed, onComplete, onDismiss, onOpen, onCreate, busyId }) {
     const empty = !assignments.length && !completed.length;
-    return <Module title="Meine Aufträge" eyebrow="Zuweisungen" action={<Link to="/Projects" className="text-xs text-blue-300 hover:underline">Alle Projekte</Link>}>
+    return <Module title="Meine Aufträge" eyebrow="Zuweisungen" action={<div className="flex flex-wrap items-center gap-3"><Link to="/Projects#auftraege" className="text-xs text-blue-300 hover:underline">Alle Aufträge</Link><button type="button" onClick={onCreate} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold hover:bg-blue-500">+ Auftrag</button></div>}>
         {empty ? <EmptyState>Dir sind aktuell keine Aufträge oder Belege zugewiesen.</EmptyState> : <div className="space-y-3">
             {assignments.map(assignment => <article key={assignment.id} className="rounded-xl border border-slate-700 bg-slate-900/65 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3"><Link to={assignment.href} className="min-w-0 font-semibold text-blue-200 hover:underline">{assignment.title}</Link><span className="rounded-full bg-blue-950 px-2 py-1 text-[10px] uppercase text-blue-300">{assignmentKindLabel(assignment.kind)}</span></div>
+                <div className="flex flex-wrap items-start justify-between gap-3"><button type="button" onClick={() => onOpen(assignment.id)} className="min-w-0 text-left font-semibold text-blue-200 hover:underline">{assignment.title}</button><span className="rounded-full bg-blue-950 px-2 py-1 text-[10px] uppercase text-blue-300">{assignmentKindLabel(assignment.kind)} · {assignmentStatuses[assignment.status]}</span></div>
                 {assignment.info && <p className="mt-2 text-sm leading-5 text-slate-300">{assignment.info}</p>}
-                {assignment.createdBy && <p className="mt-2 text-xs text-slate-500">Zugewiesen von {assignment.createdBy.name}</p>}
-                <div className="mt-3 flex flex-wrap gap-2"><Link to={assignment.href} className="rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">Öffnen</Link><button type="button" disabled={busyId === assignment.id} onClick={() => onComplete(assignment.id)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50">Abgeschlossen</button></div>
+                {assignment.createdBy && <p className="mt-2 text-xs text-slate-500">Zugewiesen von {assignment.createdBy.name}{assignment.dueDate ? ` · Fällig am ${assignmentDueDate(assignment.dueDate)}` : ""}</p>}
+                <div className="mt-3 flex flex-wrap gap-2">{assignment.href && <Link to={assignment.href} className="rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">{assignment.kind === "project" ? "Projekt öffnen" : "Beleg öffnen"}</Link>}<button type="button" disabled={busyId === assignment.id} onClick={() => onComplete(assignment.id)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50">Abgeschlossen</button></div>
             </article>)}
             {completed.length > 0 && <div className="pt-2"><p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Abschlussmeldungen</p><div className="space-y-3">{completed.map(assignment => <article key={assignment.id} className="rounded-xl border border-emerald-800 bg-emerald-950/25 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3"><Link to={assignment.href} className="min-w-0 font-semibold text-emerald-200 hover:underline">{assignment.title}</Link><span className="rounded-full bg-emerald-950 px-2 py-1 text-[10px] uppercase text-emerald-300">Abgeschlossen</span></div>
-                <p className="mt-2 text-xs text-emerald-300">{assignment.assignee?.name || "Empfänger"} hat den Auftrag abgeschlossen.</p>
-                <div className="mt-3 flex flex-wrap gap-2"><Link to={assignment.href} className="rounded-lg border border-emerald-800 px-3 py-2 text-xs text-emerald-200 hover:bg-emerald-950">Auftrag ansehen</Link><button type="button" disabled={busyId === assignment.id} onClick={() => onDismiss(assignment.id)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50">Ausblenden</button></div>
+                <div className="flex flex-wrap items-start justify-between gap-3"><button type="button" onClick={() => onOpen(assignment.id)} className="min-w-0 text-left font-semibold text-emerald-200 hover:underline">{assignment.title}</button><span className="rounded-full bg-emerald-950 px-2 py-1 text-[10px] uppercase text-emerald-300">Abgeschlossen</span></div>
+                <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => onOpen(assignment.id)} className="rounded-lg border border-emerald-800 px-3 py-2 text-xs text-emerald-200 hover:bg-emerald-950">Auftrag ansehen</button><button type="button" disabled={busyId === assignment.id} onClick={() => onDismiss(assignment.id)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50">Ausblenden</button></div>
             </article>)}</div></div>}
         </div>}
     </Module>;
@@ -116,6 +117,12 @@ export default function DashboardPage() {
     const [companySettings, setCompanySettings] = useState(null);
     const [error, setError] = useState("");
     const [assignmentBusyId, setAssignmentBusyId] = useState("");
+    const [assignmentDialog, setAssignmentDialog] = useState(null);
+    const refreshAssignments = () => {
+        axios.get("/api/dashboard")
+            .then(({ data }) => setDashboard(data))
+            .catch(requestError => setError(requestError.response?.data?.message || "Aufträge konnten nicht aktualisiert werden."));
+    };
 
     useEffect(() => {
         let active = true;
@@ -152,7 +159,7 @@ export default function DashboardPage() {
         }
     };
     const renderModule = id => ({
-        assignments: <AssignmentModule assignments={dashboard.workAssignments || []} completed={dashboard.completedAssignments || []} busyId={assignmentBusyId} onComplete={assignmentId => updateAssignment(assignmentId, "complete")} onDismiss={assignmentId => updateAssignment(assignmentId, "dismiss")} />,
+        assignments: <AssignmentModule assignments={dashboard.workAssignments || []} completed={dashboard.completedAssignments || []} busyId={assignmentBusyId} onOpen={id => setAssignmentDialog({ assignmentId: id })} onCreate={() => setAssignmentDialog({})} onComplete={assignmentId => updateAssignment(assignmentId, "complete")} onDismiss={assignmentId => updateAssignment(assignmentId, "dismiss")} />,
         appointments: <AppointmentModule events={dashboard.events || []} admin={user?.role === "admin"} />,
         week: <WeekModule start={dashboard.week.start} events={dashboard.events || []} />,
         managerDocuments: <ManagerDocumentsModule documents={dashboard.assignedDocuments || []} />,
@@ -181,5 +188,6 @@ export default function DashboardPage() {
                 </>}
             </div>
         </main>
+        {assignmentDialog && <WorkAssignmentModal {...assignmentDialog} onClose={() => setAssignmentDialog(null)} onChanged={refreshAssignments} />}
     </div>;
 }

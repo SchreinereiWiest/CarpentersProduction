@@ -1,3 +1,6 @@
+import axios from "axios";
+import WorkAssignmentsPanel from "../../assignments/WorkAssignmentsPanel.jsx";
+import { assignmentStatuses } from "../../assignments/workAssignmentApi.js";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { dateInBerlin, today } from "@Engine/management/utils/dates.mjs";
@@ -22,19 +25,21 @@ const hours = minutes => `${new Intl.NumberFormat("de-DE", { maximumFractionDigi
 const money = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 
 export default function ManagementOverview() {
-  const { workspace, companySettings, year, busy, request } = useManagement();
+  const { workspace, companySettings, year, busy, request, refresh } = useManagement();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ assigneeId: "", projectId: "", info: "" });
+  const [planning, setPlanning] = useState(false);
+  const [assignmentError, setAssignmentError] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(() => workspace.employees.find(item => item.isActive)?.id || workspace.employees[0]?.id || "");
   const assignmentByEmployee = useMemo(() => workspace.assignments.reduce((groups, item) => {
     (groups[item.assigneeId] ||= []).push(item);
     return groups;
   }, {}), [workspace.assignments]);
-  const workAssignmentByEmployee = useMemo(() => (workspace.workAssignments || []).reduce((groups, item) => {
-    (groups[item.assignee?.id] ||= []).push(item);
+  const openTasks = useMemo(() => (workspace.workAssignments || []).filter(task => task.status !== "completed"), [workspace.workAssignments]);
+  const workAssignmentByEmployee = useMemo(() => openTasks.reduce((groups, task) => {
+    task.assignees.forEach(assignee => (groups[assignee.id] ||= []).push(task));
     return groups;
-  }, {}), [workspace.workAssignments]);
-  const assignedProjectIds = new Set(workspace.assignments.map(item => item.projectId));
+  }, {}), [openTasks]);
+  const assignedProjectIds = new Set(openTasks.map(item => item.project?.id).filter(Boolean));
   const stageByProject = new Map((workspace.projectStages || []).map(item => [item.projectId, item.stageId]));
   const activeEmployees = workspace.employees.filter(item => item.isActive);
   const profile = (workspace.employeeProfiles || []).find(item => item.userId === selectedEmployeeId);
@@ -54,17 +59,8 @@ export default function ManagementOverview() {
   }), [companySettings, profileDraft.vacationDays, selectedEmployeeId, workspace.timeSummary, workspace.vacationEvents, year]);
   const setProfileValue = (key, value) => setProfileState({ ...profileDraft, key: profileKey, [key]: value });
 
-  const editAssignment = assignment => setForm({
-    assigneeId: assignment.assigneeId,
-    projectId: assignment.projectId,
-    info: assignment.info || ""
-  });
-  const save = async event => {
-    event.preventDefault();
-    if (await request("post", "/assignments", form, "Auftrag wurde zugewiesen.")) {
-      setForm({ assigneeId: form.assigneeId, projectId: "", info: "" });
-    }
-  };
+  const refreshTasks = () => refresh().catch(error => setAssignmentError(error.response?.data?.message || "Aufträge konnten nicht aktualisiert werden."));
+
   const openCalendarPlanning = (assignment, project, employee) => {
     const schedule = (workspace.projectSchedules || []).find(item => item.projectId === project.id);
     const preliminaryStart = schedule?.plannedStart?.slice(0, 10)
@@ -82,78 +78,81 @@ export default function ManagementOverview() {
     } } });
   };
 
+  const planTask = async (task, employee, project, previous) => {
+    if (previous) {
+      openCalendarPlanning(previous, project, employee);
+      return;
+    }
+    setPlanning(true);
+    setAssignmentError("");
+    try {
+      const { data } = await axios.post("/api/management/assignments", {
+        projectId: project.id, assigneeId: employee.id, info: task.info, planningOnly: true
+      });
+      openCalendarPlanning(data, project, employee);
+    } catch (error) {
+      setAssignmentError(error.response?.data?.message || "Die Kalenderplanung konnte nicht geöffnet werden.");
+    } finally {
+      setPlanning(false);
+    }
+  };
+
   return <div className="space-y-6">
     <div data-tour="management-metrics" className="grid gap-4 sm:grid-cols-3">
       <Metric label="Aktive Mitarbeitende" value={activeEmployees.length} />
-      <Metric label="Laufende Zuweisungen" value={workspace.assignments.length} />
+      <Metric label="Laufende Zuweisungen" value={openTasks.length} />
       <Metric label="Noch nicht zugewiesene Projekte" value={workspace.projects.filter(item => !assignedProjectIds.has(item.id)).length} />
     </div>
 
-    <section data-tour="management-assignment" className="rounded-2xl border border-gray-700 bg-gray-800 p-5">
-      <div className="mb-5">
-        <h1 className="text-xl font-semibold">Auftrag zuweisen</h1>
-        <p className="mt-1 text-sm text-gray-400">Ein Projekt kann mehreren Mitarbeitenden zugewiesen werden. Das Infofeld dokumentiert Umfang, Übergaben oder bereits erledigte Arbeiten.</p>
-      </div>
-      <form onSubmit={save} className="grid gap-4 lg:grid-cols-[minmax(180px,0.8fr)_minmax(240px,1fr)_minmax(280px,2fr)_auto] lg:items-end">
-        <Field label="Mitarbeiter">
-          <select required value={form.assigneeId} onChange={event => setForm(current => ({ ...current, assigneeId: event.target.value }))} className={inputClass}>
-            <option value="">Auswählen …</option>
-            {activeEmployees.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Auftrag / Projekt">
-          <select required value={form.projectId} onChange={event => setForm(current => ({ ...current, projectId: event.target.value }))} className={inputClass}>
-            <option value="">Auswählen …</option>
-            {workspace.projects.map(item => <option key={item.id} value={item.id}>{item.projectNumber ? `${item.projectNumber} · ` : ""}{item.title}</option>)}
-          </select>
-        </Field>
-        <Field label="Info und erledigte Arbeiten">
-          <textarea rows="2" value={form.info} onChange={event => setForm(current => ({ ...current, info: event.target.value }))} placeholder="z. B. Zuschnitt abgeschlossen, Montageunterlagen liegen bereit" className={`${inputClass} resize-y`} />
-        </Field>
-        <button type="submit" disabled={busy} className="rounded-lg bg-blue-600 px-5 py-3 font-medium hover:bg-blue-500 disabled:opacity-50">Zuweisen</button>
-      </form>
-    </section>
+    <WorkAssignmentsPanel title="Aufträge zuweisen" initialView="team" tour="management-assignment" defaultPrivate={false} onChanged={refreshTasks} />
+    {assignmentError && <p role="alert" className="text-sm text-rose-300">{assignmentError}</p>}
 
     <div className="grid gap-4 xl:grid-cols-2">
       {workspace.employees.map(employee => {
         const assignments = assignmentByEmployee[employee.id] || [];
-        const workAssignments = workAssignmentByEmployee[employee.id] || [];
-        const otherAssignments = workAssignments.filter(item => item.kind !== "project");
+        const tasks = workAssignmentByEmployee[employee.id] || [];
+        const taskProjectIds = new Set(tasks.map(task => task.project?.id));
+        const otherPeriods = assignments.filter(item => item.calendarEvent && !taskProjectIds.has(item.projectId));
         return <section key={employee.id} className={`rounded-2xl border bg-gray-800 p-5 ${employee.isActive ? "border-gray-700" : "border-gray-800 opacity-65"}`}>
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="text-lg font-semibold">{employee.name}</h2>
-              <p className="mt-1 text-sm text-gray-500">{employee.role} · {employee.isActive ? "aktiv" : "deaktiviert"}</p>
+              <p className="mt-1 text-xs text-gray-500">{employee.role} · {employee.isActive ? "aktiv" : "deaktiviert"}</p>
             </div>
-            <span className="rounded-full bg-gray-900 px-3 py-1 text-sm text-blue-300">{workAssignments.length} {workAssignments.length === 1 ? "Auftrag" : "Aufträge"}</span>
+            <span className="rounded-full bg-gray-900 px-3 py-1 text-sm text-blue-300">{tasks.length} {tasks.length === 1 ? "Auftrag" : "Aufträge"}</span>
           </div>
           <div className="mt-4 space-y-3">
-            {!assignments.length && !otherAssignments.length && <div className="rounded-xl border border-dashed border-gray-700 p-5 text-center text-sm text-gray-500">Noch kein Auftrag zugewiesen.</div>}
-            {assignments.map(assignment => {
-              const project = workspace.projects.find(item => item.id === assignment.projectId);
-              const workAssignment = workAssignments.find(item => item.kind === "project" && item.sourceId === assignment.projectId);
-              if (!project) return null;
-              return <article key={assignment.id} className="rounded-xl border border-gray-700 bg-gray-900 p-4">
+            {!tasks.length && !otherPeriods.length && <p className="text-sm text-gray-500">Keine offenen Aufträge.</p>}
+            {tasks.map(task => {
+              const project = workspace.projects.find(item => item.id === task.project?.id);
+              const period = assignments.find(item => item.projectId === project?.id);
+              return <article key={task.id} className="rounded-xl border border-gray-700 bg-gray-900 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <Link to={`/Projects/${project.id}`} className="font-semibold text-blue-300 hover:underline">{project.title}</Link>
-                    <p className="mt-1 text-xs text-gray-500">{customerName(project.customer)} · {resolveProjectWorkflowStage(companySettings.management.workflowStates, stageByProject.get(project.id))?.label ?? "—"}</p>
+                    <Link to={`?auftrag=${task.id}#auftraege`} className="font-semibold text-blue-300 hover:underline">{task.title}</Link>
+                    {project && <p className="mt-1 text-xs text-gray-500">{customerName(project.customer)} · {resolveProjectWorkflowStage(companySettings.management.workflowStates, stageByProject.get(project.id))?.label ?? "—"}</p>}
                   </div>
-                  <div className="flex flex-wrap gap-2">{workAssignment?.status === "completed" && <span className="rounded-full bg-emerald-950 px-2.5 py-1 text-xs text-emerald-300">Abgeschlossen gemeldet</span>}{assignment.calendarEvent && <span className="rounded-full bg-green-950 px-2.5 py-1 text-xs text-green-300">{displayDate(assignment.calendarEvent.startAt)} – {displayInclusiveEnd(assignment.calendarEvent.endAt)}</span>}</div>
+                  <span className="text-xs text-gray-400">{assignmentStatuses[task.status]}</span>
                 </div>
-                <p className="mt-3 whitespace-pre-wrap text-sm text-gray-300">{assignment.info || "Keine Zusatzinformation hinterlegt."}</p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => editAssignment(assignment)} className="rounded-lg border border-gray-700 px-3 py-2 text-xs hover:bg-gray-800">Info bearbeiten</button>
-                  <button type="button" onClick={() => openCalendarPlanning(assignment, project, employee)} className="rounded-lg border border-blue-800 px-3 py-2 text-xs text-blue-300 hover:bg-blue-950">{assignment.calendarEvent ? "Zeitraum ändern" : "Projektzeitraum im Kalender"}</button>
-                  <button type="button" disabled={busy} onClick={() => request("delete", `/assignments/${assignment.id}`, undefined, "Zuweisung entfernt.")} className="rounded-lg border border-red-950 px-3 py-2 text-xs text-red-300 hover:bg-red-950">Entfernen</button>
+                {project && <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={planning || !employee.isActive} onClick={() => planTask(task, employee, project, period)} className="rounded-lg border border-blue-800 px-3 py-2 text-xs text-blue-300 hover:bg-blue-950 disabled:opacity-50">{period?.calendarEvent ? "Zeitraum ändern" : "Projektzeitraum im Kalender"}</button>
+                  {period?.calendarEvent && <span className="text-xs text-green-300">{displayDate(period.calendarEvent.startAt)} – {displayInclusiveEnd(period.calendarEvent.endAt)}</span>}
+                  {period?.calendarEvent && <button type="button" disabled={busy} onClick={() => request("delete", `/assignments/${period.id}?planningOnly=true`, undefined, "Zeitraum entfernt.")} className="text-xs text-rose-300 hover:underline">Zeitraum entfernen</button>}
+                </div>}
+              </article>;
+            })}
+            {otherPeriods.map(period => {
+              const project = workspace.projects.find(item => item.id === period.projectId);
+              if (!project) return null;
+              return <article key={period.id} className="rounded-xl border border-gray-700 bg-gray-900 p-4">
+                <Link to={`/Projects/${project.id}`} className="font-medium text-blue-300 hover:underline">{project.title}</Link>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-green-300">{displayDate(period.calendarEvent.startAt)} – {displayInclusiveEnd(period.calendarEvent.endAt)}</span>
+                  <button type="button" onClick={() => openCalendarPlanning(period, project, employee)} className="rounded-lg border border-blue-800 px-3 py-2 text-blue-300">Zeitraum ändern</button>
+                  <button type="button" disabled={busy} onClick={() => request("delete", `/assignments/${period.id}?planningOnly=true`, undefined, "Zeitraum entfernt.")} className="text-rose-300 hover:underline">Zeitraum entfernen</button>
                 </div>
               </article>;
             })}
-            {otherAssignments.map(assignment => <article key={assignment.id} className={`rounded-xl border p-4 ${assignment.status === "completed" ? "border-emerald-800 bg-emerald-950/20" : "border-violet-900 bg-gray-900"}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3"><div><Link to={assignment.href} className="font-semibold text-violet-300 hover:underline">{assignment.title}</Link><p className="mt-1 text-xs text-gray-500">{assignment.kind === "commercial_document" ? "Belegbearbeitung" : "Dokumentenbearbeitung"} · von {assignment.createdBy?.name || "Unbekannt"}</p></div><span className={`rounded-full px-2.5 py-1 text-xs ${assignment.status === "completed" ? "bg-emerald-950 text-emerald-300" : "bg-violet-950 text-violet-300"}`}>{assignment.status === "completed" ? "Abgeschlossen" : "Offen"}</span></div>
-              {assignment.info && <p className="mt-3 whitespace-pre-wrap text-sm text-gray-300">{assignment.info}</p>}
-              <Link to={assignment.href} className="mt-4 inline-block rounded-lg border border-violet-800 px-3 py-2 text-xs text-violet-300 hover:bg-violet-950">Auftrag öffnen</Link>
-            </article>)}
           </div>
         </section>;
       })}

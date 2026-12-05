@@ -7,7 +7,7 @@ import {
   commissionData,
   normalizeTemplateAnalysis
 } from "./commercial.validation.js";
-import { removeWorkAssignments, upsertWorkAssignment, WORK_ASSIGNMENT_KIND } from "../assignments/work-assignment.service.js";
+import { hasAssignedDocument, upsertWorkAssignment, WORK_ASSIGNMENT_KIND } from "../assignments/work-assignment.service.js";
 
 const sendExpectedError = (res, error) => {
   if (!error.statusCode && !(error instanceof CommercialValidationError)) throw error;
@@ -119,7 +119,8 @@ const documentInclude = {
 };
 
 const canManageCommercialDocuments = user => ["admin", "manager"].includes(user?.role);
-const canAccessCommercialDocument = (user, document) => canManageCommercialDocuments(user) || document?.assignedToId === user?.id;
+const canAccessCommercialDocument = (user, document) => canManageCommercialDocuments(user)
+  || hasAssignedDocument(prisma, WORK_ASSIGNMENT_KIND.COMMERCIAL_DOCUMENT, document.id, user.id);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function listCustomerDocuments(req, res) {
@@ -130,7 +131,7 @@ export async function listCustomerDocuments(req, res) {
 export async function getCommercialDocument(req, res) {
   const document = await prisma.commercialDocument.findFirst({ where: { id: req.params.id }, include: documentInclude });
   if (!document) return res.status(404).json({ message: "Beleg nicht gefunden." });
-  if (!canAccessCommercialDocument(req.user, document)) return res.status(403).json({ message: "Dieser Beleg ist dir nicht zur Bearbeitung zugewiesen." });
+  if (!await canAccessCommercialDocument(req.user, document)) return res.status(403).json({ message: "Dieser Beleg ist dir nicht zur Bearbeitung zugewiesen." });
   return res.json({ document });
 }
 
@@ -161,20 +162,16 @@ export async function updateCommercialDocumentAssignee(req, res) {
   }
   const updated = await prisma.$transaction(async transaction => {
     const result = await transaction.commercialDocument.update({ where: { id: document.id }, data: { assignedToId }, include: documentInclude });
-    if (document.assignedToId && document.assignedToId !== assignedToId) {
-      await removeWorkAssignments(transaction, { kind: WORK_ASSIGNMENT_KIND.COMMERCIAL_DOCUMENT, sourceId: document.id, assigneeId: document.assignedToId });
-    }
-    if (assignedToId) {
-      await upsertWorkAssignment(transaction, {
-        kind: WORK_ASSIGNMENT_KIND.COMMERCIAL_DOCUMENT,
-        sourceId: result.id,
-        assigneeId: assignedToId,
-        createdById: req.user.id,
-        title: `${result.documentNumber ? `${result.documentNumber} · ` : ""}${result.title}`,
-        info: result.project?.title || result.customer?.companyName || null,
-        href: `/Belege/${result.id}`
-      });
-    }
+    await upsertWorkAssignment(transaction, {
+      kind: WORK_ASSIGNMENT_KIND.COMMERCIAL_DOCUMENT,
+      sourceId: result.id,
+      projectId: result.projectId,
+      assigneeId: assignedToId,
+      createdById: req.user.id,
+      title: `${result.documentNumber ? `${result.documentNumber} · ` : ""}${result.title}`,
+      info: result.project?.title || result.customer?.companyName || null,
+      href: `/Belege/${result.id}`
+    });
     await transaction.auditLog.create({
       data: {
         actorUserId: req.user.id,
@@ -249,7 +246,7 @@ export async function updateCommercialDocument(req, res) {
   try {
     const current = await prisma.commercialDocument.findFirst({ where: { id: req.params.id }, select: { id: true, assignedToId: true } });
     if (!current) return res.status(404).json({ message: "Beleg nicht gefunden." });
-    if (!canAccessCommercialDocument(req.user, current)) return res.status(403).json({ message: "Dieser Beleg ist dir nicht zur Bearbeitung zugewiesen." });
+    if (!await canAccessCommercialDocument(req.user, current)) return res.status(403).json({ message: "Dieser Beleg ist dir nicht zur Bearbeitung zugewiesen." });
     const data = commercialDocumentData(req.body, { partial: true });
     if (data.documentType) {
       const defaultTemplate = await prisma.documentTemplate.findFirst({ where: { documentType: data.documentType, status: "active", isDefault: true }, select: { id: true, analysis: true } });

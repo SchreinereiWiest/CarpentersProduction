@@ -178,8 +178,8 @@ function NestingView() {
                 const authoritativeData = response?.data ?? generatedData;
                 setNestingResult(authoritativeData);
                 void response?.syncPromise?.then((syncResponse) => {
-                    if (Array.isArray(syncResponse?.data)) {
-                        setNestingResult(syncResponse.data);
+                    if (syncResponse?.calculationSource === CALCULATION_SOURCES.SERVER && Array.isArray(syncResponse.data)) {
+                        setNestingResult(current => current === authoritativeData ? syncResponse.data : current);
                     }
                 });
                 return authoritativeData;
@@ -235,8 +235,8 @@ function NestingView() {
         const authoritativeData = response?.data ?? generatedData;
         setNestingResult(authoritativeData);
         void response?.syncPromise?.then((syncResponse) => {
-            if (Array.isArray(syncResponse?.data)) {
-                setNestingResult(syncResponse.data);
+            if (syncResponse?.calculationSource === CALCULATION_SOURCES.SERVER && Array.isArray(syncResponse.data)) {
+                setNestingResult(current => current === authoritativeData ? syncResponse.data : current);
             }
         });
         return authoritativeData;
@@ -343,20 +343,15 @@ function NestingView() {
 
             try {
 
-                const materials = await loadStorageMaterials();
-
-                const { data, calculationSource } =
-                    await getProjectFile({
-
+                const [materials, { data, calculationSource }] = await Promise.all([
+                    loadStorageMaterials(),
+                    getProjectFile({
                         projectId,
-
                         file: "nesting.json",
-
                         includeCalculationSource: true,
-
                         loadFromServer: {download: downloadFile, path:`/api/projects/generated/${projectId}/nesting`}
-
-                    });
+                    })
+                ]);
 
 
                 // Datei existiert bereits

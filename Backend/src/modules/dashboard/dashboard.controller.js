@@ -4,7 +4,7 @@ import { normalizeHomePreferences } from "../../../../Engine/src/dashboard/home.
 import prisma, { systemPrisma } from "../../infrastructure/database/prisma.js";
 import { s3Upload } from "../../infrastructure/storage/s3.js";
 import { calendarVisibilityWhere } from "../calendar/calendar.validation.js";
-import { presentWorkAssignment, workAssignmentPeopleInclude } from "../assignments/work-assignment.service.js";
+import { assignmentActivity, presentWorkAssignment, WORK_ASSIGNMENT_KIND, workAssignmentPeopleInclude } from "../assignments/work-assignment.service.js";
 
 const berlinDateKey = value => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit"
@@ -106,13 +106,13 @@ export async function getDashboard(req, res) {
     select: { preferences: true }
   });
   const workAssignmentsPromise = prisma.workAssignment.findMany({
-    where: { assigneeId: req.user.id, status: "open" },
+    where: { participants: { some: { userId: req.user.id } }, status: { in: ["open", "in_progress", "blocked"] } },
     include: workAssignmentPeopleInclude,
-    orderBy: { updatedAt: "desc" },
+    orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }],
     take: 100
   });
   const completedAssignmentsPromise = prisma.workAssignment.findMany({
-    where: { createdById: req.user.id, status: "completed" },
+    where: { createdById: req.user.id, status: "completed", dismissedAt: null },
     include: workAssignmentPeopleInclude,
     orderBy: { completedAt: "desc" },
     take: 100
@@ -141,13 +141,22 @@ export async function getDashboard(req, res) {
     : Promise.resolve([]);
 
   const canUseDocuments = features.has("business-management") && ["manager", "admin"].includes(role);
+  const assignedSourceIds = async kind => {
+    const assignments = await prisma.workAssignment.findMany({
+      where: { kind, status: { not: "cancelled" }, participants: { some: { userId: req.user.id } } },
+      select: { sourceId: true },
+      orderBy: { updatedAt: "desc" },
+      take: 100
+    });
+    return [...new Set(assignments.map(item => item.sourceId).filter(Boolean))];
+  };
   const assignedDocumentsPromise = canUseDocuments && role === "manager"
-    ? prisma.paperlessDocument.findMany({
-        where: { assignedToId: req.user.id, status: { not: "dismissed" } },
+    ? assignedSourceIds(WORK_ASSIGNMENT_KIND.PAPERLESS_DOCUMENT).then(ids => prisma.paperlessDocument.findMany({
+        where: { id: { in: ids }, status: { not: "dismissed" } },
         include: paperlessInclude,
         orderBy: [{ receivedAt: "desc" }],
         take: 50
-      })
+      }))
     : Promise.resolve([]);
   const inboxDocumentsPromise = canUseDocuments && role === "admin"
     ? prisma.paperlessDocument.findMany({
@@ -158,15 +167,15 @@ export async function getDashboard(req, res) {
       })
     : Promise.resolve([]);
   const assignedCommercialDocumentsPromise = features.has("crm")
-    ? prisma.commercialDocument.findMany({
-        where: { assignedToId: req.user.id },
+    ? assignedSourceIds(WORK_ASSIGNMENT_KIND.COMMERCIAL_DOCUMENT).then(ids => prisma.commercialDocument.findMany({
+        where: { id: { in: ids } },
         include: {
           project: { select: { id: true, title: true, projectNumber: true } },
           customer: { select: { id: true, firstName: true, lastName: true, companyName: true } }
         },
         orderBy: { updatedAt: "desc" },
         take: 50
-      })
+      }))
     : Promise.resolve([]);
 
   let releasedPurchases = [];
@@ -212,8 +221,8 @@ export async function getDashboard(req, res) {
     preferences: { ...rawPreferences, home: normalizeHomePreferences(rawPreferences.home, role) },
     assignments,
     assignedCommercialDocuments: assignedCommercialDocuments.map(commercialDocumentSummary),
-    workAssignments: workAssignments.map(presentWorkAssignment),
-    completedAssignments: completedAssignments.map(presentWorkAssignment),
+    workAssignments: workAssignments.map(item => presentWorkAssignment(item, req.user)),
+    completedAssignments: completedAssignments.map(item => presentWorkAssignment(item, req.user)),
     events,
     assignedDocuments: assignedDocuments.map(documentSummary),
     inboxDocuments: inboxDocuments.map(documentSummary),
@@ -222,48 +231,34 @@ export async function getDashboard(req, res) {
   });
 }
 
+const validAssignmentId = id => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+
 export async function completeWorkAssignment(req, res) {
-  const assignment = await prisma.workAssignment.findFirst({ where: { id: req.params.id } });
-  if (!assignment) return res.status(404).json({ message: "Zuweisung nicht gefunden." });
-  if (assignment.assigneeId !== req.user.id) return res.status(403).json({ message: "Nur der Empfänger kann diesen Auftrag abschließen." });
-  if (assignment.status !== "open") return res.status(409).json({ message: "Dieser Auftrag ist nicht mehr offen." });
-  const updated = await prisma.$transaction(async transaction => {
-    const result = await transaction.workAssignment.update({
-      where: { id: assignment.id },
-      data: { status: "completed", completedAt: new Date(), dismissedAt: null },
-      include: workAssignmentPeopleInclude
+  if (!validAssignmentId(req.params.id)) return res.status(404).json({ message: "Auftrag nicht gefunden." });
+  const result = await prisma.$transaction(async db => {
+    const assignment = await db.workAssignment.findFirst({
+      where: { id: req.params.id, participants: { some: { userId: req.user.id } } }
     });
-    await transaction.auditLog.create({ data: {
-      actorUserId: req.user.id,
-      action: "work_assignment.complete",
-      entityType: "WorkAssignment",
-      entityId: assignment.id,
-      metadata: { kind: assignment.kind, sourceId: assignment.sourceId, createdById: assignment.createdById }
-    } });
-    return result;
+    if (!assignment) return { status: 404, message: "Auftrag nicht gefunden." };
+    if (["completed", "cancelled"].includes(assignment.status)) return { status: 409, message: "Dieser Auftrag ist nicht mehr offen." };
+    const update = await db.workAssignment.updateMany({
+      where: { id: assignment.id, version: assignment.version },
+      data: { status: "completed", completedAt: new Date(), dismissedAt: null, version: { increment: 1 } }
+    });
+    if (!update.count) return { status: 409, message: "Der Auftrag wurde zwischenzeitlich geändert." };
+    await assignmentActivity(db, assignment.id, req.user.id, "status", { from: assignment.status, to: "completed" });
+    return { assignment: await db.workAssignment.findUniqueOrThrow({ where: { id: assignment.id }, include: workAssignmentPeopleInclude }) };
   });
-  return res.json({ assignment: presentWorkAssignment(updated) });
+  if (!result.assignment) return res.status(result.status).json({ message: result.message });
+  res.json({ assignment: presentWorkAssignment(result.assignment, req.user) });
 }
 
 export async function dismissWorkAssignment(req, res) {
-  const assignment = await prisma.workAssignment.findFirst({ where: { id: req.params.id } });
-  if (!assignment) return res.status(404).json({ message: "Zuweisung nicht gefunden." });
-  if (assignment.createdById !== req.user.id) return res.status(403).json({ message: "Nur der Absender kann die Rückmeldung ausblenden." });
-  if (assignment.status !== "completed") return res.status(409).json({ message: "Nur abgeschlossene Aufträge können ausgeblendet werden." });
-  const updated = await prisma.$transaction(async transaction => {
-    const result = await transaction.workAssignment.update({
-      where: { id: assignment.id },
-      data: { status: "dismissed", dismissedAt: new Date() },
-      include: workAssignmentPeopleInclude
-    });
-    await transaction.auditLog.create({ data: {
-      actorUserId: req.user.id,
-      action: "work_assignment.dismiss",
-      entityType: "WorkAssignment",
-      entityId: assignment.id,
-      metadata: { kind: assignment.kind, sourceId: assignment.sourceId }
-    } });
-    return result;
+  if (!validAssignmentId(req.params.id)) return res.status(404).json({ message: "Auftrag nicht gefunden." });
+  const result = await prisma.workAssignment.updateMany({
+    where: { id: req.params.id, createdById: req.user.id, status: "completed" },
+    data: { dismissedAt: new Date() }
   });
-  return res.json({ assignment: presentWorkAssignment(updated) });
+  if (!result.count) return res.status(404).json({ message: "Abschlussmeldung nicht gefunden." });
+  res.json({ id: req.params.id });
 }

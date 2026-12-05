@@ -6,7 +6,7 @@ import { requestYear } from "../services/http.js";
 import { write } from "../services/persistence.js";
 import { READ_OPTIONS } from "../services/defaults/persistence.defaults.js";
 import { invalid, number, textValue, uuid, yearValue } from "../services/validation/values.js";
-import { presentWorkAssignment, removeWorkAssignments, upsertWorkAssignment, WORK_ASSIGNMENT_KIND, workAssignmentPeopleInclude } from "../../assignments/work-assignment.service.js";
+import { presentWorkAssignment, removeProjectAssignment, upsertWorkAssignment, WORK_ASSIGNMENT_KIND, workAssignmentAccess, workAssignmentPeopleInclude } from "../../assignments/work-assignment.service.js";
 import { initializeProjectStartDate, PROJECT_START_STAGES } from "../../projects/project.logic.js";
 
 const goalInclude = { checkpoints: { orderBy: [{ date: "asc" }, { createdAt: "asc" }] } };
@@ -87,7 +87,7 @@ export async function getManagementWorkspace(req, res) {
       orderBy: { updatedAt: "desc" }
     }),
     prisma.workAssignment.findMany({
-      where: { status: { not: "dismissed" } },
+      where: { isPrivate: false, status: { not: "cancelled" }, ...workAssignmentAccess(req.user) },
       include: workAssignmentPeopleInclude,
       orderBy: { updatedAt: "desc" }
     }),
@@ -141,7 +141,7 @@ export async function getManagementWorkspace(req, res) {
     })),
     projects,
     assignments,
-    workAssignments: workAssignments.map(presentWorkAssignment),
+    workAssignments: workAssignments.map(task => presentWorkAssignment(task, req.user)),
     projectStages,
     projectSchedules,
     employeeProfiles: employeeProfiles.map(item => ({
@@ -160,7 +160,7 @@ export async function getManagementWorkspace(req, res) {
 export async function saveAssignment(req, res) {
   const projectId = requiredUuid(req.body?.projectId, "Projekt");
   const assigneeId = requiredUuid(req.body?.assigneeId, "Mitarbeiter");
-  const info = textValue(req.body?.info, "Info", false, 4000);
+  const info = textValue(req.body?.info, "Info", false, req.body?.planningOnly === true ? 8000 : 4000);
   await assertEmployee(assigneeId);
   const result = await write(req, "assignment.save", async db => {
     await assertProject(db, projectId);
@@ -169,6 +169,7 @@ export async function saveAssignment(req, res) {
       create: { projectId, assigneeId, createdById: req.user.id, info },
       update: { info }
     });
+    if (req.body.planningOnly === true) return assignment;
     const project = await db.project.findFirst({ where: { id: projectId }, select: { id: true, title: true, projectNumber: true } });
     await upsertWorkAssignment(db, {
       kind: WORK_ASSIGNMENT_KIND.PROJECT,
@@ -190,7 +191,9 @@ export async function deleteAssignment(req, res) {
     const assignment = await db.managementAssignment.findFirst({ where: { id } });
     if (!assignment) invalid("Zuweisung nicht gefunden.", 404);
     if (assignment.calendarEventId) await db.calendarEvent.deleteMany({ where: { id: assignment.calendarEventId } });
-    await removeWorkAssignments(db, { kind: WORK_ASSIGNMENT_KIND.PROJECT, sourceId: assignment.projectId, assigneeId: assignment.assigneeId });
+    if (req.query.planningOnly !== "true") {
+      await removeProjectAssignment(db, assignment.projectId, assignment.assigneeId, req.user.id);
+    }
     await db.managementAssignment.delete({ where: { id } });
     return assignment;
   });

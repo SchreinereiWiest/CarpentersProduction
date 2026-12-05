@@ -82,7 +82,8 @@ describe("rollenabhängige Startseite", () => {
 
     expect(await screen.findByText("ANG-1 · Einbauschrank")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Abgeschlossen" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /ANG-1/ })).toHaveAttribute("href", "/Belege/beleg-1");
+    expect(screen.getByRole("button", { name: /ANG-1/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Beleg öffnen" })).toHaveAttribute("href", "/Belege/beleg-1");
   });
 
   it("meldet einen Auftrag abgeschlossen und zeigt dem Absender die ausblendbare Rückmeldung", async () => {

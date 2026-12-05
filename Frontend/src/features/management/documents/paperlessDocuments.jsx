@@ -1,3 +1,4 @@
+import WorkAssignmentModal from "../../assignments/WorkAssignmentModal.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import QRCode from "qrcode";
@@ -168,44 +169,6 @@ function AssignmentDialog({ document, library = false, onClose, onAssigned }) {
             </form>
         </div>
     );
-}
-
-function DocumentAssigneeDialog({ document, onClose, onAssigned }) {
-    const [assignees, setAssignees] = useState([]);
-    const [userId, setUserId] = useState(document.assignedTo?.id || "");
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
-
-    useEffect(() => {
-        axios.get("/api/paperless/assignment-options")
-            .then(({ data }) => setAssignees(data.documentAssignees || []))
-            .catch(requestError => setError(requestError.response?.data?.message || "Bearbeiter konnten nicht geladen werden."));
-    }, []);
-
-    const submit = async event => {
-        event.preventDefault();
-        setBusy(true);
-        setError("");
-        try {
-            await axios.put(`/api/paperless/documents/${document.id}/assignee`, { userId: userId || null });
-            await onAssigned();
-            onClose();
-        } catch (requestError) {
-            setError(requestError.response?.data?.message || "Der Bearbeiter konnte nicht gespeichert werden.");
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    return <div className="fixed inset-0 z-[70] grid place-items-center bg-black/70 p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && onClose()}>
-        <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="document-assignee-title" className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4"><div><h2 id="document-assignee-title" className="text-xl font-semibold">Dokument zur Bearbeitung freigeben</h2><p className="mt-1 truncate text-sm text-slate-400">{document.title}</p></div><button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:bg-slate-800">✕</button></div>
-            {error && <p role="alert" className="mt-4 rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm text-red-300">{error}</p>}
-            <label className="mt-5 block text-sm text-slate-300">Bearbeiter<select value={userId} onChange={event => setUserId(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2.5 outline-none focus:border-blue-500"><option value="">Nicht zugewiesen</option>{assignees.map(assignee => <option key={assignee.id} value={assignee.id}>{assignee.name} · Manager</option>)}</select></label>
-            <p className="mt-3 text-xs leading-5 text-slate-500">Zugewiesene Dokumente erscheinen im Modul „Zu bearbeitende Dokumente“ auf der Manager-Startseite.</p>
-            <div className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800">Abbrechen</button><button type="submit" disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{busy ? "Speichert …" : "Bearbeiter speichern"}</button></div>
-        </form>
-    </div>;
 }
 
 function ManualDocumentUploadDialog({ connected = true, onClose, onPaperlessUploaded, onLocalUploaded }) {
@@ -499,7 +462,7 @@ export function PaperlessInbox({ connected = true }) {
             {recentManual.length > 0 && <section className="rounded-xl border border-slate-700 bg-slate-800/30 p-5"><h2 className="font-semibold">Zuletzt verknüpft</h2><div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{recentManual.map(document => <DocumentCard key={`${document.source}-${document.id}`} document={document} onOpen={openDocument} onAssignUser={setAssigningUser} onUnlink={unlink} />)}</div></section>}
             {connected && <QrGenerator />}
             {assigning && <AssignmentDialog document={assigning} onClose={() => setAssigning(null)} onAssigned={load} />}
-            {assigningUser && <DocumentAssigneeDialog document={assigningUser} onClose={() => setAssigningUser(null)} onAssigned={load} />}
+            {assigningUser && <WorkAssignmentModal source={{ kind: "paperless_document", id: assigningUser.id, title: assigningUser.title }} onClose={() => setAssigningUser(null)} onChanged={() => { void load(); }} />}
             {viewing && <PaperlessDocumentViewer document={viewing.document} contentUrl={viewing.contentUrl} sourceLabel={viewing.sourceLabel} onSaved={load} onClose={() => setViewing(null)} />}
             {showUpload && <ManualDocumentUploadDialog connected={connected} onClose={() => setShowUpload(false)} onLocalUploaded={async () => { await load(); setMessage("Der Beleg wurde in Carpenters gespeichert und wird jetzt auf einen QR-Code geprüft."); }} onPaperlessUploaded={async result => { await load(); setMessage(result.status === "imported" ? "Der Beleg wurde in Paperless übernommen und wird geprüft." : "Der Beleg wurde an Paperless übergeben und erscheint nach der Verarbeitung automatisch im Eingang."); }} />}
         </div>

@@ -78,7 +78,7 @@ export const setCachedProjectAsset = async ({
     return entry;
 };
 
-export const setCachedProjectFile = async ({
+export const projectFileEntry = ({
     projectId,
     file,
     data,
@@ -98,37 +98,40 @@ export const setCachedProjectFile = async ({
     lastAccessedAt = Date.now(),
     lastValidatedAt = Date.now(),
     retentionProtected = false
-}) => {
+}) => ({
+    key: getProjectCacheKey(projectId, file),
+    projectId,
+    file,
+    data,
+    fileId,
+    serverVersion,
+    baseVersion,
+    baseData,
+    localRevision,
+    syncStatus,
+    updatedLocallyAt,
+    idempotencyKey,
+    remoteData,
+    remoteVersion,
+    error,
+    calculationSource,
+    sourcePath,
+    lastAccessedAt,
+    lastValidatedAt,
+    retentionProtected,
+    cachedAt: Date.now(),
+    scope: "project"
+});
+
+export const setCachedProjectFile = async options => {
     const db = await openDb();
-    const entry = {
-        key: getProjectCacheKey(projectId, file),
-        projectId,
-        file,
-        data,
-        fileId,
-        serverVersion,
-        baseVersion,
-        baseData,
-        localRevision,
-        syncStatus,
-        updatedLocallyAt,
-        idempotencyKey,
-        remoteData,
-        remoteVersion,
-        error,
-        calculationSource,
-        sourcePath,
-        lastAccessedAt,
-        lastValidatedAt,
-        retentionProtected,
-        cachedAt: Date.now(),
-        scope: "project"
-    };
-    const request = db.transaction(STORE_NAME, "readwrite")
-        .objectStore(STORE_NAME)
-        .put(entry);
-    await requestResult(request);
-    return entry;
+    const entry = projectFileEntry(options);
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE_NAME, "readwrite");
+        transaction.objectStore(STORE_NAME).put(entry);
+        transaction.oncomplete = () => resolve(entry);
+        transaction.onabort = () => reject(transaction.error);
+    });
 };
 
 export const listProjectAssets = async () => {

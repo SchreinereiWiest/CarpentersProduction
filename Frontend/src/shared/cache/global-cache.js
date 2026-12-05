@@ -1,22 +1,19 @@
 import {
     getCachedGlobalFile,
-    invalidateGlobalFile,
+    globalFileEntry,
     listCachedGlobalFiles,
-    setCachedGlobalFile,
-    touchCachedFile
+    setCachedGlobalFile
 } from "./indexed-db.js";
-import { downloadFile, readDownloadMetadata, uploadJSONFile } from "../api/file-api.js";
+import { downloadFile, uploadJSONFile } from "../api/file-api.js";
 import { OfflineResourceUnavailableError } from "../offline/offline-errors.js";
 import { createUuid } from "../utils/uuid.js";
+import { hasLocalJsonChanges, isFreshJson, queueJsonRefresh } from "./json-cache-refresh.js";
 import {
     dismissOfflineNotice,
     pushOfflineNotice
 } from "../offline/offline-status.js";
 
-export const S3_REVALIDATE_INTERVAL_MS = 5 * 60 * 1000;
 const ACTIVE_CACHE_WINDOW_MS = 60 * 60 * 1000;
-const memoryCache = new Map();
-const activeRevalidations = new Map();
 const activeUploads = new Map();
 const keyFor = file => `global:${file}`;
 const isOffline = () => typeof navigator !== "undefined" && !navigator.onLine;
@@ -75,134 +72,57 @@ const storeGlobalEntry = async ({
         lastValidatedAt,
         retentionProtected
     });
-    memoryCache.set(keyFor(file), entry);
     if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("offline-cache-changed"));
     }
     return entry;
 };
 
-const revalidateGlobalFile = async ({ file, cached, loadFromServer, force = false, redownload = false }) => {
-    if (isOffline()
-        || !cached
-        || ["pending", "error"].includes(cached.syncStatus)
-        || !loadFromServer?.download?.getDescriptor) return cached;
-    if (!force && Date.now() - (cached.lastValidatedAt ?? 0) < S3_REVALIDATE_INTERVAL_MS) return cached;
-
-    const descriptor = await loadFromServer.download.getDescriptor(loadFromServer.path, {
-        offlineManagedResource: true,
-        backgroundCacheValidation: true
-    });
-    if (descriptor.exists === false) {
-        await invalidateGlobalFile({ file });
-        memoryCache.delete(keyFor(file));
-        publishUpdate({ scope: "global", file, removed: true });
-        return null;
-    }
-
-    if (!redownload && descriptor.serverVersion != null && cached.version === descriptor.serverVersion) {
-        return storeGlobalEntry({
-            file,
-            data: cached.data,
-            version: cached.version,
-            fileId: cached.fileId ?? descriptor.fileId ?? null,
-            sourcePath: loadFromServer.path,
-            lastValidatedAt: Date.now(),
-            retentionProtected: cached.retentionProtected
-        });
-    }
-
-    const data = loadFromServer.download.fromDescriptor
-        ? await loadFromServer.download.fromDescriptor(descriptor)
-        : await loadFromServer.download(loadFromServer.path);
-    if (data == null) return cached;
-    const metadata = readDownloadMetadata(data);
-    const entry = await storeGlobalEntry({
+const refreshGlobalFile = ({ file, ...options }) => queueJsonRefresh({
+    key: keyFor(file),
+    ...options,
+    buildEntry: ({ path, data, cached, metadata }) => globalFileEntry({
         file,
         data,
-        version: metadata.serverVersion ?? descriptor.serverVersion ?? Date.now(),
-        fileId: metadata.fileId ?? descriptor.fileId ?? cached.fileId ?? null,
-        sourcePath: loadFromServer.path,
-        retentionProtected: cached.retentionProtected
-    });
-    publishUpdate({ scope: "global", file, version: entry.version });
-    return entry;
-};
-
-const queueGlobalRevalidation = options => {
-    const key = keyFor(options.file);
-    if (activeRevalidations.has(key)) {
-        const active = activeRevalidations.get(key);
-        return options.redownload
-            ? active.then(() => queueGlobalRevalidation(options))
-            : active;
+        version: metadata.serverVersion,
+        fileId: metadata.fileId ?? cached?.fileId ?? null,
+        sourcePath: path,
+        lastAccessedAt: cached?.lastAccessedAt,
+        retentionProtected: cached?.retentionProtected
+    }),
+    onChange: entry => {
+        if (options.background) publishUpdate({ scope: "global", file, version: entry?.version, removed: !entry });
     }
-    const task = revalidateGlobalFile(options)
-        .catch(error => {
-            if (!isNetworkError(error)) {
-                console.warn(`Cache-Prüfung für ${options.file} fehlgeschlagen`, error);
-            }
-            return { cacheRefreshFailed: true, error };
-        })
-        .finally(() => activeRevalidations.delete(key));
-    activeRevalidations.set(key, task);
-    return task;
+});
+
+const missingOfflineFile = file => {
+    pushOfflineNotice({
+        id: `missing-global:${file}`,
+        type: "warning",
+        title: "Offline-Inhalt nicht verfügbar",
+        message: `${file} ist auf diesem Gerät nicht in der aktuellen Version verfügbar.`,
+        persistent: false
+    });
+    throw new OfflineResourceUnavailableError(file);
 };
 
 export const getGlobalFile = async ({ file, loadFromServer }) => {
-    const key = keyFor(file);
-    const memoryEntry = memoryCache.get(key);
-    const cached = memoryEntry ?? await getCachedGlobalFile({ file });
-    if (cached) {
-        memoryCache.set(key, cached);
-        if (memoryEntry) void touchCachedFile(key);
-        if (["pending", "error"].includes(cached.syncStatus)) return cached.data;
-        if (!isOffline()) void queueGlobalRevalidation({ file, cached, loadFromServer, force: true });
-        return cached.data;
-    }
-
+    const cached = await getCachedGlobalFile({ file });
+    if (hasLocalJsonChanges(cached)) return cached.data;
     if (isOffline()) {
-        pushOfflineNotice({
-            id: `missing-global:${file}`,
-            type: "warning",
-            title: "Offline-Inhalt nicht verfügbar",
-            message: `${file} wurde nicht auf diesem Gerät gespeichert.`,
-            persistent: false
-        });
-        throw new OfflineResourceUnavailableError(file);
+        if (cached && cached.lastValidatedAt !== 0) return cached.data;
+        return missingOfflineFile(file);
     }
+    if (isFreshJson(cached)) return cached.data;
 
     try {
-        const descriptorLoader = loadFromServer.download.getDescriptor;
-        const descriptor = descriptorLoader
-            ? await descriptorLoader(loadFromServer.path, { offlineManagedResource: true })
-            : null;
-        if (descriptor?.exists === false) return null;
-        const data = descriptor && loadFromServer.download.fromDescriptor
-            ? await loadFromServer.download.fromDescriptor(descriptor)
-            : await loadFromServer.download(loadFromServer.path);
-        if (data == null) return null;
-        const metadata = readDownloadMetadata(data);
-        const entry = await storeGlobalEntry({
-            file,
-            data,
-            version: metadata.serverVersion ?? descriptor?.serverVersion ?? Date.now(),
-            fileId: metadata.fileId ?? descriptor?.fileId ?? null,
-            sourcePath: loadFromServer.path
-        });
-        return entry.data;
+        const { entry } = await refreshGlobalFile({ file, loadFromServer });
+        return entry?.data ?? null;
     } catch (error) {
-        if (isNetworkError(error)) {
-            pushOfflineNotice({
-                id: `missing-global:${file}`,
-                type: "warning",
-                title: "Offline-Inhalt nicht verfügbar",
-                message: `${file} wurde nicht auf diesem Gerät gespeichert.`,
-                persistent: false
-            });
-            throw new OfflineResourceUnavailableError(file);
-        }
-        throw error;
+        if (!isNetworkError(error)) throw error;
+        const latest = await getCachedGlobalFile({ file });
+        if (latest && latest.lastValidatedAt !== 0) return latest.data;
+        return missingOfflineFile(file);
     }
 };
 
@@ -218,17 +138,22 @@ export const refreshCachedGlobalFiles = async ({
     for (const cached of entries) {
         const sourcePath = sourcePathFor(cached);
         if (!sourcePath
+            || hasLocalJsonChanges(cached)
+            || (!force && !redownload && isFreshJson(cached))
             || (!includeInactive && now - (cached.lastAccessedAt ?? cached.cachedAt ?? 0) > ACTIVE_CACHE_WINDOW_MS)) continue;
         result.total += 1;
-        const refreshed = await queueGlobalRevalidation({
-            file: cached.file,
-            cached,
-            force,
-            redownload,
-            loadFromServer: { download: downloadFile, path: sourcePath }
-        });
-        if (refreshed?.cacheRefreshFailed) result.failed += 1;
-        else result.refreshed += 1;
+        try {
+            await refreshGlobalFile({
+                file: cached.file,
+                force,
+                redownload,
+                background: true,
+                loadFromServer: { download: downloadFile, path: sourcePath }
+            });
+            result.refreshed += 1;
+        } catch {
+            result.failed += 1;
+        }
     }
     return result;
 };
@@ -255,6 +180,7 @@ const sendGlobalEntry = async (entry, upload = uploadJSONFile) => {
             version,
             fileId: response?.fileId ?? response?.fileEntry?.id ?? entry.fileId ?? null,
             syncStatus: "synced",
+            lastValidatedAt: Date.now(),
             localRevision: 0,
             mutationId: null,
             updatedLocallyAt: null,
@@ -325,7 +251,7 @@ export const uploadGlobalFile = async ({ file, data, uploadFunction, retentionPr
         mutationId: createUuid(),
         updatedLocallyAt: new Date().toISOString(),
         error: null,
-        retentionProtected
+        retentionProtected: retentionProtected || current?.retentionProtected
     });
 
     if (isOffline()) {
@@ -358,5 +284,3 @@ export const syncPendingGlobalFiles = async () => {
     if (result.synced > 0 && result.errors === 0) dismissOfflineNotice("offline-pending");
     return result;
 };
-
-export const clearGlobalMemoryCache = () => memoryCache.clear();

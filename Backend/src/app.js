@@ -25,6 +25,7 @@ import paperlessInternalRoutes from "./modules/paperless/paperless-internal.rout
 import contactHistoryRoutes from "./modules/contact-history/contact-history.routes.js";
 import freePbxWebhookRoutes from "./modules/contact-history/freepbx-webhook.routes.js";
 import dashboardRoutes from "./modules/dashboard/dashboard.routes.js";
+import workAssignmentRoutes from "./modules/assignments/work-assignment.routes.js";
 import onboardingRoutes from "./modules/onboarding/onboarding.routes.js";
 import eticketRoutes from "./modules/etickets/eticket.routes.js";
 import commercialRoutes from "./modules/commercial/commercial.routes.js";
@@ -75,6 +76,7 @@ export function createApp() {
   app.use("/api/paperless", paperlessRoutes);
   app.use("/api/contact-history", contactHistoryRoutes);
   app.use("/api/dashboard", dashboardRoutes);
+  app.use("/api/work-assignments", workAssignmentRoutes);
   app.use("/api/onboarding", onboardingRoutes);
   app.use("/api/etickets", eticketRoutes);
   app.use("/api/commercial", commercialRoutes);

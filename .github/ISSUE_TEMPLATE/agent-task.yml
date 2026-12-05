@@ -1,4 +1,4 @@
-name: "Umsetzungsauftrag (Codex)"
+name: "Umsetzungsauftrag"
 description: "Universeller, direkt umsetzbarer Auftrag für Features, Fehler und Verbesserungen."
 body:
   - type: markdown

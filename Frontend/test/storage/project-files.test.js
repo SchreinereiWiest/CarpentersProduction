@@ -11,7 +11,7 @@ import {
 } from '../../src/shared/cache/global-cache.js';
 import { getProjectFile, uploadProjectFile } from '../../src/shared/cache/project-cache.js';
 import { getS3FileBlob, invalidateS3FileCache } from '../../src/shared/cache/project-asset-cache.js';
-import { getCachedProjectFile, setCachedProjectFile } from '../../src/shared/cache/project-indexed-db.js';
+import { getCachedProjectFile, setCachedProjectAsset, setCachedProjectFile } from '../../src/shared/cache/project-indexed-db.js';
 import { loadCadFile } from '../../src/features/projects/measurement/import/cadLoader.js';
 import { CALCULATION_SOURCES } from '@Engine/contracts/project/calculation-source.js';
 
@@ -222,7 +222,27 @@ describe('Dateispeicherung und -abruf', () => {
     expect(serverDownload).not.toHaveBeenCalled();
   });
 
-  it('liefert einen S3-Cache-Treffer sofort und ersetzt eine alte Version im Hintergrund', async () => {
+  it('liefert einen Projektanhang bei bekannter neuer Version nicht aus dem alten Cache', async () => {
+    const file = {
+      id: 'asset-newer-server-version',
+      projectId: 'project-assets',
+      fileName: 'ansicht.pdf',
+      mimeType: 'application/pdf',
+      serverVersion: 2,
+    };
+    await setCachedProjectAsset({
+      projectId: file.projectId,
+      file,
+      blob: new Blob(['alt']),
+      serverVersion: 1,
+    });
+    axios.get.mockRejectedValue(new Error('Server nicht erreichbar'));
+
+    await expect(getS3FileBlob(file)).rejects.toMatchObject({ code: 'OFFLINE_RESOURCE_UNAVAILABLE' });
+    expect(axios.get).toHaveBeenCalledOnce();
+  });
+
+  it('wartet bei veralteten Einstellungen auf die geprüfte Version und bündelt parallele Lesezugriffe', async () => {
     const file = 'stale-while-revalidate.json';
     const oldData = { version: 'local-cache' };
     const newData = { version: 'server' };
@@ -240,21 +260,64 @@ describe('Dateispeicherung und -abruf', () => {
     download.getDescriptor = vi.fn(() => descriptorPromise);
     download.fromDescriptor = vi.fn().mockResolvedValue(newData);
 
-    await expect(getGlobalFile({
+    const request = {
       file,
       loadFromServer: {
         download,
         path: '/api/settings/revalidation-test',
       },
-    })).resolves.toEqual(oldData);
+    };
+    const firstRead = getGlobalFile(request);
+    const secondRead = getGlobalFile(request);
 
+    await vi.waitFor(() => expect(download.getDescriptor).toHaveBeenCalledOnce());
     expect(download.fromDescriptor).not.toHaveBeenCalled();
     resolveDescriptor({ exists: true, serverVersion: 2 });
 
-    await vi.waitFor(async () => {
-      expect((await getCachedGlobalFile({ file })).data).toEqual(newData);
-    });
+    await expect(Promise.all([firstRead, secondRead])).resolves.toEqual([newData, newData]);
+    expect((await getCachedGlobalFile({ file })).data).toEqual(newData);
     expect(download.fromDescriptor).toHaveBeenCalledOnce();
+    await expect(getGlobalFile(request)).resolves.toEqual(newData);
+    expect(download.getDescriptor).toHaveBeenCalledOnce();
+  });
+
+  it('liest die gerade gespeicherte Teileliste vor dem Upload und schützt sie vor einem laufenden Download', async () => {
+    const projectId = 'project-save-during-refresh';
+    const file = 'list.json';
+    const path = `/api/projects/generated/${projectId}/list`;
+    await setCachedProjectFile({ projectId, file, data: ['alt'], serverVersion: 1, lastValidatedAt: 0 });
+
+    let finishDownload;
+    const download = vi.fn();
+    download.getDescriptor = vi.fn().mockResolvedValue({ exists: true, serverVersion: 2 });
+    download.fromDescriptor = vi.fn(() => new Promise(resolve => { finishDownload = resolve; }));
+    const loadFromServer = { download, path };
+    const firstRead = getProjectFile({ projectId, file, loadFromServer });
+    await vi.waitFor(() => expect(download.fromDescriptor).toHaveBeenCalledOnce());
+
+    let finishUpload;
+    const upload = vi.fn(() => new Promise(resolve => { finishUpload = resolve; }));
+    const result = await uploadProjectFile({ projectId, file, data: ['lokal'], uploadFunction: { upload, path } });
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    await expect(getProjectFile({ projectId, file, loadFromServer })).resolves.toEqual(['lokal']);
+
+    finishDownload(['server']);
+    await expect(firstRead).resolves.toEqual(['lokal']);
+    finishUpload({ status: 'synced', version: 3 });
+    await result.syncPromise;
+    expect((await getCachedProjectFile({ projectId, file })).data).toEqual(['lokal']);
+  });
+
+  it('gibt eine nachweislich alte Datei bei einem fehlgeschlagenen Download nicht frei', async () => {
+    const file = 'settings-upload-failed.json';
+    await setCachedGlobalFile({ file, data: { old: true }, version: 1, lastValidatedAt: 1 });
+    const download = vi.fn();
+    download.getDescriptor = vi.fn().mockResolvedValue({ exists: true, serverVersion: 2 });
+    download.fromDescriptor = vi.fn().mockRejectedValue(new Error('Speicher nicht erreichbar'));
+
+    await expect(getGlobalFile({ file, loadFromServer: { download, path: '/api/settings/company' } }))
+      .rejects.toMatchObject({ code: 'OFFLINE_RESOURCE_UNAVAILABLE' });
+    expect(await getCachedGlobalFile({ file })).toMatchObject({ lastValidatedAt: 0, version: 1 });
   });
 
   it('markiert fremde Serveränderungen als veraltet, schützt aber lokale Änderungen', async () => {

@@ -17,6 +17,8 @@ const activeRevalidations = new Map();
 const offline = () => typeof navigator !== "undefined" && !navigator.onLine;
 const isNetworkError = error => !error.response || error.code === "ERR_NETWORK";
 const EXPIRED_SIGNED_URL_STATUSES = new Set([400, 401, 403]);
+const isKnownStale = (cached, file) => cached.lastValidatedAt === 0
+    || (file.serverVersion != null && Number(file.serverVersion) > Number(cached.serverVersion));
 
 const readBlobBytes = blob => {
     if (typeof blob.arrayBuffer === "function") return blob.arrayBuffer();
@@ -51,9 +53,9 @@ const fileFromEntry = entry => ({
 });
 
 const retireObjectUrl = fileId => {
-    const url = objectUrls.get(fileId);
-    if (!url) return;
-    retiredObjectUrls.add(url);
+    const entry = objectUrls.get(fileId);
+    if (!entry) return;
+    retiredObjectUrls.add(entry.url);
     objectUrls.delete(fileId);
 };
 
@@ -168,18 +170,18 @@ export const cacheProjectAsset = async (projectId, file, { retentionProtected = 
     }
     if (cached?.blob) {
         if (cached.localOnly) return cached;
-        const knownServerVersion = file.serverVersion == null ? Number.NaN : Number(file.serverVersion);
-        if (!offline()
-            && Number.isSafeInteger(knownServerVersion)
-            && Number(cached.serverVersion) !== knownServerVersion) {
+        const stale = isKnownStale(cached, file);
+        if (stale && offline()) throw new OfflineResourceUnavailableError(file.fileName || file.id);
+        if (!offline() && (stale || Date.now() - (cached.lastValidatedAt ?? 0) >= REVALIDATE_INTERVAL_MS)) {
             const refreshed = await queueAssetRevalidation({
                 cached,
                 file,
                 projectId,
-                force: true,
-                redownload: true
+                force: stale
             });
-            if (refreshed?.blob) return refreshed;
+            if (refreshed?.cacheRefreshFailed) throw refreshed.error;
+            if (!refreshed?.blob) throw new Error("Die Datei ist auf dem Server nicht mehr verfügbar.");
+            cached = refreshed;
         }
         if (retentionProtected && !cached.retentionProtected) {
             cached = await setCachedProjectAsset({
@@ -192,7 +194,6 @@ export const cacheProjectAsset = async (projectId, file, { retentionProtected = 
                 retentionProtected: true
             });
         }
-        if (!offline()) void queueAssetRevalidation({ cached, file, projectId, force: true });
         return cached;
     }
     if (offline()) throw new OfflineResourceUnavailableError(file.fileName || file.id);
@@ -227,19 +228,16 @@ export const storeLocalProjectAsset = async (
     return descriptor;
 };
 
-export const getProjectAssetBlob = async file => {
+const loadProjectAsset = async file => {
     try {
-        const entry = await cacheProjectAsset(file.projectId, file);
-        return entry.blob;
+        return await cacheProjectAsset(file.projectId, file);
     } catch (error) {
-        const cached = await getCachedProjectAsset(file.id);
-        if (cached?.blob) return cached.blob;
         if (!offline() && !isNetworkError(error)) throw error;
         pushOfflineNotice({
             id: `missing-asset:${file.id}`,
             type: "warning",
             title: "Offline-Inhalt nicht verfügbar",
-            message: `${file.fileName || "Die Datei"} wurde nicht auf diesem Gerät gespeichert.`,
+            message: `${file.fileName || "Die Datei"} ist auf diesem Gerät nicht in der aktuellen Version verfügbar.`,
             persistent: false
         });
         throw error instanceof OfflineResourceUnavailableError
@@ -248,29 +246,17 @@ export const getProjectAssetBlob = async file => {
     }
 };
 
+export const getProjectAssetBlob = async file => (await loadProjectAsset(file)).blob;
+
 export const getProjectAssetUrl = async file => {
-    if (objectUrls.has(file.id)) {
-        const cached = await getCachedProjectAsset(file.id);
-        const knownServerVersion = file.serverVersion == null ? Number.NaN : Number(file.serverVersion);
-        const versionMismatch = cached
-            && Number.isSafeInteger(knownServerVersion)
-            && Number(cached.serverVersion) !== knownServerVersion;
-        if (cached && !offline() && versionMismatch) {
-            await queueAssetRevalidation({
-                cached,
-                file,
-                projectId: file.projectId,
-                force: true,
-                redownload: true
-            });
-        } else if (cached && !offline()) {
-            void queueAssetRevalidation({ cached, file, projectId: file.projectId, force: true });
-        }
-        if (objectUrls.has(file.id)) return objectUrls.get(file.id);
+    const entry = await loadProjectAsset(file);
+    const cachedUrl = objectUrls.get(file.id);
+    if (cachedUrl && cachedUrl.version === entry.serverVersion && cachedUrl.cachedAt === entry.cachedAt) {
+        return cachedUrl.url;
     }
-    const blob = await getProjectAssetBlob(file);
-    const url = URL.createObjectURL(blob);
-    objectUrls.set(file.id, url);
+    retireObjectUrl(file.id);
+    const url = URL.createObjectURL(entry.blob);
+    objectUrls.set(file.id, { url, version: entry.serverVersion, cachedAt: entry.cachedAt });
     return url;
 };
 
@@ -315,7 +301,7 @@ export const invalidateS3FileCache = async fileId => {
 };
 
 export const clearProjectAssetMemory = () => {
-    objectUrls.forEach(url => URL.revokeObjectURL(url));
+    objectUrls.forEach(entry => URL.revokeObjectURL(entry.url));
     retiredObjectUrls.forEach(url => URL.revokeObjectURL(url));
     objectUrls.clear();
     retiredObjectUrls.clear();

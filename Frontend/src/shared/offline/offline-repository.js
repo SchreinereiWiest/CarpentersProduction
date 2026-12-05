@@ -8,7 +8,6 @@ import {
 import { downloadFile, readDownloadMetadata } from "../api/file-api.js";
 import { invalidateAllProjects, setCachedProjectFile } from "../cache/project-indexed-db.js";
 import { cacheProjectAsset, clearProjectAssetMemory } from "../cache/project-asset-cache.js";
-import { clearProjectMemoryCache } from "../cache/project-cache.js";
 
 const GENERATED_NAMES = new Map([
     ["aufmas.json", "aufmas"],
@@ -231,7 +230,6 @@ const clearStore = async storeName => {
 };
 
 export const clearOfflineData = async () => {
-    clearProjectMemoryCache();
     clearProjectAssetMemory();
     await invalidateAllProjects();
     await Promise.all([

@@ -74,7 +74,9 @@ const TENANT_DELEGATES = new Set([
     "commission",
     "documentTemplate",
     "commercialDocument",
-    "workAssignment"
+    "workAssignment",
+    "workAssignmentParticipant",
+    "workAssignmentActivity"
 ]);
 
 const READ_WITH_WHERE = new Set([

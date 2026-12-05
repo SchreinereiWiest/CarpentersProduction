@@ -5,15 +5,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   ensureDemoProject: vi.fn(),
   getProjects: vi.fn(),
+  get: vi.fn(),
+  user: { role: "admin", features: ["work-preparation"] },
   isDemoProject: vi.fn(project => project?.temporaryPurpose === "guided-tour")
 }));
 
 vi.mock("../../src/shared/projects/project-records.js", () => ({ getProjectRecords: mocks.getProjects }));
+vi.mock("axios", () => ({ default: { get: mocks.get } }));
 vi.mock("../../src/features/guided-help/guidedTourDemoProject.js", () => ({
   ensureGuidedTourDemoProject: mocks.ensureDemoProject,
   isGuidedTourDemoProject: mocks.isDemoProject
 }));
-vi.mock("../../src/app/providers/AuthContext.js", () => ({ useAuth: () => ({ user: { role: "admin" } }) }));
+vi.mock("../../src/app/providers/AuthContext.js", () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: () => <div data-testid="sidebar" /> }));
 vi.mock("../../src/features/projects/import/ProjectImportDialog.jsx", () => ({ default: () => null }));
 
@@ -21,6 +24,8 @@ import ProjectOverviewPage from "../../src/features/projects/ProjectOverviewPage
 
 describe("Projektübersicht", () => {
   beforeEach(() => {
+    mocks.user = { role: "admin", features: ["work-preparation"] };
+    mocks.getProjects.mockClear();
     mocks.ensureDemoProject.mockReset();
     mocks.ensureDemoProject.mockResolvedValue({
       id: "tour-project",
@@ -31,6 +36,7 @@ describe("Projektübersicht", () => {
       temporaryPurpose: "guided-tour"
     });
     mocks.isDemoProject.mockClear();
+    mocks.get.mockResolvedValue({ data: { assignments: [], hasMore: false } });
     mocks.getProjects.mockResolvedValue([
       {
         id: "project-1",
@@ -64,6 +70,9 @@ describe("Projektübersicht", () => {
     expect(within(projectRow).getAllByRole("cell").slice(-2).map(cell => cell.textContent)).toEqual([
       "Fertigung", "active"
     ]);
+    const taskHeading = await screen.findByRole("heading", { name: "Aufträge" });
+    expect(projectRow.compareDocumentPosition(taskHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mocks.get).toHaveBeenCalledWith("/api/work-assignments", expect.objectContaining({ params: expect.objectContaining({ view: "team", status: "" }) }));
     fireEvent.click(screen.getByRole("button", { name: "Anna Muster" }));
     expect(await screen.findByText("Kundenseite")).toBeInTheDocument();
     expect(screen.queryByText("Projektseite")).not.toBeInTheDocument();
@@ -92,5 +101,47 @@ describe("Projektübersicht", () => {
     expect(await screen.findByText("Temporäres Rundgangsprojekt")).toBeInTheDocument();
     expect(screen.getByText("Ohne Kunde (lokal)")).toBeInTheDocument();
     expect(mocks.ensureDemoProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("öffnet verlinkte Aufträge und unterscheidet Kommentare, Übergaben und Statuswechsel farblich", async () => {
+    mocks.get.mockImplementation(async url => {
+      if (url === "/api/work-assignments/options") return { data: { assignees: [], projects: [] } };
+      if (url === "/api/work-assignments/task-1") return { data: { assignment: {
+        id: "task-1", title: "Montage vorbereiten", status: "in_progress", assignees: [],
+        activities: [
+          { id: "event-1", kind: "status", details: { from: "open", to: "in_progress" }, createdAt: "2026-12-05T12:00:00Z" },
+          { id: "event-2", kind: "comment", body: "Zufahrt über den Hinterhof.", createdAt: "2026-12-05T12:01:00Z" },
+          { id: "event-3", kind: "assignment", details: { addedNames: ["Mara"], removedNames: ["Anna"] }, body: "Schlüssel liegt im Büro.", createdAt: "2026-12-05T12:02:00Z" }
+        ]
+      } } };
+      return { data: { assignments: [], hasMore: false } };
+    });
+
+    render(<MemoryRouter initialEntries={["/Projects?auftrag=task-1#auftraege"]}>
+      <Routes><Route path="/Projects" element={<ProjectOverviewPage />} /></Routes>
+    </MemoryRouter>);
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Montage vorbereiten" }));
+    const comment = dialog.getByText("Zufahrt über den Hinterhof.").closest("article");
+    const handoff = dialog.getByText("Schlüssel liegt im Büro.").closest("article");
+    const status = dialog.getByText("Offen → In Arbeit").closest("article");
+    expect(within(comment).getByText("Kommentar")).toBeInTheDocument();
+    expect(comment).toHaveClass("border-sky-400", "bg-sky-950/75");
+    expect(within(handoff).getByText("Zugewiesen an Mara · Übergeben von Anna")).toBeInTheDocument();
+    expect(handoff).toHaveClass("border-amber-400", "bg-amber-950/75");
+    expect(status).toHaveClass("bg-slate-800/65");
+    fireEvent.click(dialog.getByRole("button", { name: "Schließen" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("zeigt Aufträge auch ohne Lizenz für Projekte und lädt dabei keine Projektdaten", async () => {
+    mocks.user = { role: "user", features: [] };
+    render(<MemoryRouter initialEntries={["/Projects#auftraege"]}>
+      <Routes><Route path="/Projects" element={<ProjectOverviewPage />} /></Routes>
+    </MemoryRouter>);
+
+    expect(await screen.findByText("Keine passenden Aufträge.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(mocks.getProjects).not.toHaveBeenCalled();
   });
 });

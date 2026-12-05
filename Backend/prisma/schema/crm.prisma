@@ -121,6 +121,7 @@ model Project {
   measurementScans       MeasurementScan[]
   calendarEvents         CalendarEvent[]
   managementAssignments  ManagementAssignment[]
+  workAssignments        WorkAssignment[]
   managementStage        ManagementProjectStage?
   managementSchedule     ManagementProjectSchedule?
   paperlessDocuments     PaperlessDocument[]
