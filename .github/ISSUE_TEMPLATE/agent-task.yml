@@ -1,0 +1,104 @@
+name: "Umsetzungsauftrag (Codex)"
+description: "Universeller, direkt umsetzbarer Auftrag für Features, Fehler und Verbesserungen."
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Beschreibe vor allem **das gewünschte Ergebnis**, nicht jeden technischen Schritt.
+        Codex soll vorhandenen Code prüfen, Änderungen umsetzen und die Akzeptanzkriterien nachweisen.
+        Ergänze bei Fehlern möglichst Reproduktionsschritte und bei UI-Themen Screenshots.
+
+  - type: dropdown
+    id: aufgabentyp
+    attributes:
+      label: Aufgabentyp
+      options:
+        - Neue Funktion
+        - Fehlerbehebung
+        - Verbesserung / UX
+        - Refactoring
+        - Tests / Qualität
+        - Dokumentation
+        - Infrastruktur
+    validations:
+      required: true
+
+  - type: textarea
+    id: ziel
+    attributes:
+      label: Ziel / Problem
+      description: Was soll erreicht oder welches konkrete Problem gelöst werden? Aus Nutzersicht beschreiben.
+      placeholder: "Beim Wechsel zwischen Front- und Innenansicht sollen alle Korpusse einer Wand sichtbar bleiben."
+    validations:
+      required: true
+
+  - type: textarea
+    id: ist-zustand
+    attributes:
+      label: Aktueller Zustand / Reproduktion
+      description: Was passiert heute? Bei Bugs bitte Schritte zur Reproduktion, erwartete und tatsächliche Ausgabe nennen.
+      placeholder: |
+        Aktuell kann nur ein Korpus gleichzeitig angezeigt werden.
+        Reproduktion: Editor öffnen → zweiten Korpus wählen → erster Korpus verschwindet aus der Ansicht.
+    validations:
+      required: false
+
+  - type: textarea
+    id: soll-verhalten
+    attributes:
+      label: Gewünschtes Verhalten
+      description: Welche Bedienung oder welches Ergebnis wird erwartet? Beispiele und Grenzfälle helfen.
+      placeholder: |
+        - Mehrere Korpusse gemeinsam anzeigen und auswählen.
+        - Front-/Innenansicht umschalten, ohne die Korpuspositionen zu verlieren.
+        - Bestehende Einzelkorpus-Bearbeitung bleibt möglich.
+    validations:
+      required: true
+
+  - type: textarea
+    id: akzeptanzkriterien
+    attributes:
+      label: Akzeptanzkriterien / Definition of Done
+      description: Beobachtbare, überprüfbare Ergebnisse. Möglichst als Markdown-Checkliste.
+      placeholder: |
+        - [ ] Gewünschtes Verhalten funktioniert im vorgesehenen Workflow.
+        - [ ] Bestehende Funktionen sind weiterhin nutzbar.
+        - [ ] Relevante Tests und Builds laufen erfolgreich.
+    validations:
+      required: true
+
+  - type: textarea
+    id: randbedingungen
+    attributes:
+      label: Randbedingungen / Nicht-Ziele
+      description: Was muss erhalten bleiben? Welche Änderungen sind ausdrücklich nicht gewünscht? Falls nicht bekannt, leer lassen.
+      placeholder: |
+        - Bestehende API und gespeicherte Projekte kompatibel halten.
+        - Keine neue Hauptnavigation einführen.
+        - Kein Umbau anderer Module ohne Notwendigkeit.
+    validations:
+      required: false
+
+  - type: textarea
+    id: referenzen
+    attributes:
+      label: Hinweise, Links und Anhänge
+      description: Betroffene Bereiche, verwandte Issues/PRs, Screenshots, Logs oder Designreferenzen. Technische Pfade nur nennen, wenn bekannt.
+      placeholder: "Verwandt: #123 · Screenshot hier einfügen · Relevante Module: Cabinet Editor"
+    validations:
+      required: false
+
+  - type: textarea
+    id: agentenauftrag
+    attributes:
+      label: Arbeitsauftrag an den Agenten
+      description: Standardvorgaben für die Umsetzung. Können bei Bedarf angepasst werden.
+      value: |
+        1. **Bestand prüfen:** Lies relevante Repo-Anweisungen und Dokumentation; untersuche bestehende Implementierung, Datenflüsse und Tests, bevor du Code änderst.
+        2. **Lösung umsetzen:** Wähle die kleinste wartbare Umsetzung, die Ziel, Soll-Verhalten und Akzeptanzkriterien erfüllt. Nutze bestehende Muster statt paralleler Logik.
+        3. **Kompatibilität beachten:** Prüfe betroffene APIs, Datenmodelle/Migrationen, Berechtigungen und Mandantentrennung, soweit für die Aufgabe relevant. Keine Zugangsdaten einchecken.
+        4. **Validieren:** Ergänze passende Tests und führe verfügbare relevante Prüfungen aus. Nicht ausführbare Prüfungen ausdrücklich benennen.
+        5. **Ergebnis liefern:** Erstelle einen zum Issue verlinkten Pull Request mit Zusammenfassung, geänderten Bereichen, Testergebnissen und bekannten Einschränkungen. Nicht eigenmächtig mergen oder deployen.
+        6. **Unklarheiten:** Unkritische Details anhand des bestehenden Projekts entscheiden und dokumentieren; bei sicherheitskritischen oder blockierenden Fragen vor der Umsetzung nachfragen.
+    validations:
+      required: false
