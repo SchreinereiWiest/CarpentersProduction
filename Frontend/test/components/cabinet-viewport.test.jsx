@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import CabinetViewport from "../../src/features/projects/cabinet/components/view/cabinetViewport.jsx";
 
@@ -80,5 +80,52 @@ describe("CabinetViewport", () => {
         const cabinetLayers = [...container.querySelectorAll("[data-cabinet-id]")];
         expect(cabinetLayers.map(layer => layer.dataset.cabinetId)).toEqual(["left", "right", "active"]);
         expect(cabinetLayers.at(-1)).toHaveTextContent("600 mm");
+    });
+
+    it("activates an inactive cabinet before making its section available for editing", () => {
+        const cabinets = ["first", "second"].map(id => ({
+            id, name: id, width: 600, height: 720, thickness: 19,
+            sections: [{ id: `${id}-section`, x: 19, y: 19, width: 562, height: 682 }]
+        }));
+        const onActivateCabinet = vi.fn();
+        const onSelect = vi.fn();
+        const { container, rerender } = render(
+            <CabinetViewport cabinets={cabinets} activeCabinetId="first" onActivateCabinet={onActivateCabinet} onSelect={onSelect} />
+        );
+        const getSection = () => within(container.querySelector('[data-cabinet-id="second"]')).getByText("1");
+
+        fireEvent.click(getSection());
+        expect(onActivateCabinet).toHaveBeenLastCalledWith("second");
+        expect(onSelect).toHaveBeenLastCalledWith(null);
+
+        rerender(<CabinetViewport cabinets={cabinets} activeCabinetId="second" onActivateCabinet={onActivateCabinet} onSelect={onSelect} />);
+        fireEvent.doubleClick(getSection());
+        expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({
+            type: "section", id: "second-section", cabinetId: "second", openSetup: true
+        }));
+    });
+
+    it("selects a locked guide on click without starting a drag", () => {
+        const onSelectGuide = vi.fn();
+        const onUpdateGuide = vi.fn();
+        const { container, getByText } = render(
+            <CabinetViewport
+                guides={[{ id: "guide", name: "BASIS", position: 100, locked: true, layer: "interior", orientation: "horizontal" }]}
+                onSelectGuide={onSelectGuide}
+                onUpdateGuide={onUpdateGuide}
+            />
+        );
+        const guide = getByText("BASIS · 100 mm").parentElement;
+        const svg = container.querySelector("svg");
+        svg.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 800, height: 600 });
+
+        fireEvent.pointerDown(guide, { button: 0 });
+        expect(onSelectGuide).not.toHaveBeenCalled();
+        fireEvent.pointerMove(svg, { clientX: 400, clientY: 300 });
+        fireEvent.pointerUp(guide);
+        fireEvent.click(guide);
+
+        expect(onSelectGuide).toHaveBeenCalledExactlyOnceWith("guide");
+        expect(onUpdateGuide).not.toHaveBeenCalled();
     });
 });

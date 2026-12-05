@@ -34,8 +34,7 @@ export async function saveCabinetProject({
         return;
     }
 
-    const cabinetsToSave = compactCabinetVariantsForSave(cabinets);
-    const uploads = [
+    await Promise.all([
         uploadProjectFile({
             projectId,
             file: "list.json",
@@ -45,10 +44,16 @@ export async function saveCabinetProject({
                 path: `/api/projects/generated/${projectId}/list`
             }
         }),
+        uploadCabinetDocuments({ projectId, cabinets: compactCabinetVariantsForSave(cabinets), workspace })
+    ]);
+}
+
+export async function uploadCabinetDocuments({ projectId, cabinets, workspace }) {
+    const uploads = [
         uploadProjectFile({
             projectId,
             file: "cabinet.json",
-            data: cabinetsToSave,
+            data: cabinets,
             uploadFunction: {
                 upload: uploadJSONFile,
                 path: `/api/projects/generated/${projectId}/cabinet`

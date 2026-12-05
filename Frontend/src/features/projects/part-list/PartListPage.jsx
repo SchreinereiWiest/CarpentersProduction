@@ -8,12 +8,36 @@ import ProjectBar from '../../../shared/components/projectBar.jsx';
 import { loadCadFile } from '../measurement/import/cadLoader.js';
 import { processContent } from './listProcess.js';
 import { createPartsListPDF } from './createPDF.js';
+import PlateEdgeIcon from "./PlateEdgeIcon.jsx";
 import {getProjectFile, uploadProjectFile} from "../../../shared/cache/project-cache.js";
 import {downloadFile, uploadJSONFile} from "../../../shared/api/file-api.js";
 import {
     getProjectRecord,
     updateLocalProjectRecord
 } from "../../../shared/projects/project-records.js";
+
+function PartRow({ part }) {
+    return (
+        <tr className="border-b border-gray-700/70 transition hover:bg-gray-700/60">
+            <td data-label="Bauteil" className="break-words px-3 py-2.5">
+                <span>
+                    {part.Objektname}
+                    {part.Herkunftsobjekt && (
+                        <span className="ml-2 text-sm text-gray-400">({part.Herkunftsobjekt})</span>
+                    )}
+                </span>
+            </td>
+            <td data-label="Material" className="break-words px-3 text-gray-300">{part.MID || "–"}</td>
+            <td data-label="L" className="text-center tabular-nums">{part.L}</td>
+            <td data-label="B" className="text-center tabular-nums">{part.B}</td>
+            <td data-label="T" className="text-center tabular-nums">{part.T}</td>
+            <td data-label="Menge" className="text-center tabular-nums">{part.Anzahl}</td>
+            <td data-label="Kanten" className="py-2 text-center">
+                <PlateEdgeIcon part={part} />
+            </td>
+        </tr>
+    );
+}
 
 function ListMaterial() {
     const navigate = useNavigate();
@@ -169,7 +193,7 @@ function ListMaterial() {
 
 
 const leftItems = processedContent?.filter(
-        item => item.Children.length > 0
+        item => item.Children?.length > 0 || String(item.Plattentyp).toLowerCase() === "plate"
     );
 
 return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden overscroll-none">
@@ -189,93 +213,49 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
             {/* LINKER BEREICH */}
             <div data-tour="project-parts-list" className="w-full p-3 sm:p-5 lg:w-2/3 xl:p-8">
 
-                {leftItems?.map((item) => (
-
-                <div className="bg-gray-800 xl:rounded-xl rounded-md xl:p-5 p-4 shadow-lg xl:mb-4 mb-2" key={item.PID}>
-
-                    <div className="flex justify-between items-center">
-
-                        <div>
-
-                            <h2 className="xl:text-2xl text-lg font-semibold">
-                                {item.Objektname}
-                            </h2>
-
-                            <p className="text-gray-400">
-                                {item.L} × {item.B} × {item.T}
-                            </p>
-
-                        </div>
-
-                        <div className="xl:text-xl text-lg font-semibold">
-                            Stück {item.Anzahl}
-                        </div>
-
-                    </div>
-
-                    <table className="responsive-card-table mt-2 w-full">
-
-                        <thead>
-
-                            <tr className="border-b border-gray-700 text-gray-400">
-
-                                <th className="text-left py-2">Bauteil</th>
-                                <th className="text-left">Material</th>
-                                <th className="text-center">L</th>
-                                <th className="text-center">B</th>
-                                <th className="text-center">T</th>
-                                <th className="text-center">Menge</th>
-
+                {leftItems?.length > 0 && (
+                    <table className="responsive-card-table w-full table-fixed overflow-hidden rounded-xl border border-gray-700 bg-gray-800">
+                        <colgroup className="hidden md:table-column-group">
+                            <col />
+                            <col className="w-[22%]" />
+                            <col span={3} className="w-[10%]" />
+                            <col className="w-[11%]" />
+                            <col className="w-16" />
+                        </colgroup>
+                        <thead className="border-b border-gray-700 bg-gray-900/70 text-sm text-gray-400">
+                            <tr>
+                                <th scope="col" className="px-3 py-3 text-left">Bauteil</th>
+                                <th scope="col" className="px-3 text-left">Material</th>
+                                <th scope="col">L</th>
+                                <th scope="col">B</th>
+                                <th scope="col">T</th>
+                                <th scope="col">Menge</th>
+                                <th scope="col">Kanten</th>
                             </tr>
-
                         </thead>
 
-                        <tbody>
-
-                            {item.Children.map((child) => (
-
-                            <tr key={child.PID} className="border-b border-gray-700 hover:bg-gray-700 transition">
-
-                                <td data-label="Bauteil" className="py-2">
-                                    {child.Objektname}
-                                    {child.Herkunftsobjekt && (
-                                        <span className="ml-2 text-sm text-gray-400">
-                                            ({child.Herkunftsobjekt})
-                                        </span>
-                                    )}
-                                </td>
-
-                                <td data-label="Material" className="text-gray-300">
-                                    {child.MID || "-"}
-                                </td>
-
-                                <td data-label="L" className="text-center">
-                                    {child.L}
-                                </td>
-
-                                <td data-label="B" className="text-center">
-                                    {child.B}
-                                </td>
-
-                                <td data-label="T" className="text-center">
-                                    {child.T}
-                                </td>
-
-                                <td data-label="Menge" className="text-center">
-                                    {child.Anzahl}
-                                </td>
-
-                            </tr>
-
-                            ))}
-
-                        </tbody>
-
+                        {leftItems.map(item => (
+                            <tbody key={item.PID}>
+                                {item.Children?.length ? (
+                                    <>
+                                        <tr className="parts-group-heading border-y border-gray-700 bg-gray-900/60">
+                                            <td colSpan={7} className="px-3 py-3">
+                                                <div className="flex items-center justify-between gap-3">
+                                                    <div className="min-w-0">
+                                                        <h2 className="break-words font-semibold text-gray-100">{item.Objektname}</h2>
+                                                        <p className="text-sm text-gray-400">{item.L} × {item.B} × {item.T}</p>
+                                                    </div>
+                                                    <span className="shrink-0 text-sm text-gray-300">Stück {item.Anzahl}</span>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        {item.Children.map(child => <PartRow key={child.PID} part={child} />)}
+                                    </>
+                                ) : <PartRow part={item} />}
+                            </tbody>
+                        ))}
                     </table>
-
-                </div>
-
-                ))}
+                )}
 
             </div>
 

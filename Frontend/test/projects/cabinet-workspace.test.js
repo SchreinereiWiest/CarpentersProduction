@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { lockMiddleWallSection } from "@Engine/cabinet/sektions/interior/lockMiddleWallSection.js";
 import { reconcileLockedMiddleWalls } from "@Engine/cabinet/sektions/interior/reconcileLockedMiddleWalls.js";
 import { mergeSectionChildren } from "@Engine/cabinet/sektions/interior/mergeSectionChildren.js";
+import { DEFAULT_CABINET_TRANSFER, transferCabinetProperties } from "../../src/features/projects/cabinet/workspace/cabinetPropertyTransfer.js";
 import {
     applyGuideToCabinet,
     ensureCabinetSections,
     getGuideVariables,
+    moveCabinetsToPage,
     movePlacementSelection,
     normalizeWorkspace,
     resolveWorkspaceGuideExpressions,
@@ -24,6 +26,54 @@ const cabinet = {
     fronts: [],
     sections: []
 };
+
+describe("cabinet property transfer", () => {
+    it("copies materials and construction independently", () => {
+        const source = { ...cabinet, materialId: "oak", spax: false, backPanel: { materialId: "oak", construction: "groove" } };
+        const target = { ...cabinet, materialId: "beech", spax: true, backPanel: { materialId: "beech", construction: "butt" } };
+        const material = transferCabinetProperties(target, source, { ...DEFAULT_CABINET_TRANSFER, construction: false });
+        const construction = transferCabinetProperties(target, source, { ...DEFAULT_CABINET_TRANSFER, material: false });
+
+        expect(material).toMatchObject({ materialId: "oak", spax: true, backPanel: { materialId: "oak", construction: "butt" } });
+        expect(construction).toMatchObject({ materialId: "beech", spax: false, backPanel: { materialId: "beech", construction: "groove" } });
+    });
+
+    it("adapts copied functions and fronts to the target dimensions and remaps their links", () => {
+        const source = ensureCabinetSections(cabinet);
+        const sourceSection = source.sections[0];
+        sourceSection.functionConfig = [{ id: "drawer", type: "legrabox", createInsetFront: true }];
+        source.fronts = [{
+            id: "front", type: "front", width: 600, height: 720, x: 0, y: 0,
+            attachment: { type: "drawer", sectionId: sourceSection.id, functionId: "drawer" }
+        }];
+        const target = ensureCabinetSections({ ...cabinet, id: "wider", width: 900, materialId: "beech" });
+        const result = transferCabinetProperties(target, source, { functions: true, fronts: true });
+
+        expect(result).toMatchObject({ id: "wider", width: 900, materialId: "beech" });
+        expect(result.sections[0]).toMatchObject({ x: 19, width: 862, functionConfig: [{ createInsetFront: true }] });
+        expect(result.sections[0].id).not.toBe(sourceSection.id);
+        expect(result.fronts[0]).toMatchObject({
+            width: 900,
+            attachment: { sectionId: result.sections[0].id, functionId: result.sections[0].functionConfig[0].id }
+        });
+    });
+
+    it("fits fixed front divisions and retains an individual gap on a smaller target", () => {
+        const source = {
+            ...cabinet,
+            frontLayout: { direction: "horizontal", spec: "400mm:1" },
+            fronts: [
+                { id: "left", x: 0, y: 0, width: 400, height: 720 },
+                { id: "right", x: 403, y: 0, width: 192, height: 720, manualFrontGaps: true, gapRight: 5 }
+            ]
+        };
+        const result = transferCabinetProperties({ ...cabinet, width: 300 }, source, { fronts: true });
+
+        expect(result.fronts[0].width).toBeLessThan(300);
+        expect(result.fronts[1].x + result.fronts[1].width).toBe(295);
+        expect(result.fronts[1].gapRight).toBe(5);
+    });
+});
 
 describe("cabinet workspace", () => {
     it("gives every cabinet at least one initial section and placement", () => {
@@ -104,6 +154,44 @@ describe("cabinet workspace", () => {
             groupId: null,
             positionExpressions: { x: "125", y: "40" }
         });
+    });
+
+    it("moves cabinets together at the same coordinates and keeps global position formulas", () => {
+        const workspace = {
+            activePageId: "first",
+            pages: [{ id: "first" }, { id: "second" }, { id: "third" }],
+            placements: {
+                a: { pageId: "first", x: -120, y: 50, positionExpressions: { y: "SOCKEL" } },
+                b: { pageId: "third", x: 750, y: 100 },
+                c: { pageId: "second", x: 1500, y: 400 }
+            },
+            guides: { first: { interior: [{ name: "SOCKEL", position: 50 }] }, second: {}, third: {} }
+        };
+        const moved = moveCabinetsToPage(workspace, ["a", "b"], "second");
+
+        expect(moved.activePageId).toBe("second");
+        expect(moved.placements).toEqual({
+            a: { ...workspace.placements.a, pageId: "second" },
+            b: { ...workspace.placements.b, pageId: "second" },
+            c: workspace.placements.c
+        });
+        expect(resolveWorkspacePlacementExpressions(moved)).toBe(moved);
+    });
+
+    it("resolves guide formulas across pages and holds a locked guide at its saved position", () => {
+        const workspace = {
+            activePageId: "second",
+            guides: {
+                first: { front: [{ id: "base", name: "BASIS", position: 100, expression: "SOCKEL", locked: true }] },
+                second: { interior: [{ id: "line", name: "FACH", position: 0, expression: "BASIS + 250" }] }
+            }
+        };
+        const resolved = resolveWorkspaceGuideExpressions(workspace, [{ name: "SOCKEL", value: 120 }]);
+
+        expect(getGuideVariables(resolved)).toEqual(expect.arrayContaining([
+            expect.objectContaining({ name: "BASIS", value: 100 }),
+            expect.objectContaining({ name: "FACH", value: 350 })
+        ]));
     });
 
     it("uses every guide as a named variable measured from the common cabinet base", () => {

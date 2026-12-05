@@ -56,18 +56,24 @@ export default function CabinetSidebar({
     positionVariables,
     onPositionChange,
     onSwapPosition,
+    moveCabinetIds,
     onAssignSelectionToPage,
     onSelectPage,
     onAddPage,
     onRenamePage,
     onDeletePage
 }) {
-    const [targetPageId, setTargetPageId] = useState(workspace.activePageId);
+    const [requestedPageId, setRequestedPageId] = useState("");
     const pageNames = Object.fromEntries(cabinets.map(cabinet => {
         const pageId = workspace.placements?.[cabinet.id]?.pageId;
         return [cabinet.id, workspace.pages.find(page => page.id === pageId)?.name ?? ""];
     }));
-    const hasSelection = selectedCabinetIds.length > 0;
+    const canMoveToPage = pageId => moveCabinetIds.some(id => workspace.placements[id]?.pageId !== pageId);
+    const availablePages = workspace.pages.filter(page => canMoveToPage(page.id));
+    const targetPageId = availablePages.find(page => page.id === requestedPageId)?.id
+        ?? availablePages.find(page => page.id === workspace.activePageId)?.id
+        ?? availablePages[0]?.id
+        ?? "";
 
     return (
         <aside data-tour="project-cabinet-list" className="flex h-full min-h-0 flex-col border-r border-white/10 bg-[#17191b]">
@@ -113,12 +119,14 @@ export default function CabinetSidebar({
                 <div className="mt-2 flex gap-2">
                     <select
                         value={targetPageId}
-                        onChange={event => setTargetPageId(event.target.value)}
+                        onChange={event => setRequestedPageId(event.target.value)}
+                        aria-label="Zielseite"
                         className="min-w-0 flex-1 rounded-md border border-white/10 bg-[#111315] px-2 py-1.5 text-xs text-gray-300 outline-none"
                     >
-                        {workspace.pages.map(page => <option key={page.id} value={page.id}>{page.name}</option>)}
+                        {!targetPageId && <option value="">Zielseite</option>}
+                        {workspace.pages.map(page => <option key={page.id} value={page.id} disabled={!canMoveToPage(page.id)}>{page.name}</option>)}
                     </select>
-                    <SmallButton disabled={!hasSelection} onClick={() => onAssignSelectionToPage(targetPageId)}>Verschieben</SmallButton>
+                    <SmallButton disabled={!targetPageId} onClick={() => onAssignSelectionToPage(targetPageId)}>Verschieben</SmallButton>
                 </div>
             </section>
 

@@ -1,13 +1,11 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { readPlateEdges } from "../plateEdges.js";
 
 
 function drawEdgeSketch(doc, item, x, y, size = 12) {
 
-    const left = item.ELID;
-    const right = item.ERID;
-    const top = item.ETID;
-    const bottom = item.EBID;
+    const { ELID: left, ERID: right, ETID: top, EBID: bottom } = readPlateEdges(item);
 
 
     /*
@@ -151,6 +149,7 @@ export function appendPartsListPDF(doc, processedContent, {
 function getEdgeMaterials(item) {
 
     const edges = {};
+    item = readPlateEdges(item);
 
     if (item.ETID) {
         if (!edges[item.ETID]) edges[item.ETID] = [];

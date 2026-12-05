@@ -1705,8 +1705,15 @@ function LegraboxSettings({
                         }
                     />
 
+                    <NumberField
+                        label="Innenfront · Bohrkorrektur je Seite (mm)"
+                        value={config.legrabox.insetFrontDrillOffset}
+                        onChange={value => updateNumber(["legrabox", "insetFrontDrillOffset"], value)}
+                    />
                 </div>
-
+                <p className="mt-2 text-xs text-gray-500">
+                    Positive Werte verschieben die Bohrungen zur Frontmitte. Die Korpusstärke und 5 mm Seitenluft sind bereits berücksichtigt.
+                </p>
             </SettingsCard>
 
 

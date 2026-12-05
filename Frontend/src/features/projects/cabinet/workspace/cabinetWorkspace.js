@@ -39,26 +39,29 @@ export const createEmptyWorkspace = () => ({
     }
 });
 
-export const normalizeWorkspace = (workspace, cabinets = []) => {
+export const normalizeWorkspace = (workspace, cabinets) => {
     const source = workspace && typeof workspace === "object"
         ? workspace
         : createEmptyWorkspace();
-    const pages = Array.isArray(source.pages) && source.pages.length > 0
+    const validPages = Array.isArray(source.pages)
         ? source.pages
-            .filter(page => page?.id)
+            .filter(page => page?.id != null && page.id !== "")
             .map((page, index) => ({
                 id: String(page.id),
                 name: String(page.name || `Seite ${index + 1}`)
             }))
-        : createEmptyWorkspace().pages;
+        : [];
+    const pages = validPages.length > 0 ? validPages : createEmptyWorkspace().pages;
     const pageIds = new Set(pages.map(page => page.id));
     const fallbackPageId = pages[0].id;
     const placements = {};
     let nextX = 0;
 
-    cabinets.forEach(cabinet => {
+    const placedCabinets = cabinets ?? Object.keys(source.placements ?? {}).map(id => ({ id }));
+    placedCabinets.forEach(cabinet => {
         const current = source.placements?.[cabinet.id];
-        const pageId = pageIds.has(current?.pageId) ? current.pageId : fallbackPageId;
+        const storedPageId = String(current?.pageId ?? "");
+        const pageId = pageIds.has(storedPageId) ? storedPageId : fallbackPageId;
         placements[cabinet.id] = {
             pageId,
             x: numberOr(current?.x, nextX),
@@ -87,9 +90,10 @@ export const normalizeWorkspace = (workspace, cabinets = []) => {
         }];
     }));
 
+    const activePageId = String(source.activePageId ?? "");
     return {
         version: 2,
-        activePageId: pageIds.has(source.activePageId) ? source.activePageId : fallbackPageId,
+        activePageId: pageIds.has(activePageId) ? activePageId : fallbackPageId,
         pages,
         placements,
         guides
@@ -98,6 +102,29 @@ export const normalizeWorkspace = (workspace, cabinets = []) => {
 
 export const getCabinetsOnPage = (cabinets, workspace, pageId = workspace?.activePageId) =>
     cabinets.filter(cabinet => workspace?.placements?.[cabinet.id]?.pageId === pageId);
+
+export const moveCabinetsToPage = (workspace, cabinetIds, pageId, measurementVariables = []) => {
+    if (!workspace.pages.some(page => page.id === pageId)) return workspace;
+    const ids = new Set(cabinetIds.map(String));
+    const variables = getWorkspaceVariables(workspace, pageId, measurementVariables);
+    let moved = false;
+    const placements = Object.fromEntries(Object.entries(workspace.placements).map(([id, placement]) => {
+        if (!ids.has(id) || placement.pageId === pageId) return [id, placement];
+        moved = true;
+        const next = { ...placement, pageId };
+        // Older projects can have the same variable name on several pages.
+        for (const axis of ["x", "y"]) {
+            const expression = placement.positionExpressions?.[axis];
+            if (!expression) continue;
+            const result = evaluateMeasurementExpression(expression, variables);
+            if (result.valid && result.value !== placement[axis]) {
+                next.positionExpressions = { ...next.positionExpressions, [axis]: String(placement[axis]) };
+            }
+        }
+        return [id, next];
+    }));
+    return moved ? { ...workspace, activePageId: pageId, placements } : workspace;
+};
 
 export const movePlacementSelection = ({
     workspace,
@@ -142,14 +169,18 @@ export const resolveWorkspacePlacementExpressions = (workspace, variables = []) 
     if (!workspace?.placements) return workspace;
     let changed = false;
     const placements = { ...workspace.placements };
+    const variablesByPage = new Map(Object.keys(workspace.guides ?? {}).map(pageId => [
+        pageId, getWorkspaceVariables(workspace, pageId, variables)
+    ]));
 
     Object.keys(placements).forEach(cabinetId => {
         const reference = placements[cabinetId];
+        const availableVariables = variablesByPage.get(reference.pageId) ?? variables;
         const expressions = reference?.positionExpressions ?? {};
         const resolved = {};
         ["x", "y"].forEach(axis => {
             if (!String(expressions[axis] ?? "").trim()) return;
-            const result = evaluateMeasurementExpression(expressions[axis], variables);
+            const result = evaluateMeasurementExpression(expressions[axis], availableVariables);
             if (result.valid) resolved[axis] = result.value;
         });
         const x = Object.hasOwn(resolved, "x") ? resolved.x : numberOr(reference.x);
@@ -162,80 +193,83 @@ export const resolveWorkspacePlacementExpressions = (workspace, variables = []) 
     return changed ? { ...workspace, placements } : workspace;
 };
 
-export const getGuideVariables = (workspace, pageId = workspace?.activePageId) => {
-    const pageGuides = workspace?.guides?.[pageId];
-    if (!pageGuides) return [];
+export const getPageGuides = (workspace, pageId) =>
+    ["front", "interior", "dual"].flatMap(layer => workspace?.guides?.[pageId]?.[layer] ?? []);
 
-    return ["front", "interior", "dual"].flatMap(layer =>
-        (pageGuides[layer] ?? []).map(guide => ({
-                name: guide.name,
-                value: Math.round(numberOr(guide.position) * 1000) / 1000,
-                unit: "mm",
-                label: `${layer === "front" ? "Frontlinie" : layer === "interior" ? "Innenraumlinie" : "Dual-Linie"}: ${guide.name}`,
-                status: "guide"
-            }))
-    );
+const guideName = name => String(name).toLocaleUpperCase("de-DE");
+
+const getGuidesByName = (workspace, pageId) => {
+    const byName = new Map();
+    for (const id of Object.keys(workspace?.guides ?? {})) {
+        for (const guide of getPageGuides(workspace, id)) {
+            const name = guideName(guide.name);
+            if (!byName.has(name)) byName.set(name, guide);
+        }
+    }
+    for (const guide of getPageGuides(workspace, pageId)) {
+        byName.set(guideName(guide.name), guide);
+    }
+    return byName;
 };
+
+export const getGuideVariables = (workspace, pageId = workspace?.activePageId) =>
+    [...getGuidesByName(workspace, pageId).values()].map(guide => ({
+        name: guide.name,
+        value: Math.round(numberOr(guide.position) * 1000) / 1000,
+        unit: "mm",
+        label: `${guide.layer === "front" ? "Frontlinie" : guide.layer === "interior" ? "Innenraumlinie" : "Dual-Linie"}: ${guide.name}`,
+        status: "guide"
+    }));
+
+export const getWorkspaceVariables = (workspace, pageId, measurementVariables = []) =>
+    [...new Map([...measurementVariables, ...getGuideVariables(workspace, pageId)]
+        .filter(variable => variable?.name)
+        .map(variable => [guideName(variable.name), variable])).values()];
 
 export const resolveWorkspaceGuideExpressions = (workspace, externalVariables = []) => {
     if (!workspace?.guides) return workspace;
-    let changed = false;
-    const guides = Object.fromEntries(Object.entries(workspace.guides).map(([pageId, pageGuides]) => {
-        const layers = ["front", "interior", "dual"];
-        let resolved = Object.fromEntries(layers.map(layer => [
-            layer,
-            (pageGuides?.[layer] ?? []).map(guide => ({ ...guide }))
-        ]));
-        const allGuides = layers.flatMap(layer => resolved[layer]);
-        const guideByName = new Map(allGuides.map(guide => [String(guide.name).toLocaleUpperCase("de-DE"), guide]));
-        const dependencies = new Map(allGuides.map(guide => {
-            const identifiers = String(guide.expression ?? "").match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? [];
-            return [guide.id, identifiers
-                .map(name => guideByName.get(name.toLocaleUpperCase("de-DE"))?.id)
-                .filter(Boolean)];
-        }));
-        const cyclicGuideIds = new Set();
-        const visited = new Set();
-        const visit = (guideId, path = []) => {
-            const cycleIndex = path.indexOf(guideId);
-            if (cycleIndex >= 0) {
-                path.slice(cycleIndex).forEach(id => cyclicGuideIds.add(id));
-                cyclicGuideIds.add(guideId);
-                return;
-            }
-            if (visited.has(guideId)) return;
-            (dependencies.get(guideId) ?? []).forEach(dependencyId => visit(dependencyId, [...path, guideId]));
-            visited.add(guideId);
-        };
-        allGuides.forEach(guide => visit(guide.id));
+    const pageIds = Object.keys(workspace.guides);
+    const guidesByPage = new Map(pageIds.map(pageId => [pageId, getGuidesByName(workspace, pageId)]));
+    const pageByGuide = new Map(pageIds.flatMap(pageId => getPageGuides(workspace, pageId).map(guide => [guide, pageId])));
+    const resolved = new Map();
+    const cyclic = new Set();
 
-        for (let pass = 0; pass < allGuides.length + 1; pass += 1) {
-            let passChanged = false;
-            const lineVariables = layers.flatMap(layer => resolved[layer]).map(guide => ({
-                name: guide.name,
-                value: numberOr(guide.position)
-            }));
-            resolved = Object.fromEntries(layers.map(layer => [layer, resolved[layer].map(guide => {
-                if (!String(guide.expression ?? "").trim() || cyclicGuideIds.has(guide.id)) return guide;
-                const variables = [...externalVariables, ...lineVariables].filter(variable =>
-                    String(variable?.name).toLocaleUpperCase("de-DE") !== String(guide.name).toLocaleUpperCase("de-DE")
-                );
-                const result = evaluateMeasurementExpression(guide.expression, variables);
-                if (!result.valid || Object.is(result.value, guide.position)) return guide;
-                passChanged = true;
-                return { ...guide, position: result.value };
-            })]));
-            if (!passChanged) break;
+    const resolve = (guide, path = []) => {
+        if (guide.locked) return guide.position;
+        if (resolved.has(guide)) return resolved.get(guide);
+        const cycleIndex = path.indexOf(guide);
+        if (cycleIndex >= 0) {
+            path.slice(cycleIndex).forEach(item => cyclic.add(item));
+            return guide.position;
         }
 
-        layers.forEach(layer => {
-            if (resolved[layer].some((guide, index) => guide.position !== (pageGuides?.[layer] ?? [])[index]?.position)) {
-                changed = true;
+        const expression = String(guide.expression ?? "");
+        const identifiers = new Set(expression.match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? []);
+        const byName = guidesByPage.get(pageByGuide.get(guide));
+        const variables = [...externalVariables];
+        for (const name of identifiers) {
+            const dependency = byName.get(guideName(name));
+            if (dependency) {
+                variables.push({ name, value: resolve(dependency, [...path, guide]) });
             }
-        });
-        return [pageId, resolved];
-    }));
+        }
 
+        const result = evaluateMeasurementExpression(expression, variables);
+        const position = result.valid && !cyclic.has(guide) ? result.value : guide.position;
+        resolved.set(guide, position);
+        return position;
+    };
+
+    let changed = false;
+    const guides = Object.fromEntries(Object.entries(workspace.guides).map(([pageId, pageGuides]) => [
+        pageId,
+        Object.fromEntries(Object.entries(pageGuides).map(([layer, entries]) => [layer, entries.map(guide => {
+            const position = resolve(guide);
+            if (Object.is(position, guide.position)) return guide;
+            changed = true;
+            return { ...guide, position };
+        })]))
+    ]));
     return changed ? { ...workspace, guides } : workspace;
 };
 

@@ -58,6 +58,7 @@ export const DEFAULT_CNC = {
     legrabox: {
         diameter: 5,
         depth: 15,
+        insetFrontDrillOffset: 0,
         heights: {
             N: 78,
             M: 104,

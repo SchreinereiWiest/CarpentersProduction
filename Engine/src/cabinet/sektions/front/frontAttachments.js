@@ -1,4 +1,5 @@
 import { getLegraboxHeight } from "../../cnc/legraboxDimensions.js";
+import { DEFAULT_CABINET } from "../../cabinetDefaults.js";
 import { flattenTree, updateTree } from "../../../shared/tree.js";
 
 export const FRONT_ATTACHMENT_TYPES = {
@@ -17,6 +18,9 @@ const getFunctions = section => Array.isArray(section?.functionConfig)
     ? section.functionConfig
     : [];
 
+const INSET_FRONT_SIDE_CLEARANCE = 5;
+const DEFAULT_DRAWER_POSITION_FROM_BOTTOM = 40;
+
 const overlap = (startA, sizeA, startB, sizeB) => Math.max(
     0,
     Math.min(startA + sizeA, startB + sizeB) - Math.max(startA, startB)
@@ -25,7 +29,7 @@ const overlap = (startA, sizeA, startB, sizeB) => Math.max(
 export const getLegraboxRailY = (section, func) => {
     const sectionY = finite(section?.y);
     const sectionHeight = finite(section?.height);
-    const positionFromBottom = finite(func?.positionFromBottom) ?? 40;
+    const positionFromBottom = finite(func?.positionFromBottom) ?? DEFAULT_DRAWER_POSITION_FROM_BOTTOM;
 
     if (sectionY === null || sectionHeight === null) {
         return null;
@@ -247,6 +251,55 @@ export const getInsetFrontGeometry = ({
         functionId: match.func.id
     };
 };
+
+export const getLegraboxInsetFronts = (cabinet, cncConfig) => {
+    const config = cncConfig?.cncDefault ?? cncConfig;
+    const settings = { ...DEFAULT_CABINET.insetFront, ...cabinet.insetFront };
+    const legacyDrawerIds = new Set(flattenTree(cabinet.fronts ?? [])
+        .filter(front => !front.isRemoved && !front.children?.length &&
+            front.attachment?.type === FRONT_ATTACHMENT_TYPES.INSET_DRAWER)
+        .map(front => findFrontLegrabox(cabinet, front)?.func.id));
+
+    return flattenTree(cabinet.sections ?? []).flatMap(section => getFunctions(section).flatMap(func => {
+        if (func.type !== "legrabox" || !func.createInsetFront || legacyDrawerIds.has(func.id)) return [];
+
+        const width = Number(section.width) - 2 * INSET_FRONT_SIDE_CLEARANCE;
+        const sectionTop = Number(section.y);
+        const sectionBottom = sectionTop + Number(section.height);
+        const railY = getLegraboxRailY(section, func);
+        if (!(width > 0) || !(sectionBottom > sectionTop) || railY === null) return [];
+
+        const variant = String(func.variant ?? "M").toUpperCase();
+        const heightAddition = finite(settings.heightAddition) ?? DEFAULT_CABINET.insetFront.heightAddition;
+        const height = Math.min(Number(section.height), Math.max(1, getLegraboxHeight(config, variant) + heightAddition));
+        const bottomClearance = Math.max(0, finite(settings.bottomClearance) ?? DEFAULT_CABINET.insetFront.bottomClearance);
+        const bottom = Math.min(sectionBottom, Math.max(
+            sectionTop + height,
+            railY + DEFAULT_DRAWER_POSITION_FROM_BOTTOM - bottomClearance
+        ));
+
+        return [{
+            id: `legrabox-inset-front:${section.id}:${func.id}`,
+            type: "front",
+            name: `Legrabox ${variant} Innenfront`,
+            x: Number(section.x) + INSET_FRONT_SIDE_CLEARANCE,
+            y: bottom - height,
+            width,
+            height,
+            isLegraboxInset: true,
+            attachment: {
+                type: FRONT_ATTACHMENT_TYPES.INSET_DRAWER,
+                sectionId: section.id,
+                functionId: func.id,
+                drawerVariant: variant
+            }
+        }];
+    }));
+};
+
+export const getInsetDrawerDrillSideOffset = (cabinet, cncConfig) =>
+    (finite(cabinet.thickness) || DEFAULT_CABINET.thickness) + INSET_FRONT_SIDE_CLEARANCE -
+    (finite(cncConfig?.legrabox?.insetFrontDrillOffset) ?? 0);
 
 export const updateFrontAttachment = ({
     cabinet,

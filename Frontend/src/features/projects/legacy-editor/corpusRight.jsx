@@ -9,12 +9,14 @@ import MaterialSelect from '../cabinet/components/editor/properties/MaterialSele
 const materialLabel = material =>
     `${material.materialNumber || material.name || "Material"} (${material.thickness} mm)`;
 
-export default function CorpusRight({EditorState, mode, id, incomingCabinets, nCustomer}) {
+export default function CorpusRight({EditorState, mode, id, incomingCabinets, incomingWorkspace, nCustomer}) {
 
     const [projectName, setProjectName] = useState("");
     const [projectDescription, setProjectDescription] = useState("");
     const [files, setFiles] = useState([]);
-    const [selectedCustomer, setSelectedCustomer] = useState(nCustomer);
+    const [customerSelection, setSelectedCustomer] = useState(undefined);
+    const selectedCustomer = customerSelection === undefined ? nCustomer : customerSelection;
+    const loadingCustomer = mode === "create" && selectedCustomer === undefined;
     const [renamingCorpusId, setRenamingCorpusId] = useState(null);
     const [corpusName, setCorpusName] = useState("");
     const [savingProject, setSavingProject] = useState(false);
@@ -38,8 +40,8 @@ const {
     KorpusMaterialId,
     setKorpusMaterialId,
     materials,
-    setSelectedEdges,
     addChildPlate,
+    createCorpus,
     deleteCorpus,
     renameCorpus
 } = EditorState;
@@ -118,7 +120,9 @@ return <>
             
             {mode == "edit" ? <></> : <div>
                 <CustomerSearch selectedCustomer={selectedCustomer} setSelectedCustomer={setSelectedCustomer} />
-                {!selectedCustomer && (
+                {loadingCustomer ? (
+                    <p className="-mt-3 mb-4 text-xs text-gray-400">Kunde wird geladen …</p>
+                ) : !selectedCustomer && (
                     <p className="-mt-3 mb-4 text-xs text-amber-300">
                         Ohne Kundenauswahl wird das Projekt ausschließlich lokal auf diesem Gerät gespeichert.
                     </p>
@@ -254,12 +258,6 @@ setProjectName(e.target.value)
                 setSelectedPreset("def");
                 setKorpusMaterialId("");
 
-                setSelectedEdges({
-                    top: "",
-                    right: "",
-                    bottom: "",
-                    left: ""
-                });
             }}
         >
             Gruppe löschen
@@ -275,22 +273,14 @@ setProjectName(e.target.value)
                         p-5
                     ">
 
-    {activePlate ? (
+    {activePlate || activeCorpus?.type === "plate" ? (
     <button
         className="w-full rounded-lg bg-green-600 py-3 font-semibold hover:bg-green-500"
         onClick={(e) => {
             e.stopPropagation();
 
-            addChildPlate(activePlate.id);
-
-            setSelectedEdges({
-                top: "",
-                right: "",
-                bottom: "",
-                left: ""
-            });
-
-            setActivePlate(null);
+            if (activePlate) addChildPlate(activePlate.id);
+            else createCorpus(activeCorpus.id, "plate");
         }}
     >
         Platte speichern
@@ -311,12 +301,6 @@ setProjectName(e.target.value)
             setSelectedQuantity("1");
             setSelectedPreset("def");
 
-            setSelectedEdges({
-                top: "",
-                right: "",
-                bottom: "",
-                left: ""
-            });
         }}
     >
         Gruppe speichern
@@ -324,7 +308,7 @@ setProjectName(e.target.value)
 ) : (
     <>
     <button
-        disabled={savingProject}
+        disabled={savingProject || loadingCustomer}
         className="w-full rounded-lg bg-green-600 py-3 font-semibold hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50"
         onClick={async (e) => {
             e.stopPropagation();
@@ -352,7 +336,8 @@ setProjectName(e.target.value)
                     projectName,
                     createdProjectId ? "edit" : mode,
                     createdProjectId ?? id,
-                    incomingCabinets
+                    incomingCabinets,
+                    incomingWorkspace
                 );
 
                 navigate(`/Projects`);

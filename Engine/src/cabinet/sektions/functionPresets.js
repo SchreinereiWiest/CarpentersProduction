@@ -51,16 +51,18 @@ export const createFunctionPreset = cabinet => {
     };
 };
 
-export const applyFunctionPreset = (cabinet, preset) => {
+export const applyFunctionPreset = (cabinet, preset, fronts) => {
     const cloned = cloneCabinetWithFreshIds({
         sections: preset?.sections ?? [],
-        functionConfig: preset?.functionConfig ?? []
+        functionConfig: preset?.functionConfig ?? [],
+        fronts
     });
     const area = getAvailableCabinetArea(cabinet);
 
     return {
         sections: cloned.sections.map(section => materializeSection(section, area)),
         sectionLayout: preset?.sectionLayout ?? null,
-        functionConfig: cloned.functionConfig
+        functionConfig: cloned.functionConfig,
+        ...(fronts ? { fronts: cloned.fronts } : {})
     };
 };

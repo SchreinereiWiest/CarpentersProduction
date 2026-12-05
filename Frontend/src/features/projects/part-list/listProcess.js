@@ -1,4 +1,13 @@
+import { readPlateEdges } from "../plateEdges.js";
 
+const childSignature = child => ({
+    L: child.L,
+    B: child.B,
+    T: child.T,
+    MID: child.MID,
+    edges: readPlateEdges(child),
+    Maserung: child.Maserung
+});
 
 function getRandomHexColor() {
     return (
@@ -31,14 +40,7 @@ export function processContent(content) {
 
             filteredChildren.forEach(child => {
 
-                const childKey = JSON.stringify({
-                    L: child.L,
-                    B: child.B,
-                    T: child.T,
-                    MID: child.MID,
-                    Kante: child.Kante,
-                    Maserung: child.Maserung
-                });
+                const childKey = JSON.stringify(childSignature(child));
 
                 if (!mergedChildrenMap.has(childKey)) {
 
@@ -61,24 +63,15 @@ export function processContent(content) {
             // ===== Vergleichsschlüssel der Oberobjekte =====
 
             const normalizedChildren = mergedChildren
-                .map(child => ({
-                    L: child.L,
-                    B: child.B,
-                    T: child.T,
-                    MID: child.MID,
-                }))
-                .sort((a, b) => {
-                    if (a.L !== b.L) return a.L - b.L;
-                    if (a.B !== b.B) return a.B - b.B;
-                    if (a.T !== b.T) return a.T - b.T;
-                    return (a.MID || "").localeCompare(b.MID || "");
-                });
+                .map(child => JSON.stringify({ ...childSignature(child), Anzahl: child.Anzahl }))
+                .sort();
 
             const key = JSON.stringify({
                 L: item.L,
                 B: item.B,
                 T: item.T,
-                children: normalizedChildren
+                children: normalizedChildren,
+                plate: String(item.Plattentyp).toLowerCase() === "plate" ? childSignature(item) : undefined
             });
 
             // ===== Oberobjekte zusammenfassen =====

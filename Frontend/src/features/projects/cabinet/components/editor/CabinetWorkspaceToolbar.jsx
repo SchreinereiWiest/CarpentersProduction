@@ -39,12 +39,13 @@ const GuideFormulaInput = ({ guide, variables, onUpdateGuide }) => {
                 type="text"
                 value={draft}
                 list={listId}
+                disabled={guide.locked}
                 onChange={event => {
                     commit(event.target.value);
                 }}
                 onBlur={() => commit(draft)}
                 aria-label="Linienmaß oder Formel"
-                className="w-36 bg-transparent px-1 py-1.5 text-right font-mono text-gray-200 outline-none"
+                className="w-36 bg-transparent px-1 py-1.5 text-right font-mono text-gray-200 outline-none disabled:cursor-not-allowed disabled:opacity-50"
             />
             <span className="pr-2 text-gray-500">mm</span>
             <datalist id={listId}>
@@ -62,6 +63,8 @@ export default function CabinetWorkspaceToolbar({
     onGuideLayerChange,
     activeGuideTool,
     setActiveGuideTool,
+    showOtherPageGuides = false,
+    onToggleOtherPageGuides,
     selectedGuide,
     onUpdateGuide,
     onDeleteGuide,
@@ -121,6 +124,14 @@ export default function CabinetWorkspaceToolbar({
                 >
                     + Vertikal
                 </ToolButton>
+                <ToolButton
+                    active={showOtherPageGuides}
+                    onClick={onToggleOtherPageGuides}
+                    aria-pressed={showOtherPageGuides}
+                    title="Hilfslinien anderer Seiten ein- oder ausblenden"
+                >
+                    Übertragen
+                </ToolButton>
                 <span className="ml-auto text-[11px] text-gray-600">Horizontal: Maß ab Unterkante · Vertikal: Maß ab links</span>
             </div>
 
@@ -145,6 +156,19 @@ export default function CabinetWorkspaceToolbar({
                         className="px-2"
                     >
                         {selectedGuide.hidden ? "◌" : "👁"}
+                    </ToolButton>
+                    <ToolButton
+                        active={selectedGuide.locked}
+                        onClick={() => onUpdateGuide(selectedGuide.id, { locked: !selectedGuide.locked })}
+                        aria-pressed={Boolean(selectedGuide.locked)}
+                        aria-label={selectedGuide.locked ? "Linie entsperren" : "Linie sperren"}
+                        title={selectedGuide.locked ? "Linie entsperren" : "Linie sperren"}
+                        className="px-2"
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                            <rect x="5" y="11" width="14" height="10" rx="2" />
+                            <path d={selectedGuide.locked ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 7.5-2"} />
+                        </svg>
                     </ToolButton>
                     <ToolButton onClick={() => onDeleteGuide(selectedGuide.id)} className="text-red-300">Löschen</ToolButton>
                 </div>

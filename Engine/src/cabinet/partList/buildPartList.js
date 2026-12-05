@@ -16,6 +16,7 @@ import { generateLegraboxHardware } from "./hardware/generateLegraboxHardware.js
 
 import { compileCnc } from "../cnc/compiler/cncCompiler.js";
 import { getCncConfig } from "../cnc/compiler/cncHelpers.js";
+import { getLegraboxInsetFronts } from "../sektions/front/frontAttachments.js";
 import { getCncPartKey } from "../cnc/manualPrograms.js";
 
 const getSideMachiningVariant = (part, quantity) => {
@@ -379,11 +380,19 @@ const createGroupRoot = (name, children = [], hardware = []) => {
       color,
       cncConfig
     });
+    const insetFronts = generateFrontParts({
+      cabinet,
+      fronts: getLegraboxInsetFronts(cabinet, cncConfig),
+      materials,
+      nextPID,
+      color
+    });
 
     pushChildren(allChildren, shelves);
     pushChildren(allChildren, middleWalls);
     pushChildren(allChildren, fronts);
     pushChildren(allChildren, drawerParts);
+    pushChildren(allChildren, insetFronts);
 
     // ----------------------------------------------------------
     // Hardware erzeugen
@@ -481,7 +490,7 @@ const createGroupRoot = (name, children = [], hardware = []) => {
     );
 
     const frontIds = new Set(
-      (Array.isArray(fronts) ? fronts : [fronts])
+      [...fronts, ...insetFronts]
         .filter(Boolean)
         .map((part) => part.PID)
     );

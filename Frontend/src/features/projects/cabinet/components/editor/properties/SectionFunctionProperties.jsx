@@ -204,6 +204,7 @@ export default function SectionFunctionProperties({
                         getDefaultDrawerDepth(cabinetDepth),
 
                     positionFromBottom: 40,
+                    createInsetFront: false,
 
                     doubling: {
                         left: false,
@@ -1165,6 +1166,16 @@ export default function SectionFunctionProperties({
                                             (value, current) => ({ doubling: { ...(current.doubling ?? {}), insideRightOffset: value } })
                                         )}
                                     />
+
+                                    <label className="mt-2 flex items-center gap-2 text-sm text-gray-300">
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(func.createInsetFront)}
+                                            onChange={event => updateLegrabox(func.id, { createInsetFront: event.target.checked })}
+                                            className="h-4 w-4 accent-amber-500"
+                                        />
+                                        InnenFront erzeugen
+                                    </label>
 
                                     <div className="text-xs uppercase tracking-wide text-gray-500 mt-4 ">
                                         Aufdopplungen

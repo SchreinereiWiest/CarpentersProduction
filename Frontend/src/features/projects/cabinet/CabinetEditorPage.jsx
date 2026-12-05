@@ -18,7 +18,7 @@ import { splitSection } from "@Engine/cabinet/sektions/splitSections.js";
 import { mergeSectionChildren } from "@Engine/cabinet/sektions/interior/mergeSectionChildren.js";
 import { frontsToSections } from "@Engine/cabinet/sektions/functions/parseFrontSections.js";
 import { findFrontParent, mergeFrontChildren } from "@Engine/cabinet/sektions/front/mergeFrontChildren.js";
-import { createId } from "@Engine/shared/id.js";
+import { createId, createStringId } from "@Engine/shared/id.js";
 import CabinetSidebar from "./components/editor/sidebar/CabinetSidebar.jsx";
 import PropertiesSidebar from "./components/editor/properties/PropertiesSidebar.jsx";
 import { saveCabinetProject } from "./services/projectSave.js";
@@ -31,12 +31,16 @@ import CabinetPresetModal from "./components/editor/CabinetPresetModal.jsx";
 import MeasurementVariablesModal from "./components/editor/MeasurementVariablesModal.jsx";
 import CabinetWorkspaceToolbar from "./components/editor/CabinetWorkspaceToolbar.jsx";
 import CabinetBottomPanel from "./components/editor/CabinetBottomPanel.jsx";
+import { DEFAULT_CABINET_TRANSFER, transferCabinetProperties } from "./workspace/cabinetPropertyTransfer.js";
 import {
     applyGuideToCabinet,
     createEmptyWorkspace,
     ensureCabinetSections,
     getCabinetsOnPage,
     getGuideVariables,
+    getPageGuides,
+    getWorkspaceVariables,
+    moveCabinetsToPage,
     movePlacementSelection,
     normalizeWorkspace,
     resolveWorkspacePlacementExpressions,
@@ -100,12 +104,15 @@ export default function CabinetEditor() {
     const [workspace, setWorkspace] = useState(createEmptyWorkspace);
 
     const [selectedCabinetIds, setSelectedCabinetIds] = useState([]);
+    const [cabinetTransferOptions, setCabinetTransferOptions] = useState(DEFAULT_CABINET_TRANSFER);
+    const [propertiesTab, setPropertiesTab] = useState("properties");
 
     const [guideLayer, setGuideLayer] = useState("interior");
 
     const [activeGuideTool, setActiveGuideTool] = useState(null);
 
     const [selectedGuideId, setSelectedGuideId] = useState(null);
+    const [showOtherPageGuides, setShowOtherPageGuides] = useState(false);
 
     const [measurementVariables, setMeasurementVariables] = useState([]);
 
@@ -142,22 +149,29 @@ export default function CabinetEditor() {
             cabinet.id === activeCabinetId
     );
 
-    const activePageCabinets = getCabinetsOnPage(cabinets, workspace);
-    const activePageGuides = workspace.guides?.[workspace.activePageId] ?? { front: [], interior: [], dual: [] };
-    const visibleGuides = [...(activePageGuides.front ?? []), ...(activePageGuides.interior ?? []), ...(activePageGuides.dual ?? [])];
-    const selectedGuide = visibleGuides.find(guide => guide.id === selectedGuideId) ?? null;
+    const activePageCabinets = useMemo(() => getCabinetsOnPage(cabinets, workspace), [cabinets, workspace]);
+    const activePageGuides = getPageGuides(workspace, workspace.activePageId);
+    const visibleGuides = [
+        ...(showOtherPageGuides ? workspace.pages
+            .filter(page => page.id !== workspace.activePageId)
+            .flatMap(page => getPageGuides(workspace, page.id).map(guide => ({ ...guide, fromOtherPage: true }))) : []),
+        ...activePageGuides
+    ];
+    const selectedGuide = activePageGuides.find(guide => guide.id === selectedGuideId) ?? null;
     const guideVariables = useMemo(
         () => getGuideVariables(workspace),
         [workspace]
     );
-    const formulaVariables = useMemo(() => {
-        const byName = new Map();
-        [...measurementVariables, ...guideVariables].forEach(variable => {
-            if (variable?.name) byName.set(String(variable.name).toLocaleUpperCase("de-DE"), variable);
-        });
-        return [...byName.values()];
-    }, [guideVariables, measurementVariables]);
+    const { guides: workspaceGuides, placements: workspacePlacements, activePageId } = workspace;
+    const formulaVariablesByPage = useMemo(() => new Map(Object.keys(workspaceGuides).map(pageId => [
+        pageId, getWorkspaceVariables({ guides: workspaceGuides }, pageId, measurementVariables)
+    ])), [measurementVariables, workspaceGuides]);
+    const formulaVariables = formulaVariablesByPage.get(activePageId) ?? measurementVariables;
     const activePlacement = workspace.placements?.[activeCabinetId];
+    const moveCabinetIds = [...new Set([
+        ...selectedCabinetIds.filter(id => workspace.placements?.[id]),
+        ...(activePlacement ? [activeCabinetId] : [])
+    ])];
     const activeSelectionIds = new Set([
         ...(activeCabinetId ? [activeCabinetId] : []),
         ...selectedCabinetIds.filter(id => workspace.placements?.[id]?.pageId === workspace.activePageId)
@@ -223,8 +237,8 @@ export default function CabinetEditor() {
     useEffect(() => {
         // Absolute cabinet/group positions follow measurement and guide variables.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        setWorkspace(previous => resolveWorkspacePlacementExpressions(previous, formulaVariables));
-    }, [formulaVariables]);
+        setWorkspace(previous => resolveWorkspacePlacementExpressions(previous, measurementVariables));
+    }, [measurementVariables, workspace.guides]);
 
     useEffect(() => {
         // Bound geometry follows its guide when either the line or its cabinet is moved.
@@ -233,11 +247,10 @@ export default function CabinetEditor() {
             let changed = false;
             const next = previous.map(cabinet => {
                 const pageId = workspace.placements?.[cabinet.id]?.pageId;
-                const pageGuides = workspace.guides?.[pageId];
                 const synced = syncCabinetToGuides({
                     cabinet,
                     placement: workspace.placements?.[cabinet.id],
-                    guides: [...(pageGuides?.front ?? []), ...(pageGuides?.interior ?? []), ...(pageGuides?.dual ?? [])]
+                    guides: getPageGuides(workspace, pageId)
                 });
                 if (synced !== cabinet) changed = true;
                 return synced;
@@ -544,6 +557,7 @@ export default function CabinetEditor() {
 
     const selectCabinet = (id) => {
 
+        if (id !== activeCabinetId) setPropertiesTab("properties");
         setActiveCabinetId(id);
 
         const cabinet = cabinets.find(cabinet => cabinet.id === id);
@@ -662,20 +676,13 @@ export default function CabinetEditor() {
     };
 
     const assignSelectionToPage = pageId => {
-        const ids = getActionCabinetIds();
-        if (!workspace.pages.some(page => page.id === pageId)) return;
-        let x = 0;
-        setWorkspace(previous => ({
-            ...previous,
-            activePageId: pageId,
-            placements: Object.fromEntries(Object.entries(previous.placements).map(([id, placement]) => {
-                if (!ids.includes(id)) return [id, placement];
-                const cabinet = cabinets.find(item => item.id === id);
-                const next = { ...placement, pageId, x, y: 0 };
-                x += Number(cabinet?.width ?? 600);
-                return [id, next];
-            }))
-        }));
+        const nextActiveId = moveCabinetIds.includes(activeCabinetId) ? activeCabinetId : moveCabinetIds[0];
+        if (nextActiveId == null || !workspace.pages.some(page => page.id === pageId)) return;
+        if (nextActiveId !== activeCabinetId) selectCabinet(nextActiveId);
+        setWorkspace(previous => moveCabinetsToPage(previous, moveCabinetIds, pageId, measurementVariables));
+        setSelectedGuideId(null);
+        setActiveGuideTool(null);
+        setSelectedElement(null);
     };
 
     const selectPage = pageId => {
@@ -691,7 +698,7 @@ export default function CabinetEditor() {
     };
 
     const addPage = () => {
-        const id = createId();
+        const id = createStringId();
         setWorkspace(previous => ({
             ...previous,
             activePageId: id,
@@ -729,16 +736,18 @@ export default function CabinetEditor() {
 
     const addGuide = draft => {
         const pageId = workspace.activePageId;
-        const existing = workspace.guides?.[pageId]?.[draft.layer] ?? [];
         const prefix = draft.layer === "front" ? "F" : draft.layer === "interior" ? "I" : "D";
         const direction = draft.orientation === "horizontal" ? "H" : "V";
+        const usedNames = new Set(formulaVariables.map(variable => String(variable.name).toLocaleUpperCase("de-DE")));
+        let index = 1;
+        while (usedNames.has(`${prefix}_${direction}_${index}`)) index++;
         const guide = {
             id: createId(),
             layer: draft.layer,
             orientation: draft.orientation,
             position: Math.round(Number(draft.position) * 10) / 10,
             expression: String(Math.round(Number(draft.position) * 10) / 10),
-            name: `${prefix}_${direction}_${existing.length + 1}`
+            name: `${prefix}_${direction}_${index}`
         };
         setWorkspace(previous => ({
             ...previous,
@@ -764,15 +773,20 @@ export default function CabinetEditor() {
                     : `_${changes.name || "LINIE"}`
             }
             : changes;
+        const update = guide => {
+            if (guide.id !== guideId) return guide;
+            if (guide.locked && (Object.hasOwn(changes, "position") || Object.hasOwn(changes, "expression"))) return guide;
+            return { ...guide, ...normalizedChanges };
+        };
         setWorkspace(previous => ({
             ...previous,
             guides: {
                 ...previous.guides,
                 [pageId]: {
                     ...previous.guides[pageId],
-                    front: (previous.guides[pageId]?.front ?? []).map(guide => guide.id === guideId ? { ...guide, ...normalizedChanges } : guide),
-                    interior: (previous.guides[pageId]?.interior ?? []).map(guide => guide.id === guideId ? { ...guide, ...normalizedChanges } : guide),
-                    dual: (previous.guides[pageId]?.dual ?? []).map(guide => guide.id === guideId ? { ...guide, ...normalizedChanges } : guide)
+                    front: (previous.guides[pageId]?.front ?? []).map(update),
+                    interior: (previous.guides[pageId]?.interior ?? []).map(update),
+                    dual: (previous.guides[pageId]?.dual ?? []).map(update)
                 }
             }
         }));
@@ -803,16 +817,12 @@ export default function CabinetEditor() {
         setSelectedElement(null);
     };
 
+    const transferTargetIds = selectedCabinetIds.filter(id => id !== activeCabinetId);
     const applyCabinetPropertiesToSelection = () => {
         if (!activeCabinet) return;
-        const ids = new Set(getActionCabinetIds());
-        const fields = [
-            "materialId", "frontMaterialId", "edgeTopMaterialId", "edgeBottomMaterialId",
-            "frontEdgeMaterialId", "backPanel", "continuous", "spax"
-        ];
-        const changes = Object.fromEntries(fields.map(field => [field, activeCabinet[field]]));
+        const ids = new Set(transferTargetIds);
         setCabinets(previous => previous.map(cabinet => ids.has(cabinet.id)
-            ? { ...cabinet, ...changes }
+            ? transferCabinetProperties(cabinet, activeCabinet, cabinetTransferOptions)
             : cabinet));
     };
 
@@ -1230,9 +1240,8 @@ export default function CabinetEditor() {
             }
         }).then(data => {
             if (!cancelled && data) {
-                setWorkspace(cabinetsRef.current.length > 0
-                    ? normalizeWorkspace(data, cabinetsRef.current)
-                    : data);
+                const loadedCabinets = cabinetsRef.current.length > 0 ? cabinetsRef.current : undefined;
+                setWorkspace(normalizeWorkspace(data, loadedCabinets));
             }
         }).catch(error => {
             if (error.response?.status !== 404 && error.code !== "OFFLINE_RESOURCE_UNAVAILABLE") {
@@ -1340,13 +1349,15 @@ export default function CabinetEditor() {
     };
 
     useEffect(() => {
-        if (!formulaVariables.length || !cabinets.length) return;
+        if (!cabinets.length) return;
         // Formula values are materialized into cabinet geometry after their source variables change.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setCabinets(previous => {
             let changed = false;
             const next = previous.map(cabinet => {
-                const resolved = resolveCabinetMeasurementExpressions(cabinet, formulaVariables);
+                const variables = formulaVariablesByPage.get(workspacePlacements?.[cabinet.id]?.pageId) ?? measurementVariables;
+                if (!variables.length) return cabinet;
+                const resolved = resolveCabinetMeasurementExpressions(cabinet, variables);
                 const fields = Object.keys(resolved);
                 const dimensionsChanged = fields.some(field => cabinet[field] !== resolved[field]);
                 const resized = !dimensionsChanged
@@ -1354,7 +1365,7 @@ export default function CabinetEditor() {
                     : Object.hasOwn(resolved, "width") || Object.hasOwn(resolved, "height")
                         ? resizeCabinetContents(cabinet, resolved)
                         : { ...cabinet, ...resolved };
-                const withFunctions = resolveCabinetFunctionExpressions(resized, formulaVariables);
+                const withFunctions = resolveCabinetFunctionExpressions(resized, variables);
                 const reconciled = reconcileLockedMiddleWalls(withFunctions);
                 const stable = JSON.stringify(reconciled) === JSON.stringify(cabinet) ? cabinet : reconciled;
                 if (stable !== cabinet) changed = true;
@@ -1362,7 +1373,7 @@ export default function CabinetEditor() {
             });
             return changed ? next : previous;
         });
-    }, [cabinets, formulaVariables]);
+    }, [cabinets, formulaVariablesByPage, measurementVariables, workspacePlacements]);
 
     //fetch cabinet default config file
     useEffect(() => {
@@ -1512,6 +1523,7 @@ export default function CabinetEditor() {
                             positionVariables={formulaVariables}
                             onPositionChange={updateCabinetPosition}
                             onSwapPosition={swapCabinetPosition}
+                            moveCabinetIds={moveCabinetIds}
                             onAssignSelectionToPage={assignSelectionToPage}
                             onSelectPage={selectPage}
                             onAddPage={addPage}
@@ -1528,6 +1540,8 @@ export default function CabinetEditor() {
                                 onGuideLayerChange={changeGuideLayer}
                                 activeGuideTool={activeGuideTool}
                                 setActiveGuideTool={setActiveGuideTool}
+                                showOtherPageGuides={showOtherPageGuides}
+                                onToggleOtherPageGuides={() => setShowOtherPageGuides(previous => !previous)}
                                 selectedGuide={selectedGuide}
                                 onUpdateGuide={updateGuide}
                                 onDeleteGuide={deleteGuide}
@@ -1574,7 +1588,10 @@ export default function CabinetEditor() {
                                     cncConfig={defaultConfig}
                                     mode={viewMode}
                                     selectedElement={selectedElement}
-                                    onSelect={setSelectedElement}
+                                    onSelect={element => {
+                                        setSelectedElement(element);
+                                        if (element?.type === "section" && element.openSetup) setPropertiesTab("function");
+                                    }}
                                     onActivateCabinet={selectCabinet}
                                     guides={visibleGuides}
                                     selectedGuideId={selectedGuideId}
@@ -1616,6 +1633,8 @@ export default function CabinetEditor() {
                         </section>
 
                         <PropertiesSidebar
+                            activeTab={propertiesTab}
+                            setActiveTab={setPropertiesTab}
                             selectedElement={selectedElement}
                             setSelectedElement={setSelectedElement}
                             activeCabinet={activeCabinet}
@@ -1643,7 +1662,9 @@ export default function CabinetEditor() {
                             measurementVariables={formulaVariables}
                             projectId={projectId}
                             updateCabinetLayout={updateCabinetLayout}
-                            selectedCabinetCount={getActionCabinetIds().length}
+                            selectedCabinetCount={transferTargetIds.length}
+                            transferOptions={cabinetTransferOptions}
+                            onTransferOptionsChange={setCabinetTransferOptions}
                             onApplyCabinetProperties={applyCabinetPropertiesToSelection}
                         />
                     </div>

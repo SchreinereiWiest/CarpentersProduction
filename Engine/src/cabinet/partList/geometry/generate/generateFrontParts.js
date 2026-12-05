@@ -4,6 +4,7 @@ import { getMaterialNumber } from "../../materials.js";
 
 export const generateFrontParts = ({
     cabinet,
+    fronts = getLeafFronts(cabinet.fronts ?? []),
     materials,
     nextPID,
     color
@@ -12,16 +13,11 @@ export const generateFrontParts = ({
     const parts = [];
 
 
-    const fronts =
-        getLeafFronts(
-            cabinet.fronts ?? []
-        ).filter(front => !front.isRemoved);
-
     const hasHorizontalGrain =
         cabinet.frontGrainDirection === "horizontal";
 
 
-    fronts.forEach(
+    fronts.filter(front => !front.isRemoved).forEach(
         (front, index) => {
 
             const isDoor =

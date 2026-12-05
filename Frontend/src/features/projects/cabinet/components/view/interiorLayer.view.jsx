@@ -1,5 +1,6 @@
 import { getMiddleWallCenter } from "@Engine/cabinet/geometry/middleWall.js";
 import { getLegraboxHeight } from "@Engine/cabinet/cnc/legraboxDimensions.js";
+import { getLegraboxInsetFronts } from "@Engine/cabinet/sektions/front/frontAttachments.js";
 
 export function InteriorLayer({
     cabinet,
@@ -667,6 +668,21 @@ export function InteriorLayer({
                 ================================================ */}
 
             {renderSections(sections)}
+
+            {getLegraboxInsetFronts(cabinet, cncConfig).map(front => (
+                <rect
+                    key={front.id}
+                    x={front.x}
+                    y={front.y}
+                    width={front.width}
+                    height={front.height}
+                    fill="#d39a61"
+                    fillOpacity={0.3}
+                    stroke="#e0a879"
+                    strokeDasharray="6 4"
+                    pointerEvents="none"
+                />
+            ))}
 
         </g>
     );

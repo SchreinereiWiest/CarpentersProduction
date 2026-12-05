@@ -26,7 +26,9 @@ export default function FrontAttachmentProperties({
 
     const front = findTreeNode(activeCabinet.fronts ?? [], selectedElement.id) ?? selectedElement;
     const attachment = front.attachment ?? {};
-    const type = attachment.type ?? FRONT_ATTACHMENT_TYPES.NONE;
+    const type = attachment.type === FRONT_ATTACHMENT_TYPES.INSET_DRAWER
+        ? FRONT_ATTACHMENT_TYPES.DRAWER
+        : attachment.type ?? FRONT_ATTACHMENT_TYPES.NONE;
     const legraboxMatch = findFrontLegrabox(activeCabinet, front);
     const fallback = cncConfig?.fronts?.drawer?.fallbackBoxPositionFromBottom ?? 59;
     const boxPosition = getFrontBoxPositionFromBottom({
@@ -71,9 +73,7 @@ export default function FrontAttachmentProperties({
 
         updateAttachment({
             type: nextType,
-            ...(nextType === FRONT_ATTACHMENT_TYPES.DRAWER || nextType === FRONT_ATTACHMENT_TYPES.INSET_DRAWER
-                ? link
-                : {})
+            ...(nextType === FRONT_ATTACHMENT_TYPES.DRAWER ? link : {})
         });
     };
 
@@ -99,11 +99,10 @@ export default function FrontAttachmentProperties({
                     <option value={FRONT_ATTACHMENT_TYPES.NONE}>Keine Befestigung</option>
                     <option value={FRONT_ATTACHMENT_TYPES.DRAWER}>Schublade</option>
                     <option value={FRONT_ATTACHMENT_TYPES.DOOR}>Tür</option>
-                    <option value={FRONT_ATTACHMENT_TYPES.INSET_DRAWER}>Innenliegende Front</option>
                 </select>
             </label>
 
-            {(type === FRONT_ATTACHMENT_TYPES.DRAWER || type === FRONT_ATTACHMENT_TYPES.INSET_DRAWER) && (
+            {type === FRONT_ATTACHMENT_TYPES.DRAWER && (
                 <div className="space-y-3 rounded-lg border border-gray-700 bg-gray-800 p-3">
                     <label className="block">
                         <span className="text-xs text-gray-400">Legrabox-Frontprogramm</span>
@@ -158,11 +157,6 @@ export default function FrontAttachmentProperties({
                             : "Keine passende Legrabox in der überdeckten Sektion gefunden."}
                     </p>
 
-                    {type === FRONT_ATTACHMENT_TYPES.INSET_DRAWER && (
-                        <p className="text-xs text-gray-500">
-                            Breite, Höhe und untere Lage folgen den Vorgaben des Standardkorpus in den Projekt-Settings.
-                        </p>
-                    )}
                 </div>
             )}
 

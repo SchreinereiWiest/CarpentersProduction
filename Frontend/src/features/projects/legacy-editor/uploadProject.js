@@ -2,6 +2,8 @@ import axios from 'axios';
 import {uploadProjectFile} from "../../../shared/cache/project-cache.js";
 import {storeLocalProjectAsset} from "../../../shared/cache/project-asset-cache.js";
 import {uploadJSONFile} from "../../../shared/api/file-api.js";
+import { uploadCabinetDocuments } from "../cabinet/services/projectSave.js";
+import { readPlateEdges } from "../plateEdges.js";
 import {
     createLocalProject,
     getLocalProject,
@@ -36,7 +38,7 @@ export async function createProjectRecord({
 }
 
 
-export async function ProjectSave(corpuses, materials, selectedCustomer, files, projectDescription, projectName, mode, id, incomingCabinets) {
+export async function ProjectSave(corpuses, materials, selectedCustomer, files, projectDescription, projectName, mode, id, incomingCabinets, incomingWorkspace) {
     console.log(corpuses);
 
     let pid = 0;
@@ -61,7 +63,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
     };
 
     const getMaterial = (id) =>
-        materials.find(m => m.id === id);
+        id == null || id === "" ? undefined : materials.find(m => String(m.id) === String(id));
 
     const getMaterialNumber = (id, originalNumber = "") => {
         const material = getMaterial(id);
@@ -81,6 +83,20 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
         PID: source?.PID,
         Plattentyp: source?.Plattentyp,
         Objektname: source?.Objektname
+    };
+
+    const exportEdges = (part, source) => {
+        const materialNumber = value => getMaterial(value)?.materialNumber ?? value;
+        const fields = Object.fromEntries(Object.entries(readPlateEdges(source)).map(([key, original]) => [
+            key, part[key] == null ? original : materialNumber(part[key])
+        ]));
+        return {
+            ...fields,
+            Kante: Object.values(fields).join(":"),
+            ...(Object.hasOwn(part, "EdgeMaterialId") && { EdgeMaterialId: materialNumber(part.EdgeMaterialId) }),
+            ...(Object.hasOwn(part, "EdgeMaterialId2") && { EdgeMaterialId2: materialNumber(part.EdgeMaterialId2) }),
+            ...(part.EdgeMaterialSlots && { EdgeMaterialSlots: part.EdgeMaterialSlots })
+        };
     };
 
     console.log(corpuses);
@@ -119,15 +135,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
             Maserung: corpusMaterial?.maser ? "Ja" : source.Maserung ?? "",
 
-            ELID: source.ELID ?? "",
-
-            ERID: source.ERID ?? "",
-
-            ETID: source.ETID ?? "",
-
-            EBID: source.EBID ?? "",
-
-            Kante: source.Kante ?? ":::",
+            ...exportEdges(corpus, source),
 
             Notiz: source.Notiz ?? "",
 
@@ -167,13 +175,7 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
                     Maserung: material?.maser ? "Ja" : childSource.Maserung ?? "",
 
-                    ELID: getMaterialNumber(child.ELID, childSource.ELID),
-
-                    ERID: getMaterialNumber(child.ERID, childSource.ERID),
-
-                    ETID: getMaterialNumber(child.ETID, childSource.ETID),
-
-                    EBID: getMaterialNumber(child.EBID, childSource.EBID),
+                    ...exportEdges(child, childSource),
 
                     Notiz: childSource.Notiz ?? "",
 
@@ -293,35 +295,13 @@ export async function ProjectSave(corpuses, materials, selectedCustomer, files, 
 
     }
 
-    if(incomingCabinets) {
+    if (incomingCabinets) {
         try {
-
-        await uploadProjectFile({
-        
-            projectId,
-
-            file: "cabinet.json",
-
-            data: incomingCabinets,
-            
-            uploadFunction: {upload: uploadJSONFile, path:`/api/projects/generated/${projectId}/cabinet`}
-        });
-
-    } catch (error) {
-
-        console.error(
-            "Error uploading cabinet.json:",
-            error
-        );
-
-        console.error(
-            "Response:",
-            error.response?.data
-        );
-
-        error.projectId = projectId;
-        throw error;
-    }
+            await uploadCabinetDocuments({ projectId, cabinets: incomingCabinets, workspace: incomingWorkspace });
+        } catch (error) {
+            error.projectId = projectId;
+            throw error;
+        }
     }
 
 

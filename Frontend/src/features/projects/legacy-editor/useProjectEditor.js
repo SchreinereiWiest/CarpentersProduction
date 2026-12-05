@@ -20,13 +20,6 @@ export function useCorpus() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
-    const [selectedEdges, setSelectedEdges] = useState({
-    top: false,
-    right: false,
-    bottom: false,
-    left: false
-});
-
 
     function deleteCorpus(corpusId) {
 
@@ -544,17 +537,7 @@ function createCorpus(override = null, type = "KO") {
 
             preset: selectedPreset,
 
-            //EdgeMat
-
-            ETID: selectedEdges.top ? activePlate.MID : "",
-
-            EBID: selectedEdges.bottom ? activePlate.MID : "",
-
-            ELID: selectedEdges.left ? activePlate.MID : "",
-
-            ERID: selectedEdges.right ? activePlate.MID : "",
-
-            MID: override == null ? KorpusMaterialId : activePlate.MID,
+            MID: KorpusMaterialId,
 
             manual: true,
 
@@ -766,8 +749,6 @@ return {
     error,
     setError,
 
-    selectedEdges,
-    setSelectedEdges,
 
     createCorpus,
     updateInput,

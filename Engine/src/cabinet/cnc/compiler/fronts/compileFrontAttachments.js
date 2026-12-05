@@ -3,7 +3,9 @@ import {
     FRONT_ATTACHMENT_TYPES,
     getDrawerFrontGroups,
     getFrontBoxPositionFromBottom,
-    getFrontLegraboxVariant
+    getFrontLegraboxVariant,
+    getInsetDrawerDrillSideOffset,
+    getLegraboxInsetFronts
 } from "../../../sektions/front/frontAttachments.js";
 import { getLeafFronts } from "../../../partList/geometry/get/getLeafFronts.js";
 import {
@@ -63,6 +65,7 @@ const compileDrawerFront = ({ cabinet, front, part, config }) => {
 
     const variant = getFrontLegraboxVariant(cabinet, front);
     const groups = getDrawerFrontGroups(drawerConfig, variant);
+    const insetOffset = front.isLegraboxInset ? getInsetDrawerDrillSideOffset(cabinet, config) : 0;
 
     groups.forEach((group, groupIndex) => (group.holes ?? []).forEach((hole, holeIndex) => {
         const verticalFromBottom = boxPositionFromBottom +
@@ -70,13 +73,13 @@ const compileDrawerFront = ({ cabinet, front, part, config }) => {
             numberOr(hole.verticalOffset);
         const verticalFromTop = height - verticalFromBottom;
         const sideOffset = Math.max(0, numberOr(hole.sideOffset, 33));
-        const left = Math.max(0, sideOffset - leftGap);
-        const right = Math.min(width, width - sideOffset + rightGap);
+        const left = sideOffset - leftGap - insetOffset;
+        const right = width - sideOffset + rightGap + insetOffset;
+        const positions = front.isLegraboxInset
+            ? [["left", left], ["right", right]].filter(([, x]) => x > 0 && x < width && verticalFromTop > 0 && verticalFromTop < height)
+            : [["left", Math.max(0, left)], ["right", Math.min(width, right)]];
 
-        [
-            ["left", left],
-            ["right", right]
-        ].forEach(([side, horizontalFromLeft]) => addFrontDrill({
+        positions.forEach(([side, horizontalFromLeft]) => addFrontDrill({
             part,
             point: { verticalFromTop, horizontalFromLeft },
             drill: hole,
@@ -223,7 +226,7 @@ const compileDoorCorpus = ({ front, parts, config }) => {
 };
 
 export const compileFrontAttachments = ({ cabinet, parts, config }) => {
-    const fronts = getLeafFronts(cabinet.fronts ?? [])
+    const fronts = [...getLeafFronts(cabinet.fronts ?? []), ...getLegraboxInsetFronts(cabinet, config)]
         .filter(front => !front.isRemoved && front.attachment?.type && front.attachment.type !== FRONT_ATTACHMENT_TYPES.NONE);
 
     fronts.forEach(front => {

@@ -1,15 +1,18 @@
-import { useEffect, useState } from "react";
 import { platePresets } from "./helper.js";
 import MaterialSelect from "../cabinet/components/editor/properties/MaterialSelect.jsx";
 import { getEdgeMaterials } from "../../../shared/materials/material-utils.js";
+import { PLATE_EDGE_FIELDS } from "../plateEdges.js";
+import { readPlateEdgeConfiguration, writePlateEdgeConfiguration } from "./plateEdgeConfiguration.js";
 
 
 const materialLabel = material =>
-  `${material.materialNumber || material.name || "Material"} (${material.thickness} mm)`;
+  [
+    material.materialNumber || material.name || "Material",
+    material.thickness == null ? "" : `(${material.thickness} mm)`
+  ].filter(Boolean).join(" ");
 
 export default function CorpusMiddle({ EditorState }) {
   const {
-    corpuses,
     setCorpuses,
     activeCorpus,
     setActiveCorpus,
@@ -35,670 +38,74 @@ export default function CorpusMiddle({ EditorState }) {
     selectedPreset,
     setSelectedPreset,
 
-    KorpusMaterialId,
     setKorpusMaterialId,
 
     materials,
 
-    selectedEdges,
-    setSelectedEdges,
-
     updateInput,
   } = EditorState;
 
-  /*
-   * ------------------------------------------------------------
-   * Kantenmaterialien
-   * ------------------------------------------------------------
-   *
-   * primary   = erstes / Standard-Kantenmaterial
-   * secondary = zweites / alternatives Kantenmaterial
-   *
-   * selectedEdges:
-   *  "" / 0       = Kante aus
-   *  "primary"   = Standardmaterial
-   *  "secondary" = zweites Material
-   */
-
-  const [edgeMaterials, setEdgeMaterials] = useState({
-    primary: "",
-    secondary: "",
-  });
-
+  const plate = activePlate ?? (activeCorpus?.type === "plate" ? activeCorpus : null);
+  const { materials: edgeMaterials, slots: selectedEdges } = readPlateEdgeConfiguration(plate);
   const availableEdgeMaterials = getEdgeMaterials(materials);
 
-  /*
-   * ------------------------------------------------------------
-   * Hilfsfunktionen
-   * ------------------------------------------------------------
-   */
-
-  const getMaterial = (materialId) => {
-    if (materialId === null || materialId === undefined || materialId === "") {
-      return null;
+  const getMaterial = id => materials.find(material => String(material.id) === String(id));
+  const optionsForSlot = id => {
+    if (id === "" || availableEdgeMaterials.some(material => String(material.id) === String(id))) {
+      return availableEdgeMaterials;
     }
-
-    return materials.find(
-      (material) => String(material.id) === String(materialId)
-    );
+    return [...availableEdgeMaterials, getMaterial(id) ?? { id, materialNumber: id }];
   };
-
-  const getMaterialLabel = (materialId) => {
-    const material = getMaterial(materialId);
-
-    if (!material) {
-      return "Material auswählen...";
-    }
-
-    return `${material.materialNumber} (${material.thickness} mm)`;
-  };
-
-  /*
-   * Liest die beiden Kantenmaterialien eines Blechs.
-   *
-   * Neue Daten:
-   *   EdgeMaterialId
-   *   EdgeMaterialId2
-   *
-   * Alte Daten:
-   *   Standardmäßig wird MID verwendet.
-   */const getEdgeMaterialsFromPlate = (plate) => {
-
-    if (!plate) {
-
-        return {
-            primary: "",
-            secondary: ""
-        };
-
-    }
-
-
-    /*
-     * =====================================================
-     * Materialien direkt aus den tatsächlichen Kanten
-     *
-     * Hauptkante = untere / vordere Kante
-     *               => EBID
-     *
-     * Abweichende obere Kante
-     *               => ETID
-     * =====================================================
-     */
-
-    const frontMaterial =
-        plate.EBID ??
-        "";
-
-    const topMaterial =
-        plate.ETID ??
-        "";
-
-
-    /*
-     * Gibt es keine untere Kante, verwenden wir
-     * ersatzweise die obere als Hauptkante.
-     */
-
-    const primary =
-        frontMaterial !== ""
-            ? frontMaterial
-            : topMaterial;
-
-
-    let secondary = "";
-
-
-    /*
-     * Obere Kante unterscheidet sich von der
-     * Hauptkante -> zweite Materialgruppe
-     */
-
-    if (
-        topMaterial !== "" &&
-        String(topMaterial) !== String(primary)
-    ) {
-
-        secondary =
-            topMaterial;
-
-    }
-
-
-    /*
-     * Falls die obere Kante identisch mit der
-     * Hauptkante ist, aber eine Seitenkante ein
-     * anderes Material verwendet, wird dieses
-     * Material als sekundäres Material übernommen.
-     */
-
-    if (
-        secondary === ""
-    ) {
-
-        const sideMaterials = [
-            plate.ELID,
-            plate.ERID
-        ]
-            .filter(
-                value =>
-                    value !== null &&
-                    value !== undefined &&
-                    value !== ""
-            )
-            .filter(
-                (value, index, array) =>
-                    array.findIndex(
-                        candidate =>
-                            String(candidate) ===
-                            String(value)
-                    ) === index
-            );
-
-
-        const differentSideMaterial =
-            sideMaterials.find(
-                material =>
-                    String(material) !==
-                    String(primary)
-            );
-
-
-        if (
-            differentSideMaterial
-        ) {
-
-            secondary =
-                differentSideMaterial;
-
-        }
-
-    }
-
-
-    return {
-
-        primary:
-            primary ?? "",
-
-        secondary:
-            secondary ?? ""
-
-    };
-
-};
-
-
-const getEdgeStatesFromPlate = (
-    plate,
-    edgeMaterialValues
-) => {
-
-    if (!plate) {
-
-        return {
-            top: "",
-            right: "",
-            bottom: "",
-            left: ""
-        };
-
-    }
-
-
-    const primary =
-        String(
-            edgeMaterialValues.primary ??
-            ""
-        );
-
-
-    const secondary =
-        String(
-            edgeMaterialValues.secondary ??
-            ""
-        );
-
-
-    const getState = (
-        materialId
-    ) => {
-
-        if (
-            materialId === null ||
-            materialId === undefined ||
-            materialId === ""
-        ) {
-
-            return "";
-
-        }
-
-
-        const material =
-            String(
-                materialId
-            );
-
-
-        /*
-         * Sekundäres Material
-         */
-
-        if (
-            secondary !== "" &&
-            material === secondary &&
-            material !== primary
-        ) {
-
-            return "secondary";
-
-        }
-
-
-        /*
-         * Hauptkante
-         */
-
-        if (
-            primary !== "" &&
-            material === primary
-        ) {
-
-            return "primary";
-
-        }
-
-
-        return "";
-
-    };
-
-
-    return {
-
-        top:
-            getState(
-                plate.ETID
-            ),
-
-        right:
-            getState(
-                plate.ERID
-            ),
-
-        bottom:
-            getState(
-                plate.EBID
-            ),
-
-        left:
-            getState(
-                plate.ELID
-            )
-
-    };
-
-};
-
-
-useEffect(() => {
-
-    const plate =
-        activePlate ??
-        (
-            activeCorpus?.type === "plate"
-                ? activeCorpus
-                : null
-        );
-
-
-    if (!plate) {
-
-        setEdgeMaterials({
-            primary: "",
-            secondary: ""
-        });
-
-        setSelectedEdges({
-            top: "",
-            right: "",
-            bottom: "",
-            left: ""
-        });
-
-        return;
-
-    }
-
-
-    const materialValues =
-        getEdgeMaterialsFromPlate(
-            plate
-        );
-
-
-    setEdgeMaterials(
-        materialValues
-    );
-
-
-    setSelectedEdges(
-        getEdgeStatesFromPlate(
-            plate,
-            materialValues
-        )
-    );
-
-}, [
-    activePlate?.id ??
-    activePlate?.PID,
-
-    activeCorpus?.id ??
-    activeCorpus?.PID,
-
-    activeCorpus?.type
-]);
-  /*
-   * ------------------------------------------------------------
-   * Gemeinsames Update eines Blechs
-   * ------------------------------------------------------------
-   *
-   * Wichtig:
-   * Hier wird nicht nur activeCorpus/corpuses geändert,
-   * sondern auch activePlate.
-   *
-   * Damit beseitigen wir den Fehler, dass beim Speichern eines
-   * gerade geänderten Materials wieder activePlate.MID mit
-   * dem alten Wert verwendet wird.
-   */
 
   const updatePlate = (plateId, changes) => {
-    if (!activeCorpus || activeCorpus.type !== "KO") {
-      return;
-    }
-
-    const updatedChildren = (activeCorpus.Children ?? []).map((child) => {
-      if (child.id !== plateId) {
-        return child;
-      }
-
-      return {
-        ...child,
-        ...changes,
-        manual: true,
-      };
-    });
-
-    const updatedCorpus = {
-      ...activeCorpus,
-      Children: updatedChildren,
-    };
-
-    const updatedPlate =
-      updatedChildren.find((child) => child.id === plateId) ?? null;
-
+    if (!activeCorpus) return;
+    const updatedCorpus = activeCorpus.type === "plate"
+      ? { ...activeCorpus, ...changes, manual: true }
+      : {
+          ...activeCorpus,
+          Children: activeCorpus.Children.map(child => child.id === plateId
+            ? { ...child, ...changes, manual: true }
+            : child)
+        };
     setActiveCorpus(updatedCorpus);
-
-    setCorpuses((prev) =>
-      prev.map((corpus) =>
-        corpus.id === updatedCorpus.id
-          ? updatedCorpus
-          : corpus
-      )
-    );
-
-    if (updatedPlate) {
-      setActivePlate(updatedPlate);
+    setCorpuses(previous => previous.map(corpus => corpus.id === updatedCorpus.id ? updatedCorpus : corpus));
+    if (activePlate?.id === plateId && updatedCorpus.type === "KO") {
+      setActivePlate(updatedCorpus.Children.find(child => child.id === plateId));
     }
   };
 
-  /*
-   * ------------------------------------------------------------
-   * Material eines Blechs ändern
-   * ------------------------------------------------------------
-   */
-
-  const handlePlateMaterialChange = (plate, materialId) => {
-    const oldMaterialId = plate.MID;
-
-    let primary = edgeMaterials.primary;
-
-    /*
-     * Wenn bisher das Standard-Kantenmaterial identisch mit dem
-     * Plattenmaterial war, ziehen wir die Änderung mit.
-     *
-     * Dadurch bleibt das bisherige Verhalten erhalten:
-     * Platte 19 mm Dekor -> Standardkante ebenfalls dieses Material.
-     */
-    if (
-      primary === "" ||
-      String(primary) === String(oldMaterialId)
-    ) {
-      primary = materialId;
+  const handlePlateMaterialChange = (child, materialId) => {
+    const { materials: nextMaterials, slots } = readPlateEdgeConfiguration(child);
+    if (!nextMaterials.primary || String(nextMaterials.primary) === String(child.MID)) {
+      nextMaterials.primary = materialId;
     }
-
-    const changes = {
-      MID: materialId,
-      EdgeMaterialId: primary,
-      EdgeMaterialId2:
-        edgeMaterials.secondary === "" ||
-        String(edgeMaterials.secondary) === String(oldMaterialId)
-          ? materialId
-          : edgeMaterials.secondary,
-    };
-
-    updatePlate(plate.id, changes);
-
-    setKorpusMaterialId(materialId);
-
-    setEdgeMaterials({
-      primary: changes.EdgeMaterialId,
-      secondary: changes.EdgeMaterialId2,
-    });
+    if (nextMaterials.secondary && String(nextMaterials.secondary) === String(child.MID)) {
+      nextMaterials.secondary = materialId;
+    }
+    updatePlate(child.id, { MID: materialId, ...writePlateEdgeConfiguration(child, nextMaterials, slots) });
+    if (child.id === plate?.id) setKorpusMaterialId(materialId);
   };
-
-  /*
-   * ------------------------------------------------------------
-   * Kantenmaterial ändern
-   * ------------------------------------------------------------
-   *
-   * Änderungen werden direkt auf dem aktiven Blech gespeichert.
-   *
-   * Orange Kanten -> primary
-   * Grüne Kanten -> secondary
-   */
 
   const handleEdgeMaterialChange = (type, materialId) => {
-    const plate =
-      activePlate ??
-      (activeCorpus?.type === "plate" ? activeCorpus : null);
-
-    if (!plate) {
-      return;
-    }
-
-    const nextMaterials = {
-      ...edgeMaterials,
-      [type]: materialId,
-    };
-
-    setEdgeMaterials(nextMaterials);
-
-    /*
-     * Alle momentan entsprechend markierten Kanten bekommen
-     * sofort das neue Material.
-     */
-    if (activeCorpus?.type === "KO") {
-      const edgeChanges = {};
-
-      if (selectedEdges.top === type) {
-        edgeChanges.ETID = materialId;
-      }
-
-      if (selectedEdges.right === type) {
-        edgeChanges.ERID = materialId;
-      }
-
-      if (selectedEdges.bottom === type) {
-        edgeChanges.EBID = materialId;
-      }
-
-      if (selectedEdges.left === type) {
-        edgeChanges.ELID = materialId;
-      }
-
-      updatePlate(plate.id, {
-        ...edgeChanges,
-        EdgeMaterialId:
-          type === "primary"
-            ? materialId
-            : nextMaterials.primary,
-        EdgeMaterialId2:
-          type === "secondary"
-            ? materialId
-            : nextMaterials.secondary,
-      });
-    } else if (activeCorpus?.type === "plate") {
-      const edgeChanges = {};
-
-      if (selectedEdges.top === type) {
-        edgeChanges.ETID = materialId;
-      }
-
-      if (selectedEdges.right === type) {
-        edgeChanges.ERID = materialId;
-      }
-
-      if (selectedEdges.bottom === type) {
-        edgeChanges.EBID = materialId;
-      }
-
-      if (selectedEdges.left === type) {
-        edgeChanges.ELID = materialId;
-      }
-
-      const updatedCorpus = {
-        ...activeCorpus,
-        ...edgeChanges,
-        EdgeMaterialId:
-          type === "primary"
-            ? materialId
-            : nextMaterials.primary,
-        EdgeMaterialId2:
-          type === "secondary"
-            ? materialId
-            : nextMaterials.secondary,
-        manual: true,
-      };
-
-      setActiveCorpus(updatedCorpus);
-
-      setCorpuses((prev) =>
-        prev.map((corpus) =>
-          corpus.id === updatedCorpus.id
-            ? updatedCorpus
-            : corpus
-        )
-      );
-
-      setActivePlate(updatedCorpus);
-    }
+    if (!plate) return;
+    updatePlate(plate.id, writePlateEdgeConfiguration(plate, { ...edgeMaterials, [type]: materialId }, selectedEdges));
   };
 
-  /*
-   * ------------------------------------------------------------
-   * Kante durchschalten
-   * ------------------------------------------------------------
-   *
-   * 1. Klick  -> orange  -> Standardmaterial
-   * 2. Klick  -> grün    -> alternatives Material
-   * 3. Klick  -> aus
-   */
-
-  const toggleEdge = (edge) => {
-    const plate =
-      activePlate ??
-      (activeCorpus?.type === "plate" ? activeCorpus : null);
-
-    if (!plate) {
-      return;
-    }
-
-    const currentState = selectedEdges[edge] || "";
-
-    let nextState = "";
-
-    if (currentState === "") {
-      nextState = "primary";
-    } else if (currentState === "primary") {
-      nextState = "secondary";
-    } else {
-      nextState = "";
-    }
-
-    const edgeFieldMap = {
-      top: "ETID",
-      right: "ERID",
-      bottom: "EBID",
-      left: "ELID",
-    };
-
-    const edgeField = edgeFieldMap[edge];
-
-    let materialId = "";
-
-    if (nextState === "primary") {
-      materialId = edgeMaterials.primary;
-    }
-
-    if (nextState === "secondary") {
-      materialId = edgeMaterials.secondary;
-    }
-
-    setSelectedEdges((prev) => ({
-      ...prev,
-      [edge]: nextState,
-    }));
-
-    /*
-     * Direkt am aktuell geöffneten Blech speichern.
-     */
-    if (activeCorpus?.type === "KO") {
-      updatePlate(plate.id, {
-        [edgeField]: materialId,
-        EdgeMaterialId: edgeMaterials.primary,
-        EdgeMaterialId2: edgeMaterials.secondary,
-      });
-    }
-
-    if (activeCorpus?.type === "plate") {
-      const updatedCorpus = {
-        ...activeCorpus,
-        [edgeField]: materialId,
-        EdgeMaterialId: edgeMaterials.primary,
-        EdgeMaterialId2: edgeMaterials.secondary,
-        manual: true,
-      };
-
-      setActiveCorpus(updatedCorpus);
-      setActivePlate(updatedCorpus);
-
-      setCorpuses((prev) =>
-        prev.map((corpus) =>
-          corpus.id === updatedCorpus.id
-            ? updatedCorpus
-            : corpus
-        )
-      );
-    }
+  const toggleEdge = side => {
+    if (!plate) return;
+    const state = selectedEdges[side];
+    const next = state === "" || state === "custom" ? "primary" : state === "primary" ? "secondary" : "";
+    updatePlate(plate.id, writePlateEdgeConfiguration(plate, edgeMaterials, { ...selectedEdges, [side]: next }));
   };
 
-  /*
-   * ------------------------------------------------------------
-   * Platte auswählen / aufklappen
-   * ------------------------------------------------------------
-   */
+  const edgeTitle = (side, label) => {
+    const state = selectedEdges[side];
+    if (!state) return `${label} – Keine Kante`;
+    const slotLabel = state === "primary" ? "Standard" : state === "secondary" ? "Material 2" : "Weitere Kante";
+    const id = state === "custom" ? plate?.[PLATE_EDGE_FIELDS[side]] : edgeMaterials[state];
+    const material = getMaterial(id);
+    return `${label} – ${slotLabel} (${material?.materialNumber ?? (id || "Kein Material")})`;
+  };
 
   const openPlate = (child) => {
     if (activePlate?.id === child.id) {
@@ -711,12 +118,6 @@ useEffect(() => {
       setSelectedQuantity("");
       setSelectedPreset("def");
 
-      setSelectedEdges({
-        top: "",
-        right: "",
-        bottom: "",
-        left: "",
-      });
 
       return;
     }
@@ -729,14 +130,6 @@ useEffect(() => {
     setSelectedPreset(child.preset ?? "def");
 
     setKorpusMaterialId(child.MID ?? "");
-
-    const materialValues = getEdgeMaterialsFromPlate(child);
-
-    setEdgeMaterials(materialValues);
-
-    setSelectedEdges(
-      getEdgeStatesFromPlate(child, materialValues)
-    );
 
     setActivePlate(child);
   };
@@ -770,12 +163,6 @@ useEffect(() => {
     setActiveCorpus(updatedCorpus);
     setActivePlate(null);
 
-    setSelectedEdges({
-      top: "",
-      right: "",
-      bottom: "",
-      left: "",
-    });
   };
 
   /*
@@ -855,42 +242,6 @@ useEffect(() => {
     }
   };
 
-  /*
-   * ------------------------------------------------------------
-   * Eingabe für neue Platte zurücksetzen
-   * ------------------------------------------------------------
-   */
-
-  const resetPlateEditor = () => {
-    setSelectedName("");
-    setSelectedHeigth("");
-    setSelectedWidth("");
-    setSelectedDepth("");
-    setSelectedQuantity("1");
-    setSelectedPreset("def");
-    setKorpusMaterialId("");
-
-    setEdgeMaterials({
-      primary: "",
-      secondary: "",
-    });
-
-    setSelectedEdges({
-      top: "",
-      right: "",
-      bottom: "",
-      left: "",
-    });
-
-    setActivePlate(null);
-  };
-
-  /*
-   * ------------------------------------------------------------
-   * Kantenbutton
-   * ------------------------------------------------------------
-   */
-
   const getEdgeButtonClass = (state) => {
     if (state === "primary") {
       return "bg-orange-600 border-orange-400 text-white";
@@ -898,6 +249,10 @@ useEffect(() => {
 
     if (state === "secondary") {
       return "bg-green-600 border-green-400 text-white";
+    }
+
+    if (state === "custom") {
+      return "bg-blue-700 border-blue-400 text-white";
     }
 
     return "bg-gray-800 border-gray-700 text-gray-300 hover:bg-gray-700";
@@ -909,7 +264,7 @@ useEffect(() => {
    * ------------------------------------------------------------
    */
 
-const EdgeEditor = () => (
+const renderEdgeEditor = () => (
   <div className="mt-2 rounded-lg border border-gray-700 bg-gray-900 p-4">
 
     <div className="text-sm font-semibold text-gray-300 mb-3">
@@ -927,8 +282,8 @@ const EdgeEditor = () => (
         <div>
           <MaterialSelect
             label="Kantenmaterial Standard"
-            value={edgeMaterials.primary ?? ""}
-            materials={availableEdgeMaterials}
+            value={edgeMaterials.primary}
+            materials={optionsForSlot(edgeMaterials.primary)}
             emptyLabel="Kantenmaterial auswählen..."
             getOptionLabel={materialLabel}
             onChange={value => handleEdgeMaterialChange("primary", value)}
@@ -940,8 +295,8 @@ const EdgeEditor = () => (
         <div>
           <MaterialSelect
             label="Kantenmaterial 2"
-            value={edgeMaterials.secondary ?? ""}
-            materials={availableEdgeMaterials}
+            value={edgeMaterials.secondary}
+            materials={optionsForSlot(edgeMaterials.secondary)}
             emptyLabel="Kantenmaterial auswählen..."
             getOptionLabel={materialLabel}
             onChange={value => handleEdgeMaterialChange("secondary", value)}
@@ -964,6 +319,9 @@ const EdgeEditor = () => (
           <div>
             Grau = keine Kante
           </div>
+          {Object.values(selectedEdges).includes("custom") && (
+            <div><span className="text-blue-400">Blau</span> = weiteres Kantenmaterial</div>
+          )}
         </div>
       </div>
 
@@ -986,11 +344,7 @@ const EdgeEditor = () => (
             className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
               selectedEdges.top
             )}`}
-            title={`Oben – ${getMaterialLabel(
-              selectedEdges.top === "secondary"
-                ? edgeMaterials.secondary
-                : edgeMaterials.primary
-            )}`}
+            title={edgeTitle("top", "Oben")}
           >
             O
           </button>
@@ -1007,11 +361,7 @@ const EdgeEditor = () => (
             className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
               selectedEdges.left
             )}`}
-            title={`Links – ${getMaterialLabel(
-              selectedEdges.left === "secondary"
-                ? edgeMaterials.secondary
-                : edgeMaterials.primary
-            )}`}
+            title={edgeTitle("left", "Links")}
           >
             L
           </button>
@@ -1031,11 +381,7 @@ const EdgeEditor = () => (
             className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
               selectedEdges.right
             )}`}
-            title={`Rechts – ${getMaterialLabel(
-              selectedEdges.right === "secondary"
-                ? edgeMaterials.secondary
-                : edgeMaterials.primary
-            )}`}
+            title={edgeTitle("right", "Rechts")}
           >
             R
           </button>
@@ -1052,11 +398,7 @@ const EdgeEditor = () => (
             className={`h-10 w-10 rounded-lg border transition ${getEdgeButtonClass(
               selectedEdges.bottom
             )}`}
-            title={`Unten – ${getMaterialLabel(
-              selectedEdges.bottom === "secondary"
-                ? edgeMaterials.secondary
-                : edgeMaterials.primary
-            )}`}
+            title={edgeTitle("bottom", "Unten")}
           >
             U
           </button>
@@ -1076,11 +418,12 @@ const EdgeEditor = () => (
    * ------------------------------------------------------------
    */
 
-  const PlateCard = ({ child }) => {
+  const renderPlateCard = child => {
     const isActive = activePlate?.id === child.id;
 
     return (
       <div
+        key={child.id}
         className={`w-full rounded-lg transition ${
           isActive
             ? "bg-blue-600"
@@ -1150,7 +493,7 @@ const EdgeEditor = () => (
         {isActive && (
           <div className="border-t border-blue-400/30 px-3 pb-4">
 
-            <EdgeEditor />
+            {renderEdgeEditor()}
 
             {/* Löschen */}
             <button
@@ -1314,12 +657,6 @@ const EdgeEditor = () => (
         onClick={() => {
           setActivePlate(null);
 
-          setSelectedEdges({
-            top: "",
-            right: "",
-            bottom: "",
-            left: "",
-          });
         }}
       >
 
@@ -1334,12 +671,7 @@ const EdgeEditor = () => (
                 Noch keine Platten in dieser Gruppe.
               </div>
             ) : (
-              activeCorpus.Children.map((child) => (
-                <PlateCard
-                  key={child.id}
-                  child={child}
-                />
-              ))
+              activeCorpus.Children.map(renderPlateCard)
             )}
           </>
         )}
@@ -1362,7 +694,7 @@ const EdgeEditor = () => (
 
         {/* Kanteneditor */}
         <div className="xl:min-w-[260px]">
-          <EdgeEditor />
+          {renderEdgeEditor()}
         </div>
 
 
@@ -1400,20 +732,6 @@ const EdgeEditor = () => (
                */
               EditorState.addChildPlate();
 
-              /*
-               * Auswahl zurücksetzen.
-               */
-              setSelectedEdges({
-                top: "",
-                right: "",
-                bottom: "",
-                left: "",
-              });
-
-              setEdgeMaterials({
-                primary: KorpusMaterialId ?? "",
-                secondary: KorpusMaterialId ?? "",
-              });
             }}
           >
             + Platte hinzufügen

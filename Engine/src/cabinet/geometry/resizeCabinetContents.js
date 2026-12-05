@@ -29,7 +29,8 @@ const reflowNodes = ({
     bounds,
     layout,
     kind,
-    defaultGap
+    defaultGap,
+    fitFronts = false
 }) => {
     if (!Array.isArray(nodes) || nodes.length === 0) {
         return [];
@@ -62,13 +63,19 @@ const reflowNodes = ({
             ? Number(bounds.height)
             : Number(bounds.width);
 
-    const sizes =
+    let sizes =
         calculateSplitSizes(
             totalSize,
             effectiveLayout.spec,
             gap,
             kind === "front"
         );
+
+    if (sizes.length !== nodes.length && fitFronts) {
+        const sizeKey = direction === "vertical" ? "height" : "width";
+        const ratios = nodes.map(node => Math.max(0.001, Number(node[sizeKey]) || 0.001)).join(":");
+        sizes = calculateSplitSizes(totalSize, ratios, gap);
+    }
 
     if (sizes.length !== nodes.length) {
         return nodes;
@@ -119,7 +126,8 @@ const reflowNodes = ({
                             : node.splitGap
                 },
                 kind,
-                defaultGap
+                defaultGap,
+                fitFronts
             });
         }
 
@@ -133,7 +141,8 @@ const reflowNodes = ({
 const reflowFronts = (
     fronts,
     cabinet,
-    layout
+    layout,
+    fitFronts
 ) => {
     const gapLeft =
         Number(cabinet.frontGapLeft ?? 0) || 0;
@@ -163,7 +172,8 @@ const reflowFronts = (
             gap: cabinet.frontGap ?? 3
         },
         kind: "front",
-        defaultGap: cabinet.frontGap ?? 3
+        defaultGap: cabinet.frontGap ?? 3,
+        fitFronts
     });
 };
 
@@ -272,7 +282,8 @@ const mergeGeneratedSections = (
 
 export const resizeCabinetContents = (
     cabinet,
-    changes
+    changes,
+    { fitFronts = false } = {}
 ) => {
     const resizedCabinet = {
         ...cabinet,
@@ -290,7 +301,8 @@ export const resizeCabinetContents = (
         resizedCabinet.fronts = reflowFronts(
             previousFronts,
             resizedCabinet,
-            cabinet.frontLayout
+            cabinet.frontLayout,
+            fitFronts
         );
 
         frontsWereReflowed =

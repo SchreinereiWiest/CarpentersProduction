@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import PropertiesTabs from "./PropertiesTabs.jsx";
 import SelectedElementProperties from "./SelectedElementProperties.jsx";
 import FrontProperties from "./FrontProperties.jsx";
@@ -11,6 +9,8 @@ import CncFunctionConfigProperties from "./CncFunctionConfigProperties.jsx";
 
 
 export default function PropertiesSidebar({
+    activeTab,
+    setActiveTab,
 
     // =========================================================
     // Auswahl
@@ -81,17 +81,11 @@ export default function PropertiesSidebar({
 
     updateCabinetLayout,
     selectedCabinetCount = 0,
-    onApplyCabinetProperties
+    onApplyCabinetProperties,
+    transferOptions,
+    onTransferOptionsChange
 
 }) {
-
-    // =========================================================
-    // Aktiver Tab
-    // =========================================================
-
-    const [activeTab, setActiveTab] =
-        useState("properties");
-
 
     return (
 
@@ -304,6 +298,8 @@ export default function PropertiesSidebar({
                                         measurementVariables={measurementVariables}
                                         selectedCabinetCount={selectedCabinetCount}
                                         onApplyMultiple={onApplyCabinetProperties}
+                                        transferOptions={transferOptions}
+                                        onTransferOptionsChange={onTransferOptionsChange}
                                     />
                             </>
 

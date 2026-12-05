@@ -216,7 +216,7 @@ export default function CabinetViewport({
     };
 
     const visibleGuides = guides.filter(guide => {
-        if (mode === "combined") return true;
+        if (guide.fromOtherPage || mode === "combined") return true;
         return guide.layer === "dual" || guide.layer === (mode === "front" ? "front" : "interior");
     });
     const frontGapLabels = useMemo(() => {
@@ -299,7 +299,8 @@ export default function CabinetViewport({
                     const localSelected = selectedElement?.cabinetId === currentCabinet.id ? selectedElement : null;
                     const selectFromCabinet = element => {
                         onActivateCabinet?.(currentCabinet.id);
-                        onSelect?.(element ? { ...element, cabinetId: currentCabinet.id } : null);
+                        const editableElement = element?.type === "section" && !active ? null : element;
+                        onSelect?.(editableElement ? { ...editableElement, cabinetId: currentCabinet.id } : null);
                     };
                     return (
                         <g
@@ -358,22 +359,27 @@ export default function CabinetViewport({
                 ))}
 
                 {visibleGuides.map(guide => {
-                    const selected = guide.id === selectedGuideId;
+                    const selected = !guide.fromOtherPage && guide.id === selectedGuideId;
                     const color = guide.hidden ? "#7b8087" : guide.layer === "front" ? "#e9a24b" : guide.layer === "dual" ? "#b48bea" : "#67b7c7";
                     const horizontal = guide.orientation === "horizontal";
                     const displayPosition = horizontal ? -numberOr(guide.position) : numberOr(guide.position);
                     return (
                         <g
                             key={guide.id}
-                            opacity={guide.hidden ? 0.38 : 1}
-                            onPointerDown={event => {
+                            opacity={(guide.hidden ? 0.38 : 1) * (guide.fromOtherPage ? 0.55 : 1)}
+                            pointerEvents={guide.fromOtherPage ? "none" : undefined}
+                            onPointerDown={guide.fromOtherPage ? undefined : event => {
                                 event.stopPropagation();
+                                if (guide.locked) return;
                                 guideDrag.current = guide;
-                                onSelectGuide?.(guide.id);
                                 event.currentTarget.setPointerCapture?.(event.pointerId);
+                                onSelectGuide?.(guide.id);
                             }}
-                            onClick={event => event.stopPropagation()}
-                            style={{ cursor: horizontal ? "ns-resize" : "ew-resize" }}
+                            onClick={guide.fromOtherPage ? undefined : event => {
+                                event.stopPropagation();
+                                if (guide.locked) onSelectGuide?.(guide.id);
+                            }}
+                            style={{ cursor: guide.locked ? "pointer" : horizontal ? "ns-resize" : "ew-resize" }}
                         >
                             <line
                                 x1={horizontal ? viewBox.x : displayPosition}

@@ -33,10 +33,11 @@ function CreateProject() {
 
     const incomingCabinets =
         location.state?.cabinets ?? null;
+    const incomingWorkspace = location.state?.cabinetWorkspace ?? null;
 
     const incomingUserId = location.state?.userId ?? null;
 
-    const [customer, setCustomer] = useState();
+    const [customer, setCustomer] = useState(incomingUserId ? undefined : null);
 
 
     const EditorState = useCorpus();
@@ -93,9 +94,6 @@ function CreateProject() {
     error,
     setError,
 
-    selectedEdges,
-    setSelectedEdges,
-
     createCorpus,
     updateInput,
     addChildPlate,
@@ -106,13 +104,13 @@ function CreateProject() {
     
     useEffect(() => {
 
-    if (!cadData) return;
+    if (!cadData || loading) return;
 
     const corpuses = importCadData(cadData, materials);
 
     setCorpuses(corpuses);
 
-}, [cadData, materials]);
+}, [cadData, loading, materials]);
     
     useEffect(() => {
     
@@ -153,33 +151,18 @@ function CreateProject() {
     }, []);
 
     useEffect(() => {
-
-    if (mode !== "create") {
-        return;
-    }
-
-    // console.log("list", incomingPartList);
-    // if (incomingPartList) {
-
-    //     const corpuses = importCadData(incomingPartList, materials);
-    //     console.log(corpuses);
-
-    //     setCorpuses(corpuses);
-    //     return;
-
-    // }
-
-    if(incomingUserId) {
-        const fetchCustomer = async () => {
-        const { data } = await axios.get(`/api/customers/get/${incomingUserId}`);
-        setCustomer(data.customer);
-        fetchCustomer();
-    };
-    }
-
-}, [
-    mode
-]);
+        if (mode !== "create" || !incomingUserId) return;
+        let cancelled = false;
+        axios.get(`/api/customers/get/${incomingUserId}`).then(({ data }) => {
+            if (!cancelled) setCustomer(data.customer);
+        }).catch(error => {
+            if (!cancelled) {
+                console.error("Kunde konnte nicht vorausgewählt werden:", error);
+                setCustomer(null);
+            }
+        });
+        return () => { cancelled = true; };
+    }, [mode, incomingUserId]);
 
     return <>
     <div className='bg-gray-900 text-white justify-left h-screen overflow-hidden flex'>
@@ -198,7 +181,7 @@ function CreateProject() {
 
                     <CorpusMiddle EditorState={EditorState} />
 
-                    <CorpusRight EditorState={EditorState} mode={mode} id={id} incomingCabinets={incomingCabinets} nCustomer={customer}/>
+                    <CorpusRight EditorState={EditorState} mode={mode} id={id} incomingCabinets={incomingCabinets} incomingWorkspace={incomingWorkspace} nCustomer={customer}/>
 
                 </div>
 

@@ -310,19 +310,19 @@ textarea {
         text-transform: uppercase;
     }
 
-    .responsive-card-table .inventory-category-divider {
+    .responsive-card-table :is(.inventory-category-divider, .parts-group-heading) {
         border: 0;
         border-radius: 0;
         background: transparent;
     }
 
-    .responsive-card-table .inventory-category-divider td {
+    .responsive-card-table :is(.inventory-category-divider, .parts-group-heading) td {
         display: block;
         padding: 0.5rem 0 !important;
         text-align: left !important;
     }
 
-    .responsive-card-table .inventory-category-divider td::before {
+    .responsive-card-table :is(.inventory-category-divider, .parts-group-heading) td::before {
         display: none;
     }
 

@@ -1,4 +1,4 @@
-
+import { readPlateEdges } from "../plateEdges.js";
 
 function detectPreset(plate) {
 
@@ -42,18 +42,32 @@ export function importCadData(cadData, materials = []) {
 
 
     const getMaterialId = (materialNumber) => {
+        if (materialNumber == null || materialNumber === "") return "";
 
         const material = materials.find(
-            m => m.materialNumber === materialNumber
+            m => String(m.materialNumber) === String(materialNumber)
         );
 
         return material?.id ?? "";
     };
 
+    const importEdges = part => {
+        const resolveEdge = value => value == null ? "" : getMaterialId(value) || value;
+        const fields = Object.fromEntries(Object.entries(readPlateEdges(part)).map(([key, value]) => [
+            key, resolveEdge(value)
+        ]));
+        return {
+            ...fields,
+            ...(Object.hasOwn(part, "EdgeMaterialId") && { EdgeMaterialId: resolveEdge(part.EdgeMaterialId) }),
+            ...(Object.hasOwn(part, "EdgeMaterialId2") && { EdgeMaterialId2: resolveEdge(part.EdgeMaterialId2) }),
+            ...(part.EdgeMaterialSlots && { EdgeMaterialSlots: part.EdgeMaterialSlots })
+        };
+    };
+
     return cadData.map((item) => {
 
         const manualGroup = isManualGroup(item);
-        const type = manualGroup ? "KO" : item.Plattentyp;
+        const type = manualGroup ? "KO" : String(item.Plattentyp).toLowerCase() === "plate" ? "plate" : item.Plattentyp;
         const groupOnly = type === "KO" && (
             manualGroup ||
             !hasDimension(item.L) &&
@@ -80,6 +94,7 @@ export function importCadData(cadData, materials = []) {
         depth: item.T ? Number(item.T) : null,
 
         MID: getMaterialId(item.MID),
+        ...importEdges(item),
 
         preset: "def",
 
@@ -111,13 +126,7 @@ export function importCadData(cadData, materials = []) {
 
             type: child.Plattentyp,
 
-            ELID: getMaterialId(child.ELID) ?? "",
-
-            ERID: getMaterialId(child.ERID) ?? "",
-
-            ETID: getMaterialId(child.ETID) ?? "",
-
-            EBID: getMaterialId(child.EBID) ?? "",
+            ...importEdges(child),
 
             Maserung: child.Maserung ?? "",
 
