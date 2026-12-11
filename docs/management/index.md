@@ -1,6 +1,6 @@
 # Management-Arbeitsbereich
 
-Der Managementbereich unterstützt die tägliche Kapazitäts- und Projektsteuerung sowie die jährliche Ziel- und Stundensatzplanung. Einzelne Geschäftsvorfälle, Zahlungen oder eine Finanzbuchhaltung gehören ausdrücklich nicht zum aktiven Funktionsumfang.
+Der Managementbereich unterstützt die tägliche Kapazitäts- und Projektsteuerung sowie die jährliche Ziel- und Stundensatzplanung. Im Arbeitsbereich Büro kommen Belegaufträge, interne Zahlungsplanung und manuell bestätigte Zahlungen hinzu.
 
 ## Bereiche
 
@@ -9,6 +9,8 @@ Der Managementbereich unterstützt die tägliche Kapazitäts- und Projektsteueru
 3. **Projektzeitraum:** ein projektbezogenes Tages-Gantt verwaltet frei benennbare Zeilen wie Aufmaß, Planung, Fertigung und Montage. Balken werden mit zwei Klicks gezeichnet, per Drag-and-drop verschoben und per Doppelklick in ihrer Dauer geändert. Der Gesamtzeitraum entsteht automatisch aus allen Balken.
 4. **Jahresziele:** jeder Eintrag besitzt Zieltyp, Sollwert, Einheit und Stichtag. Zwischenstände werden als eigene Datensätze gespeichert; Istwert und Ist-Datum schließen den Vergleich ab. Über die Jahresauswahl bleiben Vorjahre einsehbar.
 5. **Stundensätze:** berechnet pro Unternehmenstätigkeit Basis-, Maschinen-, Selbstkosten- und Verkaufssatz. Die Tätigkeits-ID verbindet den Satz mit Zeiterfassung und Projektkalkulation. Zeitbuchungen können kontrolliert als Maschinenstunden-Vorschlag übernommen werden.
+
+6. **[Büro](office.md)** bündelt offene Belege und Aufträge und zeigt geplante sowie tatsächlich erfasste Zahlungsflüsse.
 
 ## Konfiguration
 

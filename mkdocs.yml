@@ -68,6 +68,7 @@ nav:
       - Risiken & Qualitätsregeln: frontend/quality.md
   - Management:
       - Überblick: management/index.md
+      - Büro: management/office.md
       - Betrieb einrichten:
           - 01 Betrieb & Geschäftsjahr: management/setup/business.md
           - 02 Vermögen & Finanzierung: management/setup/assets.md

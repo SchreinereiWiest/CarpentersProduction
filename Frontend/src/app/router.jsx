@@ -32,6 +32,7 @@ import UserProfilePage from "../features/user-profile/UserProfilePage.jsx";
 import OfflineMergePage from "../features/offline/OfflineMergeView.jsx";
 import ManagementLayout from "../features/management/layout/managementLayout.jsx";
 import ManagementOverview from "../features/management/operating/overview.jsx";
+import OfficePage from "../features/management/office/OfficePage.jsx";
 import ManagementBoard from "../features/management/operating/projectBoard.jsx";
 import ManagementTimeline from "../features/management/operating/projectTimeline.jsx";
 import ManagementGoals from "../features/management/operating/annualGoals.jsx";
@@ -79,6 +80,7 @@ export default function AppRouter() {
 
           <Route path="/Management" element={protectedPage(<ManagementLayout />, "admin", ["business-management"])}>
             <Route index element={<ManagementOverview />} />
+            <Route path="Office" element={<OfficePage />} />
             <Route path="Board" element={<ManagementBoard />} />
             <Route path="Timeline" element={<ManagementTimeline />} />
             <Route path="Goals" element={<ManagementGoals />} />

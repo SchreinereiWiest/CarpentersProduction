@@ -1,6 +1,6 @@
 import { PREFLIGHT_CONFIRMATION_REQUIRED } from "@Engine/contracts/project/preflight-workflow.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Outlet } from "react-router";
+import { Outlet, useMatch } from "react-router";
 import axios from "axios";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import { loadCompanySettings } from "../../../shared/settings/company-settings.js";
@@ -13,6 +13,7 @@ const berlinYear = () => Number(new Intl.DateTimeFormat("en", {
 
 /** Gemeinsamer Datenrahmen der fünf Managementbereiche. */
 export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebarSelected }) {
+  const office = Boolean(useMatch("/Management/Office"));
   const [year, setYear] = useState(berlinYear);
   const [workspace, setWorkspace] = useState(null);
   const [companySettings, setCompanySettings] = useState(null);
@@ -22,17 +23,17 @@ export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebar
   const [message, setMessage] = useState("");
 
   const load = useCallback(async signal => {
-    if (sidebarSelected !== 1) return;
+    if (sidebarSelected !== 1 || office) return;
     const [{ data }, settings] = await Promise.all([
       axios.get("/api/management/workspace", { params: { year }, signal }),
       loadCompanySettings()
     ]);
     setWorkspace(data);
     setCompanySettings(settings);
-  }, [sidebarSelected, year]);
+  }, [sidebarSelected, year, office]);
 
   useEffect(() => {
-    if (sidebarSelected !== 1) return undefined;
+    if (sidebarSelected !== 1 || office) return undefined;
     const controller = new AbortController();
     const start = window.setTimeout(() => {
       load(controller.signal)
@@ -47,7 +48,7 @@ export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebar
       window.clearTimeout(start);
       controller.abort();
     };
-  }, [load, sidebarSelected]);
+  }, [load, sidebarSelected, office]);
 
   const request = useCallback(async (method, path, data, success = "Änderung gespeichert.", onPreflightWarning) => {
     if (busy) return false;
@@ -98,6 +99,7 @@ export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebar
       <ManagementBar />
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1800px] space-y-5 p-4 sm:p-6 xl:p-8">
+          {office ? <Outlet /> : <>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <p className="text-xs font-medium uppercase tracking-[0.2em] text-blue-400">Management</p>
@@ -124,6 +126,7 @@ export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebar
           {ready ? <Outlet key={year} context={context} />
             : error && !loading ? <button type="button" onClick={() => load()} className="rounded-lg bg-blue-600 px-4 py-2">Erneut laden</button>
               : <div className="rounded-2xl border border-gray-700 bg-gray-800 p-12 text-center text-gray-400">Managementbereich wird geladen …</div>}
+          </>}
         </div>
       </div>
     </main>
