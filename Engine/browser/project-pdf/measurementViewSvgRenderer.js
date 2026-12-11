@@ -90,7 +90,8 @@ export function createMeasurementViewSvg({
     objects = [],
     planPage,
     dxf,
-    measurementLabelOffsetY = -30
+    measurementLabelOffsetY = -30,
+    drawPlaceholder = true
 } = {}) {
     const planSource = planPage?.dataUrl || planPage?.url || "";
     const dxfShapes = dxf?.shapes ?? [];
@@ -99,7 +100,7 @@ export function createMeasurementViewSvg({
         : "";
     const reference = dxfShapes.length
         ? dxfShapes.map(shape => renderDxfShape(shape, view?.dxfTransform)).join("")
-        : !planSource
+        : !planSource && drawPlaceholder
             ? FALLBACK_SEGMENTS.map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`).join("")
             : "";
     const viewObjects = objects

@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { documentContentKey } from "@EngineBrowser/project-pdf/documentPages.js";
 import { readPlateEdges } from "../plateEdges.js";
 
 
@@ -93,7 +94,9 @@ function drawEdgeSketch(doc, item, x, y, size = 12) {
  */
 export function appendPartsListPDF(doc, processedContent, {
     addPage = false,
-    pageNumberOffset = 0
+    pageNumberOffset = 0,
+    numberPages = true,
+    collectPages = !numberPages
 } = {}) {
 
     if (addPage) {
@@ -194,6 +197,7 @@ processedContent.forEach(item => {
     rows.push({
 
         type: "parent",
+        sourceId: item._generatedId ?? item.id ?? item.PID,
 
         data: [
             item.Objektname || "",
@@ -218,6 +222,7 @@ processedContent.forEach(item => {
         rows.push({
 
             type: "child",
+            sourceId: child._generatedId ?? child.id ?? child.PID,
 
             data: [
                 `    ${child.Objektname || ""}`,
@@ -244,6 +249,10 @@ processedContent.forEach(item => {
  * Tabelle
  * --------------------------------------------------
  */
+
+const pageRows = new Map();
+const firstPageNumber = collectPages ? doc.internal.getCurrentPageInfo().pageNumber : null;
+const rowIds = collectPages ? new Map(rows.map(row => [row.data, [row.sourceId ?? null, row.data[0]]])) : null;
 
 autoTable(doc, {
 
@@ -365,7 +374,7 @@ autoTable(doc, {
 
         // Kantenmaterial
         6: {
-            cellWidth: 49
+            cellWidth: 47
         },
 
         // Kanten-Skizze
@@ -455,6 +464,12 @@ autoTable(doc, {
      */
 
     didDrawCell: function (data) {
+        if (collectPages && data.section === "body" && data.column.index === 0) {
+            const pageNumber = doc.internal.getCurrentPageInfo().pageNumber;
+            const members = pageRows.get(pageNumber) ?? [];
+            members.push(rowIds.get(data.row.raw) ?? data.cell.text);
+            pageRows.set(pageNumber, members);
+        }
 
         if (
             data.section !== "body" ||
@@ -529,6 +544,7 @@ autoTable(doc, {
     },
 
     didDrawPage: function () {
+        if (!numberPages) return;
         const pageNumber = doc.internal.getCurrentPageInfo().pageNumber + pageNumberOffset;
         doc.setFont("helvetica", "normal");
         doc.setFontSize(7);
@@ -539,7 +555,15 @@ autoTable(doc, {
 
     });
 
-
+    if (!collectPages) return [];
+    const occurrences = new Map();
+    return Array.from({ length: doc.getNumberOfPages() - firstPageNumber + 1 }, (_, index) => {
+        const pageNumber = firstPageNumber + index;
+        const key = documentContentKey(pageRows.get(pageNumber) ?? []);
+        const occurrence = (occurrences.get(key) ?? 0) + 1;
+        occurrences.set(key, occurrence);
+        return { id: `parts:items:${key}:${occurrence}`, pageNumber };
+    });
 }
 
 /*

@@ -2,7 +2,7 @@ import prisma from '../../../infrastructure/database/prisma.js';
 import { WRITE_OPTIONS } from './defaults/persistence.defaults.js';
 
 /** Speichert Änderung und Auditnachweis atomar; parallele Konflikte werden nicht überschrieben. */
-export function write(req, action, operation) {
+export function write(req, action, operation, options) {
   return prisma.$transaction(
     /** Führt Änderung und Auditnachweis innerhalb derselben serialisierbaren Transaktion aus. */
     async function persistAndAudit(db) {
@@ -12,5 +12,5 @@ export function write(req, action, operation) {
         entityType: 'Management', entityId: result?.id || null,
       } });
       return result;
-    }, WRITE_OPTIONS);
+    }, { ...WRITE_OPTIONS, ...options });
 }

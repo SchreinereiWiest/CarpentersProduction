@@ -133,4 +133,10 @@ it("übernimmt die PID aus dem Befund und zeigt die begründete Ausnahme nach er
             `Begründung: ${reason}\n${finding.hint}`
         ]]
     }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Aktiv setzen und zur Fertigung freigeben" }));
+    expect(await screen.findByText("Projekt aktiviert und im Management auf Fertigung gesetzt.")).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith(
+        "/api/projects/project-1/preflight/runs/run-updated/release", { reason: "" }
+    );
 });

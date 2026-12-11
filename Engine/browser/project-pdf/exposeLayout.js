@@ -32,7 +32,10 @@ export const EXPOSE_TEMPLATE_IDS = {
   INFO_HORIZONTAL: "info-horizontal",
   MINIMAL: "minimal",
   TITLE: "title",
-  CABINET_STANDARD: "cabinet-standard"
+  CABINET_STANDARD: "cabinet-standard",
+  FULL_BLEED: "full-bleed",
+  CAPTION: "caption",
+  GALLERY: "gallery"
 };
 
 export function normalizeExposeTemplateId(value, fallback = EXPOSE_TEMPLATE_IDS.INFO) {
@@ -42,6 +45,25 @@ export function normalizeExposeTemplateId(value, fallback = EXPOSE_TEMPLATE_IDS.
 
 export function getVisualTemplateLayouts(templateId) {
   const template = normalizeExposeTemplateId(templateId);
+  const image = (x, y, width, height, fit = "cover") => ({ x, y, width, height, fit, zoom: 1, cropX: 50, cropY: 50 });
+  if (template === EXPOSE_TEMPLATE_IDS.FULL_BLEED) {
+    return { image: image(0, 0, 297, 210) };
+  }
+  if (template === EXPOSE_TEMPLATE_IDS.CAPTION) {
+    return {
+      image: image(12, 12, 273, 154),
+      title: { x: 12, y: 170, width: 273, height: 8 },
+      body: { x: 12, y: 181, width: 273, height: 13 }
+    };
+  }
+  if (template === EXPOSE_TEMPLATE_IDS.GALLERY) {
+    return {
+      image: image(12, 33, 134, 133),
+      image2: image(151, 33, 134, 133),
+      title: { x: 12, y: 170, width: 273, height: 8 },
+      body: { x: 12, y: 181, width: 273, height: 13 }
+    };
+  }
   if (template === EXPOSE_TEMPLATE_IDS.MINIMAL) {
     return {
       image: { x: 12, y: 32, width: 273, height: 132, cropX: 50, cropY: 50, zoom: 1 },
@@ -59,7 +81,7 @@ export function getVisualTemplateLayouts(templateId) {
   return VISUAL_BLOCK_LAYOUTS;
 }
 
-export function getCabinetImageLayouts(templateId, count = 2) {
+export function getCabinetCardLayouts(templateId, count = 2) {
   const template = normalizeExposeTemplateId(templateId, EXPOSE_TEMPLATE_IDS.CABINET_STANDARD);
   const area = template === EXPOSE_TEMPLATE_IDS.INFO
     ? { x: 12, y: 36, width: 205, height: 159 }
@@ -67,13 +89,25 @@ export function getCabinetImageLayouts(templateId, count = 2) {
       ? { x: 12, y: 36, width: 273, height: 103 }
       : { x: 12, y: 36, width: 273, height: 159 };
   const gap = 3;
-  const cardWidth = (area.width - gap) / 2;
-  return Array.from({ length: Math.min(2, Math.max(0, count)) }, (_, index) => ({
-    x: area.x + index * (cardWidth + gap) + 4,
-    y: area.y + 20,
-    width: 58,
-    height: Math.max(12, area.height - 26)
-  }));
+  const columns = count === 1 ? 1 : 2;
+  const rows = Math.ceil(count / columns);
+  const width = (area.width - (columns - 1) * gap) / columns;
+  const height = (area.height - (rows - 1) * gap) / rows;
+  return Array.from({ length: count }, (_, index) => {
+    const x = area.x + (index % columns) * (width + gap);
+    const y = area.y + Math.floor(index / columns) * (height + gap);
+    const header = rows === 1 ? 15 : 10;
+    const drawingWidth = count === 2 ? Math.min(58, width * 0.6) : width * 0.53;
+    return {
+      x, y, width, height, header,
+      drawing: { x: x + 4, y: y + header + 5, width: drawingWidth, height: height - header - 11 },
+      details: { x: x + drawingWidth + 9, y: y + header + 5, width: width - drawingWidth - 14, height: height - header - 10 }
+    };
+  });
+}
+
+export function getCabinetImageLayouts(templateId, count = 2) {
+  return getCabinetCardLayouts(templateId, count).map(card => card.drawing);
 }
 
 const finite = (value, fallback) => {
@@ -121,4 +155,52 @@ export function getExposeCoverText(expose, key, fallback = "") {
   }
   const stored = expose?.cover?.[key];
   return stored == null || stored === "" ? String(fallback ?? "") : String(stored);
+}
+
+export const getDocumentImagePlacement = ({
+    sourceWidth,
+    sourceHeight,
+    targetWidth,
+    targetHeight,
+    fit = "contain",
+    zoom = 1,
+    cropX = 50,
+    cropY = 50
+}) => {
+    const safeSourceWidth = Math.max(1, Number(sourceWidth) || 1);
+    const safeSourceHeight = Math.max(1, Number(sourceHeight) || 1);
+    const safeTargetWidth = Math.max(1, Number(targetWidth) || 1);
+    const safeTargetHeight = Math.max(1, Number(targetHeight) || 1);
+    const scale = (fit === "cover" ? Math.max : Math.min)(
+        safeTargetWidth / safeSourceWidth,
+        safeTargetHeight / safeSourceHeight
+    );
+    const drawWidth = safeSourceWidth * scale * Math.max(1, Number(zoom) || 1);
+    const drawHeight = safeSourceHeight * scale * Math.max(1, Number(zoom) || 1);
+    const positionX = Math.max(0, Math.min(100, Number(cropX) || 0)) / 100;
+    const positionY = Math.max(0, Math.min(100, Number(cropY) || 0)) / 100;
+    return {
+        x: drawWidth <= safeTargetWidth
+            ? (safeTargetWidth - drawWidth) / 2
+            : -(drawWidth - safeTargetWidth) * positionX,
+        y: drawHeight <= safeTargetHeight
+            ? (safeTargetHeight - drawHeight) / 2
+            : -(drawHeight - safeTargetHeight) * positionY,
+        width: drawWidth,
+        height: drawHeight
+    };
+};
+
+
+export function getExposeTemplates(page) {
+  if (!page || ["parts", "nesting", "data", "contents"].includes(page.kind)) return [];
+  return [
+    ["info", "Info · vertikal"],
+    ["info-horizontal", "Info · horizontal"],
+    ["minimal", "Minimal · Weiß"],
+    ...(page.kind === "cabinet" ? [["cabinet-standard", "Korpus · Standard"]] : []),
+    ...(["manual", "cover"].includes(page.kind) ? [["title", "Titel"]] : []),
+    ...(page.visualKind === "image" ? [["full-bleed", "Vollbild"], ["caption", "Bild mit Unterschrift"]] : []),
+    ...(page.visualKind === "image" && (page.galleryAssetId || page.templateId === "gallery") ? [["gallery", "Galerie · 2 Bilder"]] : [])
+  ];
 }

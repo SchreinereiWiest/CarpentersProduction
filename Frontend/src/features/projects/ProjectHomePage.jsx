@@ -7,7 +7,9 @@ import ProjectBar from '../../shared/components/projectBar.jsx';
 import ImageGallery from '../../shared/components/images/imageGalery.jsx';
 import { jsPDF } from "jspdf";
 import { createProjectPDF } from "@EngineBrowser/project-pdf/createProjectPDF.js";
-import { measurementViewSvgDataUrl } from "@EngineBrowser/project-pdf/measurementViewSvgRenderer.js";
+import { isDocumentView, isPerspectivePhoto } from "@EngineBrowser/project-pdf/documentPages.js";
+import { buildMeasurementDocumentAssets } from "./measurement/expose/documentAssets.js";
+import { isProjectImageFile } from "./measurement/views/images/projectImages.js";
 import { appendPartsListPDF } from "./part-list/createPDF.js";
 import { downloadFile } from "../../shared/api/file-api.js";
 import { getProjectFile } from "../../shared/cache/project-cache.js";
@@ -97,92 +99,72 @@ fetchProject();
         loadCompanySettings().catch(() => DEFAULT_COMPANY_SETTINGS)
       ]);
 
-      const imageFiles = (project.files ?? []).filter(file => (
-            file.category !== "production-attachment" &&
-            file.category !== "measurement-image" &&
-            file.mimeType?.startsWith("image/")
-      ));
-      const images = (await Promise.all(imageFiles.map(async (file, index) => {
+      const imageFiles = (project.files ?? []).filter(isProjectImageFile);
+      const customImageAssets = await Promise.all(imageFiles.map(async file => {
         try {
-          return {
-            id: file.id,
-            label: `Perspektive ${index + 1}`,
-            name: file.fileName,
-            blob: await getS3FileBlob({ ...file, projectId })
-          };
+          return { ...file, blob: await getS3FileBlob({ ...file, projectId }) };
         } catch (error) {
-          console.warn(`${file.fileName} konnte fuer die Projekt-PDF nicht geladen werden`, error);
-          return null;
+          console.warn(`${file.fileName} konnte für die Projekt-PDF nicht geladen werden`, error);
+          return file;
         }
-      }))).filter(Boolean);
+      }));
+      const images = customImageAssets.filter(isPerspectivePhoto);
 
       const pdfPageCache = new Map();
-      const viewAssets = (await Promise.all((aufmas?.views ?? [])
-        .filter(view => !["three", "images", "expose"].includes(view.type))
-        .map(async (view, index) => {
-          try {
-            let planPage = null;
-            const fileId = view.planFileId || view.imageFileId;
-            const file = fileId
-              ? (project.files ?? []).find(candidate => candidate.id === fileId)
-              : null;
-            if (file) {
+      const drawings = (aufmas?.views ?? []).filter(isDocumentView);
+      const sources = await Promise.all(drawings.map(async view => {
+        let planPage = null;
+        let dxf = null;
+        try {
+          const fileId = view.planFileId || view.imageFileId;
+          const file = (project.files ?? []).find(candidate => candidate.id === fileId);
+          if (file) {
+            if (isProjectImageFile(file)) {
               const blob = await getS3FileBlob({ ...file, projectId });
-              if (file.mimeType?.startsWith("image/") || view.imageFileId) {
-                planPage = { dataUrl: await blobToDataUrl(blob) };
-              } else {
-                if (!pdfPageCache.has(file.id)) {
-                  pdfPageCache.set(file.id, await renderPdfPages(blob));
-                }
-                const pages = pdfPageCache.get(file.id);
-                planPage = pages.find(item => item.pageNumber === (view.pageNumber || 1)) ?? null;
+              planPage = { dataUrl: await blobToDataUrl(blob) };
+            } else {
+              if (!pdfPageCache.has(file.id)) {
+                pdfPageCache.set(file.id, getS3FileBlob({ ...file, projectId }).then(renderPdfPages));
               }
+              const pages = await pdfPageCache.get(file.id);
+              planPage = pages.find(item => item.pageNumber === (view.pageNumber || 1)) ?? null;
             }
-            let dxf = null;
-            const dxfFile = view.dxfFileId
-              ? (project.files ?? []).find(candidate => candidate.id === view.dxfFileId)
-              : null;
-            if (dxfFile) {
-              dxf = parseDxf(await (await getS3FileBlob({ ...dxfFile, projectId })).text());
-            }
-            return {
-              id: view.id,
-              label: view.type === "floor" ? "Grundriss" : `Ansicht ${index + 1}`,
-              name: view.label,
-              dataUrl: measurementViewSvgDataUrl({
-                view,
-                objects: aufmas?.objects ?? [],
-                planPage,
-                dxf,
-                measurementLabelOffsetY:
-                  printCompanySettings.userInterface?.measurementLabelOffsetY ?? -30
-              }),
-              width: 1000,
-              height: 650,
-              format: "SVG"
-            };
-          } catch (error) {
-            console.warn(`${view.label || "Aufmaßansicht"} konnte fuer die Projekt-PDF nicht geladen werden`, error);
-            return null;
           }
-        }))).filter(Boolean);
+        } catch (error) {
+          console.warn(`${view.label || "Aufmaßansicht"} konnte für die Projekt-PDF nicht geladen werden`, error);
+        }
+        try {
+          const dxfFile = (project.files ?? []).find(candidate => candidate.id === view.dxfFileId);
+          if (dxfFile) dxf = parseDxf(await (await getS3FileBlob({ ...dxfFile, projectId })).text());
+        } catch (error) {
+          console.warn(`${view.label || "DXF-Ansicht"} konnte für die Projekt-PDF nicht geladen werden`, error);
+        }
+        return { id: view.id, planPage, dxf };
+      }));
+      const viewAssets = buildMeasurementDocumentAssets({
+        views: drawings, objects: aufmas?.objects ?? [],
+        planPages: Object.fromEntries(sources.map(source => [source.id, source.planPage])),
+        dxfLayers: Object.fromEntries(sources.map(source => [source.id, source.dxf])),
+        labelOffset: printCompanySettings.userInterface?.measurementLabelOffsetY ?? -30
+      });
 
-      await createProjectPDF({
+      const result = await createProjectPDF({
         createDocument: () => new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" }),
         project,
         customer,
         images,
-        customImageAssets: images,
+        customImageAssets,
         viewAssets,
         cabinets: Array.isArray(cabinets) ? cabinets : [],
         partsList: Array.isArray(partsList) ? partsList : [],
         nesting: Array.isArray(nesting) ? nesting : [],
         materials: materialResponse.data?.materials ?? [],
         cncConfig: cncSettings?.cncDefault ?? cncSettings ?? undefined,
-        expose: aufmas?.expose,
+        expose: aufmas?.exposes?.default ?? aufmas?.expose,
         companySettings: printCompanySettings,
         appendPartsList: appendPartsListPDF
       });
+      if (result.warnings.length) setPdfError(result.warnings.join(" "));
     } catch (error) {
       console.error("Projekt-PDF konnte nicht erstellt werden", error);
       setPdfError("Die Projekt-PDF konnte nicht erstellt werden.");

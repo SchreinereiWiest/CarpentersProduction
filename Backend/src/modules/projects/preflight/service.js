@@ -7,10 +7,12 @@ import { publishFileChange } from "../../files/file-change-events.service.js";
 import { collectUnusedProjectObjects, lockProjectFiles, rememberDeletedFileVersion } from "../project-file-versions.js";
 import { projectAccessWhere } from "../../../middleware/resourceAuthorization.middleware.js";
 import { PROJECT_DOCUMENTS } from "../../../../../Engine/src/contracts/project/project-documents.js";
+import { PREFLIGHT_CONFIRMATION_REQUIRED } from "../../../../../Engine/src/contracts/project/preflight-workflow.js";
 import { getCncConfig } from "../../../../../Engine/src/cabinet/cnc/compiler/cncHelpers.js";
 import { PREFLIGHT_ENGINE_VERSION, runPreflight } from "./engine.js";
 import { normalizeProfile, preflightError, withCatalogThickness } from "./profile.js";
 import { suggestProfile } from "./profile-suggestion.js";
+import { activateProject, COMPLETED_STAGE, PRODUCTION_STAGE, updateProjectStage } from "../project.logic.js";
 import { classifyPreflight, revisionHash } from "./revision.js";
 
 const projectFields = {
@@ -93,11 +95,31 @@ async function currentState(db, projectId, inputs) {
   return { status: classifyPreflight(run, revision(inputs, materials), PREFLIGHT_ENGINE_VERSION, true), run };
 }
 
-export async function assertProductionRelease(db, projectId) {
-  const inputs = await projectInputs(db, projectId);
-  if ((await currentState(db, projectId, inputs)).status !== "released") {
-    throw preflightError("Für diesen Projektstand ist eine Freigabe im Reiter „Prüfprotokoll“ erforderlich.", 409, "PREFLIGHT_REQUIRED");
-  }
+export async function requirePreflightConfirmation(db, projectId) {
+  const { status } = await currentState(db, projectId, await projectInputs(db, projectId));
+  if (status === "review" || status === "released") return;
+
+  const message = {
+    failed: "Die aktuelle Projektprüfung enthält sperrende Befunde.",
+    stale: "Seit der letzten Prüfung wurde der Projektstand geändert. Eine aktuelle Prüfung fehlt."
+  }[status] ?? "Für diesen Projektstand wurde noch keine Prüfung abgeschlossen.";
+  throw preflightError(message, 409, PREFLIGHT_CONFIRMATION_REQUIRED);
+}
+
+export async function keepLatestPreflightRun(db, projectId, latestId) {
+  const id = latestId ?? (await db.projectPreflightRun.findFirst({
+    where: { projectId }, orderBy: runOrder, select: { id: true }
+  }))?.id;
+  if (!id) return;
+
+  // Deleting the runs cascades to their file references. Shared project and
+  // snapshot objects remain linked and are kept by the storage collector.
+  const older = { projectId, id: { not: id } };
+  const references = await db.projectPreflightFile.findMany({
+    where: { run: older }, select: { storageObjectId: true }
+  });
+  await db.projectPreflightRun.deleteMany({ where: older });
+  await collectUnusedProjectObjects(db, [...new Set(references.map(file => file.storageObjectId))]);
 }
 
 export function getApprovedProductionDocuments(projectId, user) {
@@ -206,6 +228,10 @@ export function createPreflightRun(projectId, user) {
         runId: run.id, fileId: file.id, storageObjectId: file.storageObjectId, lastFileVersion: file.serverVersion, metadata: immutableJson(pick(file, fileFields))
       })) });
     }
+    const completed = await db.managementProjectStage.findFirst({
+      where: { projectId, stageId: COMPLETED_STAGE }, select: { id: true }
+    });
+    if (inputs.project.status === "archive" || completed) await keepLatestPreflightRun(db, projectId, run.id);
     return run;
   }, transactionOptions);
 }
@@ -231,10 +257,14 @@ export function releasePreflightRun(projectId, user, id, reason) {
       throw preflightError("Warnungen und offene Prüfgrundlagen mit Begründung bestätigen.");
     }
     if (note.length > 2000) throw preflightError("Die Begründung darf höchstens 2000 Zeichen umfassen.");
-    return db.projectPreflightRun.update({
-      where: { id }, data: { acknowledgement: note || null, acknowledgedById: user.id, acknowledgedAt: new Date() },
+    const now = new Date();
+    const run = await db.projectPreflightRun.update({
+      where: { id }, data: { acknowledgement: note || null, acknowledgedById: user.id, acknowledgedAt: now },
       select: runFields
     });
+    await activateProject(db, projectId, now);
+    await updateProjectStage(db, projectId, PRODUCTION_STAGE);
+    return run;
   });
 }
 

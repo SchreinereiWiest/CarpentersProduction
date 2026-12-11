@@ -1,3 +1,4 @@
+import { mockNativeDialog } from "../helpers/native-dialog.js";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,6 +92,39 @@ describe("neuer Management-Arbeitsbereich", () => {
       url: "/api/management/projects/project-1/stage",
       data: expect.objectContaining({ stageId: DEFAULT_COMPANY_SETTINGS.management.workflowStates[1].id })
     })));
+  });
+
+  it("warnt beim Ziehen in Fertigung und erlaubt die Bewegung nach Bestätigung", async () => {
+    mockNativeDialog();
+    workspace.projects[0].status = "inactive";
+    mocks.request.mockImplementation(async ({ data }) => {
+      if (!data.confirmWithoutPreflight) {
+        throw { response: { data: {
+          code: "PREFLIGHT_CONFIRMATION_REQUIRED",
+          message: "Für diesen Projektstand wurde noch keine Prüfung abgeschlossen."
+        } } };
+      }
+      workspace.projects[0].status = "active";
+      workspace.projectStages = [{ projectId: "project-1", stageId: "production" }];
+      return { data: {} };
+    });
+
+    open("/Management/Board");
+    const project = await screen.findByRole("article");
+    const production = screen.getByRole("heading", { name: "Fertigung" }).closest("section");
+    fireEvent.dragStart(project);
+    fireEvent.drop(production);
+
+    const warning = await screen.findByRole("alertdialog", { name: "Hinweis zur Projektprüfung" });
+    expect(within(warning).getByText("Für diesen Projektstand wurde noch keine Prüfung abgeschlossen.")).toBeInTheDocument();
+    expect(within(warning).getByRole("link", { name: "Prüfprotokoll öffnen" })).toHaveAttribute("href", "/Projects/Preflight/project-1");
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(warning).getByRole("button", { name: "Trotzdem in Fertigung setzen" }));
+
+    expect(await within(production).findByRole("link", { name: "Einbauschrank" })).toBeInTheDocument();
+    expect(mocks.request).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: { stageId: "production", position: 0, confirmWithoutPreflight: true }
+    }));
   });
 
   it("legt ein Jahresziel mit konfiguriertem Datentyp an", async () => {

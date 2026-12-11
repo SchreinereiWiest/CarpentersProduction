@@ -53,7 +53,8 @@ const readBlobAsDataUrl = blob => new Promise((resolve, reject) => {
 
 export async function rasterizeSvg(svg, {
     width = 1000,
-    height = 1000
+    height = 1000,
+    monochrome = false
 } = {}) {
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     const objectUrl = URL.createObjectURL(blob);
@@ -67,6 +68,7 @@ export async function rasterizeSvg(svg, {
             throw new Error("SVG konnte nicht gerastert werden.");
         }
 
+        if (monochrome) context.filter = "grayscale(100%)";
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
         return {

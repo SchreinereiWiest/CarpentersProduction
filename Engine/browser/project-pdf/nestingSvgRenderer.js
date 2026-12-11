@@ -89,7 +89,7 @@ export const getNestingPlateEntries = nesting => (nesting ?? []).flatMap((group,
     (group.nestingPlates ?? []).map((plate, plateIndex) => ({ group, groupIndex, plate, plateIndex }))
 ));
 
-const renderPlate = (entry, cell, clipId) => {
+const renderPlate = (entry, cell, clipId, { print = false, monochrome = true } = {}) => {
     const { group, plate, plateIndex } = entry;
     const plateWidth = Math.max(1, finiteNumber(plate.placedWidth ?? plate.width ?? group.settings?.defaultSheet?.width, 1));
     const plateHeight = Math.max(1, finiteNumber(plate.placedHeight ?? plate.height ?? group.settings?.defaultSheet?.height, 1));
@@ -109,7 +109,19 @@ const renderPlate = (entry, cell, clipId) => {
     const parts = [];
     const stripDimensions = [];
 
-    strips.forEach(strip => {
+    const fills = ["#d9e7ef", "#f0e2d3", "#dce9d9"];
+    const partFill = index => !print ? "#f3f4f6"
+        : monochrome ? `url(#${clipId}-pattern-${index % 3})` : fills[index % 3];
+    const partId = part => part.original?.PID ?? part.PID ?? part.id;
+    const partText = (part, x, y, width, height) => {
+        const name = part.original?.Objektname || part.Objektname || "Bauteil";
+        const text = print ? partId(part) ?? name : name === "Bauteil" ? partId(part) ?? name : name;
+        const maxCharacters = Math.max(3, Math.min(24, Math.floor(width * scale / 7)));
+        const fontSize = Math.max(22, Math.min(52, Math.min(width, height) / 5));
+        return `<text x="${x + width / 2}" y="${y + height / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Arial, sans-serif" font-size="${fontSize}" fill="#111827"${print ? ' stroke="#fff" stroke-width="4" paint-order="stroke"' : ""}>${escapeXml(shortText(text, print ? maxCharacters : 22))}</text>`;
+    };
+
+    strips.forEach((strip, stripIndex) => {
         const layout = stripLayout(strip, settings);
         const stripX = finiteNumber(strip.x);
         const stripY = finiteNumber(strip.y);
@@ -118,10 +130,11 @@ const renderPlate = (entry, cell, clipId) => {
         parts.push(`<rect x="${stripX}" y="${stripY}" width="${stripWidth}" height="${stripHeight}" fill="none" stroke="#6b7280" stroke-dasharray="${Math.max(4, 10 / scale)} ${Math.max(3, 7 / scale)}" stroke-width="${Math.max(1, 1.5 / scale)}"/>`);
 
         layout.items.forEach(item => {
-            const label = shortText(item.plate.original?.Objektname || item.plate.Objektname || item.plate.id || "Bauteil", 22);
+            const x = stripX + item.x;
+            const y = stripY + item.y;
             parts.push(
-                `<rect x="${stripX + item.x}" y="${stripY + item.y}" width="${item.width}" height="${item.height}" fill="#f3f4f6" stroke="#111827" stroke-width="${Math.max(0.8, 1.5 / scale)}"/>`,
-                `<text x="${stripX + item.x + item.width / 2}" y="${stripY + item.y + item.height / 2}" text-anchor="middle" dominant-baseline="middle" font-family="Arial, sans-serif" font-size="${Math.max(22, Math.min(52, Math.min(item.width, item.height) / 5))}" fill="#111827">${escapeXml(label)}</text>`
+                `<rect x="${x}" y="${y}" width="${item.width}" height="${item.height}" fill="${partFill(stripIndex)}" stroke="#111827" stroke-width="${Math.max(0.8, 1.5 / scale)}"/>`,
+                partText(item.plate, x, y, item.width, item.height)
             );
         });
 
@@ -145,8 +158,13 @@ const renderPlate = (entry, cell, clipId) => {
     });
 
     if (!strips.length) {
-        (plate.plates ?? []).forEach(part => {
-            parts.push(`<rect x="${finiteNumber(part.x)}" y="${finiteNumber(part.y)}" width="${finiteNumber(part.placedWidth ?? part.width)}" height="${finiteNumber(part.placedHeight ?? part.height)}" fill="#f3f4f6" stroke="#111827" stroke-width="${Math.max(0.8, 1.5 / scale)}"/>`);
+        (plate.plates ?? []).forEach((part, index) => {
+            const x = finiteNumber(part.x);
+            const y = finiteNumber(part.y);
+            const width = finiteNumber(part.placedWidth ?? part.width);
+            const height = finiteNumber(part.placedHeight ?? part.height);
+            parts.push(`<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${partFill(index)}" stroke="#111827" stroke-width="${Math.max(0.8, 1.5 / scale)}"/>`);
+            if (print) parts.push(partText(part, x, y, width, height));
         });
     }
 
@@ -160,7 +178,8 @@ const renderPlate = (entry, cell, clipId) => {
         const y1 = vertical ? cut.start : cut.position;
         const x2 = vertical ? cut.position : cut.start + cut.length;
         const y2 = vertical ? cut.start + cut.length : cut.position;
-        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#000000" stroke-width="${Math.max(2, 4 / scale)}" stroke-dasharray="${Math.max(10, 18 / scale)} ${Math.max(6, 10 / scale)}"/>`;
+        const gap = print && !vertical ? 3 : 10;
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#000000" stroke-width="${Math.max(2, 4 / scale)}" stroke-dasharray="${Math.max(2, (print && !vertical ? 5 : 18) / scale)} ${Math.max(2, gap / scale)}"/>`;
     }).join("");
     const cutLabels = cutPlan.cuts.map(cut => {
         const vertical = cut.direction === "vertical";
@@ -172,11 +191,20 @@ const renderPlate = (entry, cell, clipId) => {
             : originY + cut.position * scale;
         return `<g data-cut-number="${cut.number}" data-position="plate-edge"><circle cx="${centerX}" cy="${centerY}" r="9.5" fill="#ffffff" stroke="#000000" stroke-width="1.5"/><text x="${centerX}" y="${centerY}" text-anchor="middle" dominant-baseline="middle" font-family="Arial, sans-serif" font-size="10" font-weight="700" fill="#000000">${cut.number}</text></g>`;
     }).join("");
-    const material = shortText(group.MID || group.storageMaterialName || settings.defaultSheet?.material || "Material");
+    const material = shortText(group.storageMaterialName || group.MID || settings.defaultSheet?.material || "Material");
     const thickness = group.T != null ? ` · ${finiteNumber(group.T)} mm` : "";
     const label = `${material}${thickness} · Platte ${plateIndex + 1}`;
 
+    const patternUnit = 12 / scale;
+    const patterns = print && monochrome
+        ? `<defs>${["M0 12L12 0", "M0 0L12 12", "M2 0V12 M8 0V12"].map((path, index) =>
+            `<pattern id="${clipId}-pattern-${index}" width="${patternUnit}" height="${patternUnit}" patternUnits="userSpaceOnUse" viewBox="0 0 12 12"><rect width="12" height="12" fill="#fff"/><path d="${path}" stroke="#999" stroke-width="0.8" fill="none"/></pattern>`).join("")}</defs>`
+        : "";
+    const legend = print
+        ? `<text x="${cell.x + cell.width / 2}" y="${cell.y + cell.height + 15}" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#111">${Math.round(plateWidth)} × ${Math.round(plateHeight)} mm · PID: Bauteil · Schraffur: Gruppe · V: lang / H: kurz gestrichelt</text>`
+        : "";
     return [
+        patterns,
         `<text x="${cell.x + cell.width / 2}" y="${cell.y + 23}" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#1f2937">${escapeXml(label)}</text>`,
         `<clipPath id="${clipId}"><rect x="0" y="0" width="${plateWidth}" height="${plateHeight}"/></clipPath>`,
         `<g transform="${transform}" clip-path="url(#${clipId})">`,
@@ -187,11 +215,11 @@ const renderPlate = (entry, cell, clipId) => {
         stripDimensions.join(""),
         `</g>`,
         `<rect x="${originX}" y="${originY}" width="${drawWidth}" height="${drawHeight}" fill="none" stroke="#111827" stroke-width="2"/>`,
-        cutLabels
+        cutLabels, legend
     ].join("");
 };
 
-export function createNestingPlateSvg(entry) {
+export function createNestingPlateSvg(entry, options) {
     if (!entry?.group || !entry?.plate) return null;
     const width = 1200;
     const plateWidth = Math.max(1, finiteNumber(
@@ -203,7 +231,7 @@ export function createNestingPlateSvg(entry) {
         1
     ));
     const height = Math.max(560, Math.min(900, 100 + width * plateHeight / plateWidth));
-    const content = renderPlate(entry, { x: 20, y: 20, width: width - 40, height: height - 40 }, "nesting-single-clip");
+    const content = renderPlate(entry, { x: 20, y: 20, width: width - 40, height: height - 40 }, "nesting-single-clip", options);
     return {
         svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="#ffffff"/>${content}</svg>`,
         width,

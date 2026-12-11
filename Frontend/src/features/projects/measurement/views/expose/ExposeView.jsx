@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import QRCode from "qrcode";
 import {
@@ -7,30 +7,35 @@ import {
   EXPOSE_LANDSCAPE_WIDTH,
   getExposeCoverText,
   getExposeBlockLayout,
+  getCabinetCardLayouts,
   getCabinetImageLayouts,
-  getVisualTemplateLayouts,
-  normalizeExposeTemplateId
+  getDocumentImagePlacement,
+  getExposeTemplates,
+  getVisualTemplateLayouts
 } from "@EngineBrowser/project-pdf/exposeLayout.js";
 import {
-  createCabinetSvg,
-  getCabinetFunctionLines,
-  getCabinetInformation
+  createCabinetDocumentSvg,
+  getCabinetDocumentDetails
 } from "@EngineBrowser/project-pdf/cabinetSvgRenderer.js";
 import {
-  createCncProgramSvg,
-  getCncPrograms
+  createCncProgramSvg
 } from "@EngineBrowser/project-pdf/cncProgramSvgRenderer.js";
-import {
-  createNestingPlateSvg,
-  getNestingPlateEntries
-} from "@EngineBrowser/project-pdf/nestingSvgRenderer.js";
-import { paginateNestingCuts } from "@Engine/nesting/cutPlan.js";
-import { measurementViewSvgDataUrl } from "@EngineBrowser/project-pdf/measurementViewSvgRenderer.js";
+import { DATA_BLOCK_TYPES, getDocumentBlocks, isDocumentDataBlock, isDocumentTextBlock, resolveDocumentBlock } from "@EngineBrowser/project-pdf/documentBlocks.js";
+import { DOCUMENT_STATUSES, getDocumentFooterLabels, getDocumentMetadata, getProjectDocumentUrl } from "@EngineBrowser/project-pdf/documentMetadata.js";
+import { EXPOSE_PROFILES } from "@EngineBrowser/project-pdf/exposeProfiles.js";
+import { DOCUMENT_CHAPTERS, buildDocumentPages, isPerspectivePhoto } from "@EngineBrowser/project-pdf/documentPages.js";
+import { getNestingDocumentLayout, NESTING_DOCUMENT_STYLES } from "@EngineBrowser/project-pdf/nestingDocumentLayout.js";
+import { buildMeasurementDocumentAssets } from "../../expose/documentAssets.js";
+import DocumentPrintDialog from "./DocumentPrintDialog.jsx";
+import DocumentPageList from "./DocumentPageList.jsx";
 import AufmasIcon from "../../components/common/AufmasIcon.jsx";
 import {
   formatExposeDate,
   normalizeExpose
 } from "../../expose/exposeDefaults.js";
+
+const DocumentSources = createContext({});
+const DocumentMetadata = createContext(null);
 
 const PAGE_WIDTH = EXPOSE_LANDSCAPE_WIDTH;
 const PAGE_HEIGHT = EXPOSE_LANDSCAPE_HEIGHT;
@@ -59,13 +64,6 @@ const VISUAL_TEXT_FONT_SIZES = { title: 12.5, body: 7.4 };
 const fontSizeInCqw = (fontSize, pageWidth) =>
   `${(clamp(Number(fontSize) || 9, 5, 36) * 0.3528 / pageWidth) * 100}cqw`;
 
-const projectPhotos = (photos) =>
-  photos.filter(
-    (photo) =>
-      photo.category !== "production-attachment" &&
-      photo.category !== "measurement-image"
-  );
-
 const customBlocksForPage = (expose, pageId) =>
   Array.isArray(expose.customBlocks?.[pageId])
     ? expose.customBlocks[pageId]
@@ -73,9 +71,12 @@ const customBlocksForPage = (expose, pageId) =>
 
 const customBlockLabel = (type) => ({
   text: "Textfeld",
+  note: "Technische Notiz",
+  ...DATA_BLOCK_TYPES,
   image: "Projektbild",
   logo: "Unternehmenslogo",
-  qr: "Projekt-QR-Code"
+  qr: "Projekt-QR-Code",
+  "project-qr": "QR zur Projektseite"
 }[type] ?? "Objekt");
 
 const cachedExposePages = (key, dependencies, create) => {
@@ -112,18 +113,20 @@ function CustomBlocks({
   onTextChange,
   onGuidesChange
 }) {
-  const customBlocks = customBlocksForPage(expose, page.id);
+  const sources = useContext(DocumentSources);
+  const customBlocks = getDocumentBlocks(expose, page);
   const allLayouts = [
     ...baseLayouts,
     ...customBlocks.map((block) => ({ id: block.id, ...block.layout }))
   ];
 
   return customBlocks.map((block) => {
+    const generated = page.defaultBlocks?.includes(block);
     const definition = {
       id: block.id,
       label: customBlockLabel(block.type),
       type: block.type === "logo" ? "logo" : block.type,
-      defaultFontSize: block.type === "text" ? 9 : undefined,
+      defaultFontSize: isDocumentTextBlock(block) ? 9 : undefined,
       custom: true
     };
     const source = block.type === "logo"
@@ -132,7 +135,17 @@ function CustomBlocks({
         ? block.qrDataUrl
         : photos.find((photo) => String(photo.id) === String(block.imageId))?.url;
     let content;
-    if (block.type === "text") {
+    if (isDocumentDataBlock(block)) {
+      const data = resolveDocumentBlock(block, sources);
+      content = (
+        <div className="relative h-full overflow-hidden whitespace-pre-wrap bg-white leading-[1.35] text-[#24333b]"
+          style={{ fontSize: fontSizeInCqw(block.layout.fontSize ?? 9, page.width) }}>
+          {data.image
+            ? <DocumentImage source={data.image.dataUrl} layout={block.layout} />
+            : <>{[data.label, ...(data.lines ?? [data.warning])].join("\n")}</>}
+        </div>
+      );
+    } else if (isDocumentTextBlock(block)) {
       content = editable && !readOnly ? (
         <textarea
           data-expose-field
@@ -140,27 +153,14 @@ function CustomBlocks({
           onChange={(event) => onTextChange(block.id, event.target.value)}
           className="h-full w-full resize-none overflow-hidden bg-transparent p-0 leading-[1.35] text-[#24333b] outline-none"
           style={{ fontSize: fontSizeInCqw(block.layout.fontSize ?? 9, page.width) }}
-          aria-label="Textfeld"
+          aria-label={definition.label}
         />
       ) : (
         <div className="h-full whitespace-pre-wrap leading-[1.35] text-[#24333b]" style={{ fontSize: fontSizeInCqw(block.layout.fontSize ?? 9, page.width) }}>{block.text}</div>
       );
     } else if (source) {
-      content = (
-        <div className="h-full w-full overflow-hidden bg-white">
-          <img
-            src={source}
-            alt=""
-            draggable="false"
-            className="h-full w-full select-none object-contain"
-            style={block.type === "qr" ? undefined : {
-              objectPosition: `${block.layout.cropX ?? 50}% ${block.layout.cropY ?? 50}%`,
-              transform: `scale(${block.layout.zoom ?? 1})`,
-              transformOrigin: `${block.layout.cropX ?? 50}% ${block.layout.cropY ?? 50}%`
-            }}
-          />
-        </div>
-      );
+      content = <DocumentImage source={source} layout={block.type === "image" ? block.layout : {}}
+        placeholder={<div className="text-center text-[0.8cqw] text-[#71848f]">Bild nicht verfügbar</div>} />;
     } else {
       content = (
         <div className="flex h-full items-center justify-center rounded border border-dashed border-[#91a0a8] bg-white text-center text-[0.75cqw] font-semibold text-[#71848f]">
@@ -177,7 +177,7 @@ function CustomBlocks({
         layout={block.layout}
         allLayouts={allLayouts}
         selected={editable && selectedBlockId === block.id}
-        readOnly={!editable || readOnly}
+        readOnly={generated || !editable || readOnly}
         snapTolerance={snapTolerance}
         pageRef={pageRef}
         onSelect={setSelectedBlockId}
@@ -243,7 +243,7 @@ function useBlockDrawing({ page, pageRef, insertTool, snapTolerance, onCreate })
     event.stopPropagation();
     const defaults = insertTool === "text"
       ? { width: 70, height: 24 }
-      : insertTool === "qr"
+      : ["qr", "project-qr"].includes(insertTool)
         ? { width: 36, height: 36 }
       : insertTool === "logo"
         ? { width: 55, height: 28 }
@@ -299,211 +299,6 @@ function DrawingDraft({ page, draft }) {
       }}
     />
   );
-}
-
-function createExposePages({
-  expose,
-  project,
-  photos,
-  views,
-  pdfPages,
-  objects,
-  dxfLayers,
-  cabinets,
-  partsList,
-  partsListPdfPages,
-  nesting,
-  measurementLabelOffsetY
-}) {
-  const pages = [
-    {
-      id: "cover",
-      kind: "cover",
-      label: "Titelseite",
-      width: PAGE_WIDTH,
-      height: PAGE_HEIGHT,
-      optional: false
-    }
-  ];
-
-  if (expose.sections.perspectives !== false) {
-    const legacySelection = expose.selectedImageIds.length
-      ? new Set(expose.selectedImageIds)
-      : null;
-    projectPhotos(photos).forEach((photo, index) => {
-      const defaultTitle = `Perspektive ${index + 1}`;
-      const customTitle = expose.assetText[photo.id]?.title;
-      pages.push({
-        id: `image:${photo.id}`,
-        assetId: String(photo.id),
-        kind: "visual",
-        visualKind: "image",
-        label: String(customTitle ?? "").trim() || defaultTitle,
-        defaultTitle,
-        source: photo.url,
-        defaultEnabled: !legacySelection || legacySelection.has(String(photo.id)),
-        optional: true,
-        width: PAGE_WIDTH,
-        height: PAGE_HEIGHT,
-        section: "01 / PROJEKTEXPOSÉ",
-        heading: expose.text.perspectivesHeading,
-        fallbackBody: expose.text.perspectivesBody
-      });
-    });
-  }
-
-  if (expose.sections.measurement !== false) {
-    const legacySelection = expose.selectedViewIds.length
-      ? new Set(expose.selectedViewIds)
-      : null;
-    views
-      .filter((view) => !["three", "images", "expose"].includes(view.type))
-      .forEach((view, index) => {
-        const defaultLabel = view.type === "floor" ? "Grundriss" : `Ansicht ${index + 1}`;
-        const customTitle = expose.assetText[view.id]?.title;
-        const photo = view.imageFileId
-          ? photos.find((item) => item.id === view.imageFileId)
-          : null;
-        const plan = view.planFileId
-          ? pdfPages[`${view.planFileId}:${view.pageNumber || 1}`]
-          : null;
-        const source = measurementViewSvgDataUrl({
-          view,
-          objects,
-          planPage: plan ?? (photo?.url ? { url: photo.url } : null),
-          dxf: dxfLayers[view.id],
-          measurementLabelOffsetY
-        });
-        pages.push({
-          id: `view:${view.id}`,
-          assetId: String(view.id),
-          kind: "visual",
-          visualKind: "view",
-          label: String(customTitle ?? "").trim() || defaultLabel,
-          defaultTitle: defaultLabel,
-          source,
-          placeholderIcon: view.type === "floor" ? "floor" : "side",
-          defaultEnabled: !legacySelection || legacySelection.has(String(view.id)),
-          optional: true,
-          width: PAGE_WIDTH,
-          height: PAGE_HEIGHT,
-          section: "02 / AUFMASS & PLANUNG",
-          heading: expose.text.measurementHeading,
-          fallbackBody: expose.text.measurementBody
-        });
-      });
-  }
-
-  if (expose.sections.cabinets !== false) {
-    for (let index = 0; index < cabinets.length; index += 2) {
-      pages.push({
-        id: `cabinet:${index / 2}`,
-        kind: "cabinet",
-        label: `Korpusblätter ${index + 1}–${Math.min(index + 2, cabinets.length)}`,
-        width: PAGE_WIDTH,
-        height: PAGE_HEIGHT,
-        cabinets: cabinets.slice(index, index + 2),
-        section: "03 / EINZELBAUTEILE"
-      });
-    }
-  }
-
-  if (expose.sections.partsList !== false) {
-    (partsListPdfPages ?? []).forEach((pdfPage, index) => {
-      pages.push({
-        id: `parts:${index}`,
-        kind: "parts",
-        label: `Teileliste ${index + 1}`,
-        width: 210,
-        height: 297,
-        source: pdfPage.dataUrl,
-        section: "04 / FERTIGUNGSSTÜCKLISTE"
-      });
-    });
-  }
-
-  if (expose.sections.cnc !== false) {
-    const programs = getCncPrograms(partsList);
-    const programsPerPage = expose.cncProgramsPerPage;
-    for (let index = 0; index < programs.length; index += programsPerPage) {
-      const pageIndex = index / programsPerPage;
-      pages.push({
-        id: `cnc:${pageIndex}`,
-        kind: "cnc",
-        label: `CNC-Programme ${index + 1}–${Math.min(index + programsPerPage, programs.length)}`,
-        width: PAGE_WIDTH,
-        height: PAGE_HEIGHT,
-        section: "05 / CNC-PROGRAMME",
-        programs: programs.slice(index, index + programsPerPage),
-        programsPerPage
-      });
-    }
-  }
-
-  if (expose.sections.nesting !== false) {
-    getNestingPlateEntries(nesting).forEach((entry) => {
-      const result = createNestingPlateSvg(entry);
-      if (!result) return;
-      const cutPages = paginateNestingCuts(result.plan.cuts);
-      cutPages.forEach((cutPage) => {
-        pages.push({
-          id: `nesting:${entry.groupIndex}:${entry.plateIndex}:${cutPage.pageIndex}`,
-          kind: "nesting",
-          label: `${result.plan.material} · Platte ${result.plan.plateNumber}${cutPage.pageCount > 1 ? ` · Folge ${cutPage.pageIndex + 1}/${cutPage.pageCount}` : ""}`,
-          width: PAGE_WIDTH,
-          height: PAGE_HEIGHT,
-          section: "06 / ZUSCHNITT & NESTING",
-          nestingSvg: svgDataUrl(result.svg),
-          plan: result.plan,
-          cutPage
-        });
-      });
-    });
-  }
-
-  if (pages.length === 1 && !project) return [];
-  const orderedPages = [];
-  const inserted = new Set();
-  const manualPages = expose.manualPages.map((manual, index) => ({
-    id: String(manual.id ?? `manual:${index}`),
-    kind: "manual",
-    label: manual.label || `Eigene Seite ${index + 1}`,
-    width: manual.orientation === "portrait" ? PAGE_HEIGHT : PAGE_WIDTH,
-    height: manual.orientation === "portrait" ? PAGE_WIDTH : PAGE_HEIGHT,
-    manual,
-    templateId: normalizeExposeTemplateId(expose.pageTemplates?.[manual.id] ?? manual.templateId, "title")
-  }));
-  const appendAfter = (pageId) => {
-    manualPages.filter((page) => page.manual.afterPageId === pageId && !inserted.has(page.id)).forEach((page) => {
-      inserted.add(page.id);
-      orderedPages.push(page);
-      appendAfter(page.id);
-    });
-  };
-  pages.forEach((page) => {
-    const fallbackTemplate = page.kind === "cover"
-      ? "title"
-      : page.kind === "cabinet"
-        ? "cabinet-standard"
-        : "info";
-    orderedPages.push({
-      ...page,
-      templateId: ["parts", "nesting"].includes(page.kind)
-        ? null
-        : normalizeExposeTemplateId(expose.pageTemplates?.[page.id], fallbackTemplate)
-    });
-    appendAfter(page.id);
-  });
-  manualPages.filter((page) => !inserted.has(page.id)).forEach((page) => orderedPages.push(page));
-  const pageById = new Map(orderedPages.map((page) => [page.id, page]));
-  const sortedPages = [];
-  expose.pageOrder.forEach((pageId) => {
-    const page = pageById.get(pageId);
-    if (!page) return;
-    sortedPages.push(page);
-    pageById.delete(pageId);
-  });
-  return [...sortedPages, ...pageById.values()];
 }
 
 function findSnapDelta(anchors, targets, tolerance) {
@@ -690,11 +485,13 @@ function EditableBlock({
 }
 
 function PageFooter({ projectTitle, pageNumber }) {
+  const metadata = useContext(DocumentMetadata);
+  const [left, middle] = getDocumentFooterLabels(metadata);
   return (
-    <div className="absolute bottom-[2.2%] left-[4%] right-[4%] flex border-t border-[#d6d0c6] pt-[1%] text-[0.7cqw] uppercase tracking-[0.12em] text-[#6b7377]">
-      <span>Projektunterlagen</span>
-      <span className="mx-auto">{projectTitle}</span>
-      <span>{String(pageNumber).padStart(2, "0")}</span>
+    <div className="absolute bottom-[2.2%] left-[4%] right-[4%] flex items-center justify-between gap-[2%] border-t border-[#d6d0c6] pt-[1%] text-[0.7cqw] text-[#6b7377]">
+      <span className="max-w-[44%] truncate">{left}</span>
+      <span className="max-w-[40%] truncate">{middle || projectTitle}</span>
+      <span>{pageNumber == null ? "" : String(pageNumber).padStart(2, "0")}</span>
     </div>
   );
 }
@@ -726,8 +523,9 @@ function CoverPage({
     snapTolerance,
     onCreate: onCreateCustomBlock
   });
+  const metadata = useContext(DocumentMetadata);
   const fallbackProjectTitle = project?.title || project?.name || "Projekt";
-  const projectTitle = getExposeCoverText(expose, "title", fallbackProjectTitle);
+  const projectTitle = expose.documentMetadata?.title?.trim() || getExposeCoverText(expose, "title", fallbackProjectTitle);
   const customerName = [project?.customer?.firstName, project?.customer?.lastName]
     .filter(Boolean)
     .join(" ");
@@ -736,14 +534,14 @@ function CoverPage({
     { id: "eyebrow", label: "Dokumenttyp", type: "text", text: getExposeCoverText(expose, "eyebrow", "PROJEKTMAPPE") },
     { id: "leftTitle", label: "Projekttitel links", type: "text", text: projectTitle },
     { id: "subtitle", label: "Unterzeile", type: "text", text: getExposeCoverText(expose, "subtitle", "Entwurf, Aufmaß und Fertigungsunterlagen") },
-    { id: "status", label: "Status", type: "text", text: getExposeCoverText(expose, "status", "ENTWURF") },
+    { id: "status", label: "Status", type: "generated", text: metadata.status.toUpperCase() },
     { id: "rightTitle", label: "Projekttitel", type: "text", text: projectTitle },
     { id: "customer", label: "Kunde", type: "generated", text: customerName },
     {
       id: "description",
       label: "Projektbeschreibung",
       type: "text",
-      text: getExposeCoverText(expose, "description", project?.description || "Projektbeschreibung ergänzen …")
+      text: getExposeCoverText(expose, "description", expose.profileId === "customer" ? "" : project?.description || "Projektbeschreibung ergänzen …")
     },
     { id: "meta", label: "Projektdaten", type: "generated" }
   ];
@@ -763,8 +561,8 @@ function CoverPage({
     if (block.id === "meta") {
       return (
         <div className="flex h-full items-center justify-between border-t border-[#d6d0c6] text-[0.72cqw] uppercase tracking-[0.12em] text-[#6c7376]">
-          <span>Datenstand {formatExposeDate(expose.cover.dataDate)}</span>
-          <span>{expose.cover.projectNumber || "Projektmappe"}</span>
+          <span>Erstellt {metadata.created}{expose.cover.dataDate ? ` · Datenstand ${formatExposeDate(expose.cover.dataDate)}` : ""}</span>
+          <span>{metadata.projectNumber || metadata.type}</span>
         </div>
       );
     }
@@ -851,6 +649,42 @@ function CoverPage({
   );
 }
 
+function DocumentImage({ source, layout, placeholder }) {
+  const [dimensions, setDimensions] = useState(null);
+  if (!source || (dimensions?.source === source && dimensions.failed)) return placeholder;
+  const placement = dimensions?.source === source && layout.width && layout.height ? getDocumentImagePlacement({
+    ...dimensions, targetWidth: layout.width, targetHeight: layout.height,
+    fit: layout.fit, zoom: layout.zoom, cropX: layout.cropX, cropY: layout.cropY
+  }) : null;
+  const style = placement ? {
+    position: "absolute",
+    left: `${100 * placement.x / layout.width}%`, top: `${100 * placement.y / layout.height}%`,
+    width: `${100 * placement.width / layout.width}%`, height: `${100 * placement.height / layout.height}%`,
+    maxWidth: "none"
+  } : undefined;
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-white">
+      <img src={source} alt="" draggable="false" className="h-full w-full select-none object-contain" style={style}
+        onError={() => setDimensions({ source, failed: true })}
+        onLoad={event => setDimensions({
+          source, sourceWidth: event.currentTarget.naturalWidth, sourceHeight: event.currentTarget.naturalHeight
+        })} />
+    </div>
+  );
+}
+
+function TemplateThumbnail({ templateId }) {
+  const blocks = getVisualTemplateLayouts(templateId);
+  return (
+    <span className="relative block aspect-[297/210] w-full overflow-hidden rounded bg-white" aria-hidden="true">
+      {Object.entries(blocks).map(([id, block]) => (
+        <span key={id} className={`absolute ${id.startsWith("image") ? "bg-[#8bb1c4]" : "bg-[#d6c4a8]"}`}
+          style={{ left: `${block.x / 2.97}%`, top: `${block.y / 2.1}%`, width: `${block.width / 2.97}%`, height: `${block.height / 2.1}%` }} />
+      ))}
+    </span>
+  );
+}
+
 function VisualPage({
   page,
   expose,
@@ -884,20 +718,24 @@ function VisualPage({
   const body = Object.prototype.hasOwnProperty.call(copy, "text")
     ? String(copy.text ?? "")
     : page.fallbackBody;
+  const templateLayouts = getVisualTemplateLayouts(page.templateId);
   const blocks = [
     { id: "image", label: page.visualKind === "image" ? "Projektbild" : "Aufmaßansicht", type: "image" },
+    { id: "image2", label: "Zweites Galeriebild", type: "image" },
     { id: "title", label: "Seitentitel", type: "text", text: title },
     { id: "body", label: "Begleittext", type: "text", text: body }
-  ];
-  const templateLayouts = getVisualTemplateLayouts(page.templateId);
+  ].filter(block => templateLayouts[block.id]);
   const layouts = blocks.map((block) => ({
     id: block.id,
     ...getExposeBlockLayout(expose, page.id, block.id, templateLayouts[block.id])
   }));
-  const overridePhoto = photos.find(
-    (photo) => String(photo.id) === String(expose.imageOverrides?.[page.id])
-  );
-  const visualSource = overridePhoto?.url || page.source;
+  const sourceFor = blockId => {
+    const secondary = blockId === "image2";
+    const override = expose.imageOverrides[secondary ? `${page.id}:gallery` : page.id];
+    const assetId = override ?? (secondary ? page.galleryAssetId : null);
+    return assetId ? photos.find(photo => String(photo.id) === assetId)?.url : secondary ? null : page.source;
+  };
+  const fullBleed = page.templateId === "full-bleed";
 
   return (
     <div
@@ -907,33 +745,21 @@ function VisualPage({
       onClick={() => { if (!insertTool) setSelectedBlockId(null); }}
       {...drawingProps}
     >
-      <div className={`absolute left-[4%] top-[4.8%] text-[0.8cqw] font-bold uppercase tracking-[0.15em] ${page.templateId === "minimal" ? "text-[#65747b]" : "text-[#aa6239]"}`}>{page.section}</div>
-      <div className="absolute left-[4%] top-[10.5%] text-[0.9cqw] text-[#6b767b]">{page.heading}</div>
+      {!["full-bleed", "caption"].includes(page.templateId) && <>
+        <div className="absolute left-[4%] top-[4.8%] text-[0.8cqw] font-bold uppercase tracking-[0.15em] text-[#aa6239]">{page.section}</div>
+        <div className="absolute left-[4%] top-[10.5%] text-[0.9cqw] text-[#6b767b]">{page.heading}</div>
+      </>}
       {page.templateId === "info" && <div className="absolute left-[75.4%] top-[17.6%] h-[75.2%] w-[0.7%] rounded-full bg-[#e4ddd1]" />}
       {page.templateId === "info-horizontal" && <div className="absolute left-[4%] right-[4%] top-[70.5%] h-[0.7%] rounded-full bg-[#e4ddd1]" />}
       {blocks.map((block) => {
         const layout = layouts.find((item) => item.id === block.id);
         let child;
-        if (block.id === "image") {
-          child = visualSource ? (
-            <div className="h-full w-full overflow-hidden rounded-sm bg-white">
-              <img
-                src={visualSource}
-                alt=""
-                draggable="false"
-                className="h-full w-full select-none object-contain"
-                style={{
-                  objectPosition: `${layout.cropX}% ${layout.cropY}%`,
-                  transform: `scale(${layout.zoom})`,
-                  transformOrigin: `${layout.cropX}% ${layout.cropY}%`
-                }}
-              />
+        if (block.type === "image") {
+          child = <DocumentImage source={sourceFor(block.id)} layout={layout} placeholder={
+            <div className="flex h-full items-center justify-center bg-white text-center text-[#77909e]">
+              <div><AufmasIcon name={page.placeholderIcon || "image"} className="mx-auto size-[4cqw]" /><p className="mt-2 text-[0.9cqw] font-semibold">Bild nicht verfügbar</p></div>
             </div>
-          ) : (
-            <div className="flex h-full items-center justify-center rounded border border-dashed border-[#9aa7ae] bg-white text-center text-[#77909e]">
-              <div><AufmasIcon name={page.placeholderIcon || "image"} className="mx-auto size-[4cqw]" /><p className="mt-2 text-[0.9cqw] font-semibold">Ansicht wird beim Druck geladen</p></div>
-            </div>
-          );
+          } />;
         } else {
           const textClass = block.id === "title"
             ? "text-[1.55cqw] font-semibold leading-[1.12] text-[#1c2a32]"
@@ -992,58 +818,46 @@ function VisualPage({
       <DrawingDraft page={page} draft={draft} />
       {guides?.x != null && <div className="pointer-events-none absolute inset-y-0 z-50 w-px bg-[#51b8f2]" style={{ left: `${guides.x / page.width * 100}%` }} />}
       {guides?.y != null && <div className="pointer-events-none absolute inset-x-0 z-50 h-px bg-[#51b8f2]" style={{ top: `${guides.y / page.height * 100}%` }} />}
-      <PageFooter projectTitle={expose.cover.title || project?.title || "Projekt"} pageNumber={pageNumber} />
+      {(!fullBleed || expose.pageLayouts[page.id]?.showFooter) &&
+        <div className={fullBleed ? "absolute inset-x-0 bottom-0 h-[5.25%] bg-white [&>div]:bottom-[14%]" : ""}>
+          <PageFooter projectTitle={expose.cover.title || project?.title || "Projekt"} pageNumber={pageNumber} />
+        </div>}
     </div>
   );
 }
 
 function CabinetPage({ page, expose, project, materials, pageNumber }) {
-  const minimalTemplate = page.templateId === "minimal";
-  const contentStyle = page.templateId === "info"
-    ? { left: "4%", top: "17%", width: "69%", height: "75%" }
-    : page.templateId === "info-horizontal"
-      ? { left: "4%", top: "17%", width: "92%", height: "51%" }
-      : { left: "4%", top: "17%", width: "92%", height: "75%" };
+  const layouts = getCabinetCardLayouts(page.templateId, page.cabinets.length);
+  const position = ({ x, y, width, height }) => ({
+    left: `${100 * x / page.width}%`, top: `${100 * y / page.height}%`,
+    width: `${100 * width / page.width}%`, height: `${100 * height / page.height}%`
+  });
   return (
     <div className="relative h-full w-full overflow-hidden bg-white p-[4%] text-[#1d2b33]" style={{ containerType: "inline-size" }}>
-      <p className={`text-[0.8cqw] font-bold uppercase tracking-[0.15em] ${minimalTemplate ? "text-[#65747b]" : "text-[#aa6239]"}`}>{page.section}</p>
+      <p className="text-[0.8cqw] font-bold uppercase tracking-[0.15em] text-[#aa6239]">{page.section}</p>
       <h3 className="mt-[1%] text-[2.25cqw] font-semibold">Korpusblätter</h3>
       <p className="mt-[0.6%] text-[0.85cqw] text-[#69757a]">{expose.text.cabinetIntro}</p>
       {page.templateId === "info" && <div className="absolute left-[75.4%] top-[17%] h-[76%] w-[0.7%] rounded-full bg-[#e4ddd1]" />}
-      {page.templateId === "info-horizontal" && <div className="absolute left-[4%] right-[4%] top-[70.5%] h-[0.7%] rounded-full bg-[#e4ddd1]" />}
-      <div className="absolute grid grid-cols-2 gap-[1%]" style={contentStyle}>
-        {page.cabinets.map((cabinet, index) => {
-          const information = getCabinetInformation(cabinet, materials);
-          const functions = getCabinetFunctionLines(cabinet);
-          return (
-            <div key={cabinet.id ?? index} className="min-w-0 overflow-hidden rounded border border-[#ddd7cc] bg-white">
-              <div className={`flex h-[13%] items-center gap-[4%] px-[3%] ${minimalTemplate ? "border-b border-[#ddd7cc] text-[#23343d]" : "bg-[#20323c] text-white"}`}>
-                <span className="text-[0.75cqw] font-bold text-[#d5a276]">B{String(index + 1).padStart(2, "0")}</span>
-                <p className="truncate text-[1.25cqw] font-semibold">{cabinet.name || `Korpus ${index + 1}`}</p>
-              </div>
-              <div className="grid h-[87%] grid-cols-[42%_1fr] gap-[3%] p-[3%]">
-                <div aria-hidden="true" />
-                <div className="flex min-h-0 min-w-0 flex-col">
-                  <div className="grid grid-cols-2 gap-x-[4%] gap-y-[2%]">
-                    {information.map(([label, value]) => (
-                      <div key={label} className="min-w-0 border-b border-[#ece7df] pb-[2%]">
-                        <p className="text-[0.48cqw] font-bold uppercase tracking-[0.08em] text-[#9a6b4d]">{label}</p>
-                        <p className="mt-[1%] break-words text-[0.64cqw] leading-tight text-[#34464f]">{value}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-[4%] min-h-0 flex-1 overflow-hidden rounded bg-[#f2eee7] p-[4%]">
-                    <p className="text-[0.5cqw] font-bold uppercase tracking-[0.12em] text-[#8f5c3e]">Funktionen / Innenausbau</p>
-                    <div className="mt-[2%] space-y-[1.5%] text-[0.58cqw] leading-tight text-[#4e5e66]">
-                      {(functions.length ? functions : ["Keine Funktionen hinterlegt"]).map((line) => <p key={line}>• {line}</p>)}
-                    </div>
-                  </div>
-                </div>
+      {page.templateId === "info-horizontal" && <div className="absolute left-[4%] right-[4%] top-[68%] h-[0.7%] rounded-full bg-[#e4ddd1]" />}
+      {page.cabinets.map((cabinet, index) => {
+        const card = layouts[index];
+        const number = page.index + index + 1;
+        const { information, functions } = getCabinetDocumentDetails(cabinet, materials, page.cabinetDetail);
+        return (
+          <div key={cabinet.id ?? index}>
+            <div className="absolute overflow-hidden rounded border border-[#ddd7cc] bg-[#faf9f6]" style={position(card)}>
+              <div className="flex items-center bg-[#20323c] px-[3%] text-white" style={{ height: `${100 * card.header / card.height}%` }}>
+                <p className="truncate text-[0.95cqw] font-semibold">B{String(number).padStart(2, "0")} · {cabinet.name || `Korpus ${number}`}</p>
               </div>
             </div>
-          );
-        })}
-      </div>
+            <div className="absolute overflow-hidden text-[0.74cqw] leading-tight text-[#34464f]" style={position(card.details)}>
+              {information.map(([label, value]) => <p key={label} className="mb-[0.3cqw]"><strong>{label}:</strong> {value}</p>)}
+              {!!functions.length && <p className="mt-[0.4cqw] font-bold">Funktionen / Innenausbau</p>}
+              {functions.map((line, functionIndex) => <p key={functionIndex}>• {line}</p>)}
+            </div>
+          </div>
+        );
+      })}
       <PageFooter projectTitle={expose.cover.title || project?.title || "Projekt"} pageNumber={pageNumber} />
     </div>
   );
@@ -1153,7 +967,7 @@ function ManualPage({ page, expose, project, pageNumber }) {
       {template === "info" && <div className="absolute left-[75.4%] top-[17%] h-[76%] w-[0.7%] rounded-full bg-[#e4ddd1]" />}
       {template === "info-horizontal" && <div className="absolute left-[4%] right-[4%] top-[70.5%] h-[0.7%] rounded-full bg-[#e4ddd1]" />}
       <div className="absolute left-[4%] top-[5%] w-[88%]">
-        <p className="text-[0.8cqw] font-bold uppercase tracking-[0.17em] text-[#aa6239]">{String(pageNumber).padStart(2, "0")} / {page.manual.eyebrow || "PROJEKTUNTERLAGEN"}</p>
+        <p className="text-[0.8cqw] font-bold uppercase tracking-[0.17em] text-[#aa6239]">{pageNumber == null ? "" : String(pageNumber).padStart(2, "0")} / {page.manual.eyebrow || "PROJEKTUNTERLAGEN"}</p>
         <p className="mt-[1%] whitespace-pre-wrap text-[0.9cqw] text-[#69757a]">{subtitle}</p>
       </div>
       {template === "title" && <h3 className="absolute left-[9%] top-[37%] w-[78%] whitespace-pre-wrap text-[3.4cqw] font-semibold leading-tight">{title}</h3>}
@@ -1162,47 +976,59 @@ function ManualPage({ page, expose, project, pageNumber }) {
   );
 }
 
-function PartsPage({ page }) {
+function PartsPage({ page, expose, project, pageNumber }) {
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-white">
-      <img src={page.source} alt={page.label} className="block max-h-full max-w-full object-contain object-center" draggable="false" />
+    <div className="relative h-full w-full overflow-hidden bg-white" style={{ containerType: "inline-size" }}>
+      {page.source
+        ? <img src={page.source} alt={page.label} className="block h-full w-full object-contain" draggable="false" />
+        : <p className="p-[5%] text-[2cqw] text-slate-500">{page.previewFailed ? "Teilelisten-Vorschau konnte nicht geladen werden." : "Teilelisten-Vorschau wird geladen …"}</p>}
+      <PageFooter projectTitle={expose.cover.title || project?.title || "Projekt"} pageNumber={pageNumber} />
     </div>
   );
 }
 
 function NestingPagePreview({ page, expose, project, pageNumber }) {
-  const cutPage = page.cutPage ?? paginateNestingCuts(page.plan.cuts)[0];
-  const maximumRows = Math.max(1, ...cutPage.columns.map((column) => column.length));
-  const dense = maximumRows > 10;
-  const cutItemHeight = Math.min(3.8, 34 / maximumRows);
+  const { cutPage, plan } = page;
+  const frames = getNestingDocumentLayout(page);
+  const position = ({ x, y, width, height }) => ({
+    left: `${100 * x / page.width}%`, top: `${100 * y / page.height}%`,
+    width: `${100 * width / page.width}%`, height: `${100 * height / page.height}%`
+  });
   return (
     <div className="relative h-full w-full overflow-hidden bg-white p-[4%] text-[#1d2b33]" style={{ containerType: "inline-size" }}>
       <p className="text-[0.8cqw] font-bold uppercase tracking-[0.15em] text-[#aa6239]">{page.section}</p>
-      <h3 className="mt-[1%] text-[2cqw] font-semibold">Nesting & Schnittplan</h3>
-      <p className="mt-[0.6%] text-[0.85cqw] text-[#69757a]">{expose.text.nestingIntro}</p>
-      <div className="mt-[2.5%] grid h-[70%] grid-cols-[25%_1fr] gap-[2%]">
-        <div className="flex min-h-0 flex-col overflow-hidden rounded border border-[#e1dbd0] bg-[#f6f3ed] p-[5%]">
-          <p className="text-[0.75cqw] font-bold uppercase tracking-[0.12em] text-[#aa6239]">Schnittfolge</p>
-          <div className="mt-[3%] flex items-center justify-between gap-[3%]">
-            <p className="text-[1.05cqw] font-semibold">Platte {page.plan.plateNumber}</p>
-            <span className="rounded border border-[#d4cabd] bg-white px-[3%] py-[1%] text-[0.55cqw] font-semibold text-[#765a46]">Folge {cutPage.pageIndex + 1}/{cutPage.pageCount}</span>
+      <h3 className="mt-[1%] text-[2cqw] font-semibold">{page.nestingSheet === "cuts" ? "Schnittfolge" : "Nesting & Schnittplan"}</h3>
+      <p className="mt-[0.6%] text-[0.85cqw] text-[#69757a]">{page.label}{plan.thickness == null ? "" : ` · ${plan.thickness} mm`}</p>
+      {frames.table && cutPage && (
+        <div className="absolute flex flex-col overflow-hidden rounded border border-[#d1d1d1] bg-[#f6f5f2] p-[2cqw]" style={position(frames.table)}>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[1.05cqw] font-semibold">Platte {plan.plateNumber}</p>
+            <span className="text-[0.72cqw]">Folge {cutPage.pageIndex + 1}/{cutPage.pageCount}</span>
           </div>
-          <p className="mt-[2%] text-[0.55cqw] text-[#7a858a]">Schnitte {cutPage.startNumber || "–"}–{cutPage.endNumber || "–"} von {cutPage.totalCuts}</p>
-          <div className={`mt-[4%] grid min-h-0 flex-1 gap-[3%] ${cutPage.columnCount === 2 ? "grid-cols-2" : "grid-cols-1"}`}>
-            {cutPage.columns.map((column, columnIndex) => (
-              <div key={columnIndex} className="grid min-h-0 content-start gap-[2%]" style={{ gridTemplateRows: `repeat(${maximumRows}, minmax(0, ${cutItemHeight}cqw))` }}>
-                {column.map((cut) => (
-                  <div key={cut.number} className={`flex min-h-0 items-center gap-[4%] overflow-hidden rounded bg-white px-[4%] text-[0.68cqw] ${dense ? "py-[1%]" : "py-[3%]"}`}>
-                    <span className="flex aspect-square w-[18%] shrink-0 items-center justify-center rounded-full bg-[#21313a] font-bold text-white">{cut.number}</span>
-                    <span className="min-w-0 leading-tight">{cut.direction === "vertical" ? "V" : "H"} · {cut.position} mm{cut.stripId != null ? ` · ${cut.stripId}` : ""}<br /><span className="text-[#768187]">L {cut.length} mm</span></span>
+          <p className="mt-[0.8cqw] text-[0.72cqw]">{plan.width} × {plan.height} mm · Schnitte {cutPage.startNumber || "–"}–{cutPage.endNumber || "–"} von {cutPage.totalCuts}</p>
+          <div className={`mt-[1cqw] grid min-h-0 flex-1 gap-[0.65cqw] ${cutPage.columnCount === 2 ? "grid-cols-2" : "grid-cols-1"}`}>
+            {cutPage.columns.map((column, index) => (
+              <div key={index} className="grid min-h-0 content-start gap-[0.3cqw]"
+                style={{ gridTemplateRows: `repeat(${Math.max(1, column.length)}, minmax(0, min(2.9cqw, 1fr)))` }}>
+                {column.map(cut => (
+                  <div key={cut.number} className="flex min-h-0 items-center gap-[0.4cqw] overflow-hidden rounded bg-white px-[0.35cqw] text-[0.68cqw] leading-tight">
+                    <span className="min-w-[1.3cqw] rounded-full bg-[#21313a] px-[0.25cqw] text-center font-bold text-white">{cut.number}</span>
+                    <span className="truncate">{cut.direction === "vertical" ? "V" : "H"} · {cut.position} mm · L {cut.length} mm{cut.stripId != null ? ` · ${cut.stripId}` : ""}</span>
                   </div>
                 ))}
               </div>
             ))}
           </div>
         </div>
-        <div className="rounded border border-[#bbb] bg-white p-[2%]"><img src={page.nestingSvg} alt="" className="h-full w-full object-contain" /></div>
-      </div>
+      )}
+      {frames.plan && <div className="absolute rounded border border-[#bbb] bg-white p-[1cqw]" style={position(frames.plan)}>
+        <img src={page.nestingSvg} alt="Plattenplan mit Bauteil- und Schnittkennzeichnung" className="h-full w-full object-contain" />
+      </div>}
+      {frames.notes && <div className="absolute text-[0.78cqw]" style={position(frames.notes)}>
+        <p>{plan.cuts.length ? `${plan.cuts.length} Schnitte · siehe Schnittfolge dieser Platte` : "Keine Schnitte vorhanden"}</p>
+        <p className="mt-[0.5cqw] border-b border-[#a9a9a9]">Werkstattnotizen</p>
+        <p className="mt-[1.7cqw] border-b border-[#a9a9a9]" />
+      </div>}
       <PageFooter projectTitle={expose.cover.title || project?.title || "Projekt"} pageNumber={pageNumber} />
     </div>
   );
@@ -1262,7 +1088,7 @@ function GeneratedPageEditor(props) {
       <div className="absolute inset-0">{children}</div>
       {cabinetBlocks.map((block, index) => {
         const layout = cabinetLayouts[index];
-        const graphic = createCabinetSvg(block.cabinet);
+        const graphic = createCabinetDocumentSvg(block.cabinet, { includeFront: page.cabinetDetail === "detail" && cabinetBlocks.length === 1 });
         return (
           <EditableBlock
             key={block.id}
@@ -1307,19 +1133,40 @@ function GeneratedPageEditor(props) {
   );
 }
 
+function ContentsPage({ page, pageNumber }) {
+  return (
+    <div className="relative h-full bg-white px-[4%] pt-[4%] text-[#24333b]" style={{ containerType: "inline-size" }}>
+      <h3 className="text-[2.15cqw] font-semibold">{page.label}</h3>
+      <ol className="mt-[4%] space-y-[0.65cqw] text-[1.13cqw]">
+        {page.entries.map(entry => (
+          <li key={entry.pageId} className="flex items-center justify-between border-b border-[#e1e1e1] pb-[0.3cqw]">
+            {entry.label}<span className="tabular-nums">{entry.pageNumber}</span>
+          </li>
+        ))}
+      </ol>
+      <PageFooter pageNumber={pageNumber} />
+    </div>
+  );
+}
+
 function PageCanvas(props) {
   const { page, expose, project, materials, pageNumber } = props;
+  if (page.kind === "contents") return <ContentsPage page={page} pageNumber={pageNumber} />;
   if (page.kind === "cover") return <CoverPage {...props} />;
   if (page.kind === "visual") return <VisualPage {...props} />;
   const content = page.kind === "cabinet"
     ? <CabinetPage page={page} expose={expose} project={project} materials={materials} pageNumber={pageNumber} />
     : page.kind === "parts"
-      ? <PartsPage page={page} />
+      ? <PartsPage page={page} expose={expose} project={project} pageNumber={pageNumber} />
       : page.kind === "cnc"
         ? <CncPage page={page} expose={expose} project={project} pageNumber={pageNumber} />
         : page.kind === "manual"
           ? <ManualPage page={page} expose={expose} project={project} pageNumber={pageNumber} />
-          : <NestingPagePreview page={page} expose={expose} project={project} pageNumber={pageNumber} />;
+          : page.kind === "data"
+            ? <div className="p-[5%] text-[2cqw] font-semibold text-[#23343d]" style={{ containerType: "inline-size" }}>
+                {page.label}<PageFooter projectTitle={project?.title} pageNumber={pageNumber} />
+              </div>
+            : <NestingPagePreview page={page} expose={expose} project={project} pageNumber={pageNumber} />;
   return <GeneratedPageEditor {...props}>{content}</GeneratedPageEditor>;
 }
 
@@ -1340,10 +1187,20 @@ function PropertiesPanel({
   insertTool,
   onInsertToolChange,
   onTemplateChange,
+  showFooter,
+  onFooterChange,
   onManualPageChange,
   onPageOrientationChange,
   onRemoveManualPage,
   onCncProgramsPerPageChange,
+  onCabinetOptionsChange,
+  onNestingStyleChange,
+  metadataValues,
+  onMetadataChange,
+  onAddCabinetDetail,
+  sourceOptions,
+  onSourceChange,
+  profileId,
   onLayoutChange,
   onReset,
   onRemove,
@@ -1372,18 +1229,78 @@ function PropertiesPanel({
           <h3 className="mt-1 text-sm font-semibold text-[#e1eaf0]">{page.label}</h3>
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
-            {!['parts', 'nesting'].includes(page.kind) && <div className="rounded-lg border border-[#31434e] bg-[#111a21] p-3">
+            {["cover", "contents"].includes(page.kind) && (
+              <fieldset className="space-y-2 rounded border border-[#31434e] p-3 text-xs text-[#b8c7d0]" disabled={readOnly}>
+                <legend className="px-1">Dokumentdaten</legend>
+                {[["title", "Dokumenttitel", "text"], ["projectNumber", "Projektkennung", "text"],
+                  ["created", "Erstellungsdatum", "date"], ["revision", "Revision", "text"]].map(([key, label, type]) => (
+                  <label key={key} className="block">{label}
+                    <input className={POSITION_INPUT} type={type} value={metadataValues[key] ?? ""}
+                      maxLength={key === "title" ? 140 : 50} onChange={event => onMetadataChange({ [key]: event.target.value })} />
+                  </label>
+                ))}
+                <label className="block">Dokumentstatus
+                  <select className={POSITION_INPUT} value={metadataValues.status ?? "draft"}
+                    onChange={event => onMetadataChange({ status: event.target.value })}>
+                    {Object.entries(DOCUMENT_STATUSES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                </label>
+                <SectionSwitch label="Inhaltsverzeichnis erstellen" checked={metadataValues.tableOfContents === true}
+                  disabled={readOnly} onChange={tableOfContents => onMetadataChange({ tableOfContents })} />
+              </fieldset>
+            )}
+            {!['parts', 'nesting', 'data', 'contents'].includes(page.kind) && <div className="rounded-lg border border-[#31434e] bg-[#111a21] p-3">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8395a1]">Vorlagenmanager</p>
               <label className="mt-3 block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6f828e]">
                 Seitenvorlage
                 <select value={page.templateId ?? "info"} disabled={readOnly} onChange={(event) => onTemplateChange(event.target.value)} className={`${POSITION_INPUT} normal-case tracking-normal`}>
-                  <option value="info">Info · vertikal</option>
-                  <option value="info-horizontal">Info · horizontal</option>
-                  <option value="minimal">Minimal · Weiß</option>
-                  {page.kind === 'cabinet' && <option value="cabinet-standard">Standard · farbig</option>}
-                  {['manual', 'cover'].includes(page.kind) && <option value="title">Titel</option>}
+                  {getExposeTemplates(page).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </label>
+              {page.kind === "visual" && (
+                <div className="mt-3 grid grid-cols-3 gap-1">
+                  {getExposeTemplates(page).map(([id, label]) => (
+                    <button key={id} type="button" title={label} aria-label={label} aria-pressed={page.templateId === id}
+                      onClick={() => onTemplateChange(id)} disabled={readOnly}
+                      className={`rounded border p-1 ${page.templateId === id ? "border-[#62b5e8]" : "border-[#344651]"}`}>
+                      <TemplateThumbnail templateId={id} />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {page.templateId === "full-bleed" &&
+                <SectionSwitch label="Fußzeile" checked={showFooter} disabled={readOnly} onChange={onFooterChange} />}
+              {page.kind === "cabinet" && (
+                <div className="mt-3 space-y-3 text-[10px] text-[#aebdc6]">
+                  <label className="block">Korpusse pro Seite (Profil)
+                    <select className={POSITION_INPUT} value={page.cabinetsPerPage} disabled={readOnly}
+                      onChange={event => onCabinetOptionsChange({ cabinetsPerPage: Number(event.target.value) })}>
+                      {[1, 2, 3, 4].map(count => <option key={count}>{count}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">Korpusse auf diesem Blatt
+                    <select className={POSITION_INPUT} value={page.cabinetPageSize ?? ""} disabled={readOnly}
+                      onChange={event => onCabinetOptionsChange({ pageSize: event.target.value })}>
+                      <option value="">Profilstandard</option>
+                      {[1, 2, 3, 4].map(count => <option key={count}>{count}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">Detaillierung
+                    <select className={POSITION_INPUT} value={page.cabinetDetail} disabled={readOnly}
+                      onChange={event => onCabinetOptionsChange({ cabinetDetail: event.target.value })}>
+                      <option value="overview">Übersicht</option><option value="detail">Detail</option>
+                    </select>
+                  </label>
+                  <label className="block">Detailseite hinzufügen
+                    <select className={POSITION_INPUT} value="" disabled={readOnly}
+                      onChange={event => onAddCabinetDetail(event.target.value)}>
+                      <option value="" disabled>Korpus wählen</option>
+                      {page.cabinets.filter(cabinet => cabinet.id != null).map(cabinet =>
+                        <option key={cabinet.id} value={cabinet.id}>{cabinet.name || "Korpus"}</option>)}
+                    </select>
+                  </label>
+                </div>
+              )}
               {page.kind === "cnc" && (
                 <label className="mt-3 block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6f828e]">
                   CNC-Programme pro Seite
@@ -1420,6 +1337,15 @@ function PropertiesPanel({
                 </div>
               )}
             </div>}
+            {page.kind === "nesting" && (
+              <label className="block text-xs text-[#b8c7d0]">Nesting-Layout (Profil)
+                <select className={POSITION_INPUT} value={page.nestingStyle} disabled={readOnly}
+                  onChange={event => onNestingStyleChange(event.target.value)}>
+                  {Object.entries(NESTING_DOCUMENT_STYLES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+            )}
+            {page.kind !== "contents" && <>
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#748591]">Werkzeuge</p>
               <p className="mt-1.5 text-[11px] leading-relaxed text-[#718491]">Werkzeug wählen und den neuen Bereich direkt auf der A4-Seite aufziehen.</p>
@@ -1429,7 +1355,12 @@ function PropertiesPanel({
                 ["text", "edit", "Textfeld"],
                 ["image", "image", "Bild"],
                 ["logo", "photo", "Logo"],
-                ...(['cover', 'manual'].includes(page.kind) ? [["qr", "qr", "Projekt-QR"]] : [])
+                ["materials", "plan", DATA_BLOCK_TYPES.materials],
+                ["cabinetInfo", "plan", DATA_BLOCK_TYPES.cabinetInfo],
+                ["front", "image", DATA_BLOCK_TYPES.front],
+                ...(profileId !== "customer" ? [["note", "edit", "Technische Notiz"]] : []),
+                ...(['cover', 'manual', 'cabinet'].includes(page.kind) ? [["project-qr", "qr", "QR zur Projektseite"]] : []),
+                ...(['cover', 'manual'].includes(page.kind) && profileId !== "customer" ? [["qr", "qr", "Projekt-QR"]] : [])
               ].map(([id, icon, label]) => (
                 <button
                   key={id}
@@ -1447,6 +1378,7 @@ function PropertiesPanel({
             {qrError && <p role="alert" className="rounded-md border border-[#704744] bg-[#321f20] px-3 py-2 text-[10px] leading-relaxed text-[#e2aaa5]">{qrError}</p>}
             {qrBusy && <p className="rounded-md border border-[#42667b] bg-[#1c3340] px-3 py-2 text-[10px] text-[#b9d8e8]">Projekt-QR-Code wird signiert …</p>}
             {insertTool && <p className="rounded-md border border-[#42667b] bg-[#1c3340] px-3 py-2 text-[10px] leading-relaxed text-[#b9d8e8]">Auf der Seite ziehen oder klicken, um {customBlockLabel(insertTool)} einzufügen. Erneutes Anklicken bricht ab.</p>}
+            </>}
         </div>
       </aside>
     );
@@ -1472,9 +1404,24 @@ function PropertiesPanel({
             </label>
           ))}
         </div>
+        {isDocumentDataBlock(selectedBlock) && (
+          <label className="block text-[10px] text-[#aebdc6]">Datenquelle
+            <select className={POSITION_INPUT} value={selectedBlock.sourceRef ? JSON.stringify(selectedBlock.sourceRef) : ""}
+              disabled={readOnly} onChange={event => onSourceChange(event.target.value ? JSON.parse(event.target.value) : null)}>
+              <option value="">Quelle wählen</option>
+              {sourceOptions.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+        )}
         {selectedBlock.type === "image" && layout.cropX != null && (
           <div className="space-y-3 border-t border-[#2a3741] pt-4">
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#748591]">Bildausschnitt</p>
+            <label className="block text-[10px] text-[#82939f]">Bildmodus
+              <select value={layout.fit ?? "contain"} disabled={readOnly} className={POSITION_INPUT}
+                onChange={event => onLayoutChange({ ...layout, fit: event.target.value })}>
+                <option value="contain">Einpassen</option><option value="cover">Formatfüllend mit Beschnitt</option>
+              </select>
+            </label>
             {[["zoom", "Vergrößerung", 1, 4, 0.05], ["cropX", "Ausschnitt horizontal", 0, 100, 1], ["cropY", "Ausschnitt vertikal", 0, 100, 1]].map(([key, label, min, max, step]) => (
               <label key={key} className="block text-[10px] text-[#82939f]">
                 <span className="flex justify-between"><span>{label}</span><span>{key === "zoom" ? `${Math.round(layout[key] * 100)} %` : `${Math.round(layout[key])} %`}</span></span>
@@ -1500,7 +1447,7 @@ function PropertiesPanel({
             </label>
           </div>
         )}
-        {selectedBlock.type === "qr" && (
+        {selectedBlock.type === "qr" && selectedBlock.qrKind !== "projectLink" && (
           <div className="space-y-3 border-t border-[#2a3741] pt-4">
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#748591]">QR-Zuordnung</p>
             <label className="flex cursor-pointer items-start gap-2 rounded-md border border-[#344651] bg-[#10181f] p-3 text-[11px] leading-relaxed text-[#a9bac5]">
@@ -1526,10 +1473,13 @@ function PropertiesPanel({
 export default function ExposeView({
   value,
   onChange,
+  profileId = "default",
+  onProfileChange,
+  onProfileReset,
   project,
   photos,
   views,
-  pdfPages = {},
+  planPages = {},
   objects = [],
   dxfLayers = {},
   cabinets = [],
@@ -1549,35 +1499,34 @@ export default function ExposeView({
   measurementLabelOffsetY = -30,
   cacheKey = null
 }) {
-  const expose = useMemo(() => normalizeExpose(value), [value]);
-  const [activePageId, setActivePageId] = useState(focusPageId);
+  const config = useMemo(() => normalizeExpose(value), [value]);
+  const [activePageId, setActivePageId] = useState(focusPageId ?? config.activePageId ?? null);
   const [selectedBlockId, setSelectedBlockId] = useState(focusBlockId);
   const [insertTool, setInsertTool] = useState(null);
+  const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [qrBusy, setQrBusy] = useState(false);
   const [qrError, setQrError] = useState("");
-  const [draggedPageId, setDraggedPageId] = useState(null);
-  const draggedPageIdRef = useRef(null);
   const [pageZoom, setPageZoom] = useState(1);
   const [editing, setEditing] = useState(() => !readOnly);
   const [workspaceSize, setWorkspaceSize] = useState({ width: 900, height: 620 });
   const workspaceRef = useRef(null);
-  const pages = useMemo(() => {
-    const dependencies = [expose, project, photos, views, pdfPages, objects, dxfLayers, cabinets, partsList, partsListPdfPages, nesting, measurementLabelOffsetY];
-    return cachedExposePages(cacheKey, dependencies, () => createExposePages({
-      expose,
-      project,
-      photos,
-      views,
-      pdfPages,
-      objects,
-      dxfLayers,
-      cabinets,
-      partsList,
-      partsListPdfPages,
-      nesting,
-      measurementLabelOffsetY
+  const viewAssets = useMemo(() => buildMeasurementDocumentAssets({
+    views, objects, planPages, dxfLayers, labelOffset: measurementLabelOffsetY
+  }), [views, objects, planPages, dxfLayers, measurementLabelOffsetY]);
+  const manifest = useMemo(() => {
+    const dependencies = [config, photos, viewAssets, cabinets, partsList, partsListPdfPages, nesting, materials];
+    return cachedExposePages(cacheKey, dependencies, () => buildDocumentPages({
+      expose: config, images: photos.filter(isPerspectivePhoto), viewAssets, cabinets,
+      partsList, partsPages: partsListPdfPages, nesting, materials
     }));
-  }, [cacheKey, cabinets, dxfLayers, expose, measurementLabelOffsetY, nesting, objects, partsList, partsListPdfPages, pdfPages, photos, project, views]);
+  }, [cacheKey, config, photos, viewAssets, cabinets, partsList, partsListPdfPages, nesting, materials]);
+  const { expose, printPages } = manifest;
+  const metadata = getDocumentMetadata(expose, project);
+  const pages = editing ? manifest.pages : printPages;
+  useEffect(() => {
+    if (manifest.migrated && !readOnly) onChange(manifest.expose);
+  }, [manifest, onChange, readOnly]);
+  const printedNumbers = new Map(printPages.map(page => [page.id, page.pageNumber]));
   const activePage = pages.find((page) => page.id === activePageId) ?? null;
   const activePageIndex = activePage ? pages.indexOf(activePage) : -1;
   const editorReadOnly = readOnly || !editing;
@@ -1650,19 +1599,35 @@ export default function ExposeView({
   const updateSection = (id, enabled) => updateExpose({
     sections: { ...expose.sections, [id]: enabled }
   });
-  const pageEnabled = (page) =>
-    page.defaultEnabled !== false && !expose.disabledPageIds.includes(page.id);
-  const togglePage = (page, enabled) => {
-    const disabled = new Set(expose.disabledPageIds);
-    if (enabled) disabled.delete(page.id);
-    else disabled.add(page.id);
-    const patch = { disabledPageIds: [...disabled] };
-    if (enabled && page.defaultEnabled === false) {
-      const selectionKey = page.visualKind === "image" ? "selectedImageIds" : "selectedViewIds";
-      patch[selectionKey] = [...new Set([...expose[selectionKey], page.assetId])];
-    }
-    updateExpose(patch);
+  const pageEnabled = (page) => page.enabled;
+  const choosePage = id => {
+    setActivePageId(id);
+    setSelectedBlockId(null);
+    setInsertTool(null);
+    if (!editorReadOnly) updateExpose({ activePageId: id });
   };
+  const setPrintSelection = (selected, enabled) => {
+    const disabled = new Set(expose.disabledPageIds);
+    const images = new Set(expose.selectedImageIds);
+    const views = new Set(expose.selectedViewIds);
+    const sections = { ...expose.sections };
+    selected.forEach(page => {
+      if (!enabled) {
+        disabled.add(page.id);
+        return;
+      }
+      disabled.delete(page.id);
+      // Re-enable a chapter when an explicit bulk action includes one of its pages.
+      if (sections[page.chapter] === false) {
+        sections[page.chapter] = true;
+        manifest.pages.filter(candidate => candidate.chapter === page.chapter).forEach(candidate => disabled.add(candidate.id));
+        disabled.delete(page.id);
+      }
+      if (page.defaultEnabled === false) (page.visualKind === "image" ? images : views).add(page.assetId);
+    });
+    updateExpose({ disabledPageIds: [...disabled], selectedImageIds: [...images], selectedViewIds: [...views], sections });
+  };
+  const togglePage = (page, enabled) => setPrintSelection([page], enabled);
 
   const updateBlockLayout = (pageId, blockId, layout) => {
     const customBlocks = customBlocksForPage(expose, pageId);
@@ -1737,6 +1702,8 @@ export default function ExposeView({
         description: "description"
       }[blockId];
       if (key) updateExpose({
+        ...(key === "title" && Object.hasOwn(expose.documentMetadata ?? {}, "title")
+          ? { documentMetadata: { ...expose.documentMetadata, title: text } } : {}),
         cover: { ...expose.cover, [key]: text },
         coverTextOverrides: { ...expose.coverTextOverrides, [key]: text }
       });
@@ -1776,13 +1743,19 @@ export default function ExposeView({
 
   const createCustomBlock = async (page, type, layout) => {
     const id = `custom:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
-    const blockLayout = type === "text" ? { ...layout, fontSize: 9 } : layout;
+    const blockLayout = isDocumentTextBlock({ type }) ? { ...layout, fontSize: 9 } : layout;
     let qr = {};
-    if (type === "qr") {
+    if (["qr", "project-qr"].includes(type)) {
       setQrBusy(true);
       setQrError("");
       try {
-        qr = await createProjectQr(true);
+        if (type === "project-qr") {
+          const value = getProjectDocumentUrl(window.location.origin, project?.id ?? project?._id);
+          if (!value) throw new Error("Projektlink konnte nicht erzeugt werden.");
+          qr = { qrKind: "projectLink", qrDataUrl: await QRCode.toDataURL(value, { errorCorrectionLevel: "M", margin: 4, width: 720 }) };
+        } else {
+          qr = await createProjectQr(true);
+        }
       } catch (error) {
         setQrError(error.response?.data?.message || error.message || "Der Projekt-QR-Code konnte nicht erzeugt werden.");
         return;
@@ -1792,8 +1765,9 @@ export default function ExposeView({
     }
     const block = {
       id,
-      type,
-      text: type === "text" ? "" : undefined,
+      type: type === "project-qr" ? "qr" : type,
+      text: isDocumentTextBlock({ type }) ? "" : undefined,
+      sourceRef: type === "materials" ? { kind: "project" } : undefined,
       imageId: null,
       layout: blockLayout,
       defaultLayout: blockLayout,
@@ -1819,14 +1793,32 @@ export default function ExposeView({
     setSelectedBlockId(null);
   };
 
-  const updatePageTemplate = (pageId, templateId) => {
+  const updatePageTemplates = (selected, templateId) => {
     const pageLayouts = { ...expose.pageLayouts };
-    delete pageLayouts[pageId];
+    const pageTemplates = { ...expose.pageTemplates };
+    const changed = new Set();
+    for (const page of selected) {
+      if (page.templateId === templateId) continue;
+      const layout = pageLayouts[page.id] ?? {};
+      const byTemplate = { ...layout.byTemplate, [page.templateId]: layout.blocks ?? {} };
+      pageLayouts[page.id] = { ...layout, byTemplate, blocks: byTemplate[templateId] ?? {} };
+      pageTemplates[page.id] = templateId;
+      changed.add(page.id);
+    }
     updateExpose({
-      pageTemplates: { ...expose.pageTemplates, [pageId]: templateId },
-      manualPages: expose.manualPages.map((page) => page.id === pageId ? { ...page, templateId } : page),
-      pageLayouts
+      pageTemplates, pageLayouts,
+      manualPages: expose.manualPages.map(page => changed.has(page.id) ? { ...page, templateId } : page)
     });
+  };
+
+  const updateCabinetOptions = ({ pageSize, ...options }) => {
+    if (pageSize !== undefined && activePage?.anchor) {
+      const cabinetPageSizes = { ...expose.cabinetPageSizes };
+      if (pageSize) cabinetPageSizes[activePage.anchor] = Number(pageSize);
+      else delete cabinetPageSizes[activePage.anchor];
+      options.cabinetPageSizes = cabinetPageSizes;
+    }
+    updateExpose(options);
   };
 
   const updateManualPage = (pageId, patch) => updateExpose({
@@ -1877,24 +1869,32 @@ export default function ExposeView({
     });
   };
 
-  const addManualPage = () => {
+  const addManualPage = (detailCabinet = null) => {
     const id = `manual:${globalThis.crypto.randomUUID()}`;
-    const afterPageId = activePage?.id ?? pages.at(-1)?.id ?? "cover";
-    const pageOrder = pages.map((page) => page.id);
+    const documentPages = pages.filter(page => page.kind !== "contents");
+    const afterPageId = (activePage?.kind === "contents" ? "cover" : activePage?.id) ?? documentPages.at(-1)?.id ?? "cover";
+    const pageOrder = documentPages.map(page => page.id);
     pageOrder.splice(Math.max(0, pageOrder.indexOf(afterPageId) + 1), 0, id);
+    const detailName = detailCabinet?.name || "Korpus";
+    const sourceRef = detailCabinet ? { kind: "cabinet", id: String(detailCabinet.id) } : null;
+    const detailBlocks = sourceRef ? [
+      { id: `${id}:info`, type: "cabinetInfo", sourceRef, layout: { x: 16, y: 38, width: 110, height: 155, fontSize: 10 } },
+      { id: `${id}:front`, type: "front", sourceRef, layout: { x: 135, y: 38, width: 144, height: 155 } }
+    ] : [];
     updateExpose({
+      ...(detailCabinet ? { customBlocks: { ...expose.customBlocks, [id]: detailBlocks } } : {}),
       manualPages: [...expose.manualPages, {
         id,
         afterPageId,
-        label: "Neue Zwischenseite",
+        label: detailCabinet ? `Detail · ${detailName}` : "Neue Zwischenseite",
         eyebrow: "PROJEKTUNTERLAGEN",
         title: "Zwischentitel",
-        subtitle: "Inhalt und Beschreibung ergänzen",
+        subtitle: detailCabinet ? detailName : "Inhalt und Beschreibung ergänzen",
         orientation: "landscape",
-        templateId: "title"
+        templateId: detailCabinet ? "minimal" : "title"
       }],
-      pageTemplates: { ...expose.pageTemplates, [id]: "title" },
-      pageOrder
+      pageTemplates: { ...expose.pageTemplates, [id]: detailCabinet ? "minimal" : "title" },
+      pageOrder, activePageId: id
     });
     setActivePageId(id);
     setSelectedBlockId(null);
@@ -1914,18 +1914,19 @@ export default function ExposeView({
         .map((item) => item.afterPageId === pageId ? { ...item, afterPageId: fallbackId } : item),
       pageTemplates,
       customBlocks,
-      pageOrder: expose.pageOrder.filter((id) => id !== pageId)
+      pageOrder: expose.pageOrder.filter((id) => id !== pageId), activePageId: fallbackId
     });
     setActivePageId(fallbackId);
     setSelectedBlockId(null);
   };
 
   const reorderPages = (sourceId, targetId) => {
-    if (!sourceId || sourceId === targetId) return;
-    const order = pages.map((page) => page.id).filter((pageId) => pageId !== sourceId);
+    if (sourceId === targetId || !pages.some(page => page.id === sourceId && page.kind !== "contents") ||
+        !pages.some(page => page.id === targetId && page.kind !== "contents")) return;
+    const order = pages.filter(page => page.kind !== "contents" && page.id !== sourceId).map(page => page.id);
     const targetIndex = order.indexOf(targetId);
     order.splice(targetIndex < 0 ? order.length : targetIndex, 0, sourceId);
-    updateExpose({ pageOrder: order });
+    updateExpose({ pageOrder: [...order, ...expose.pageOrder.filter(id => !pages.some(page => page.id === id))] });
   };
 
   const selectedCustomBlock = activePage
@@ -1957,7 +1958,7 @@ export default function ExposeView({
         eyebrow: { id: "eyebrow", label: "Dokumenttyp", type: "text", defaultFontSize: COVER_TEXT_FONT_SIZES.eyebrow, fallback: COVER_BLOCK_LAYOUTS.eyebrow },
         leftTitle: { id: "leftTitle", label: "Projekttitel links", type: "text", defaultFontSize: COVER_TEXT_FONT_SIZES.leftTitle, fallback: COVER_BLOCK_LAYOUTS.leftTitle },
         subtitle: { id: "subtitle", label: "Unterzeile", type: "text", defaultFontSize: COVER_TEXT_FONT_SIZES.subtitle, fallback: COVER_BLOCK_LAYOUTS.subtitle },
-        status: { id: "status", label: "Status", type: "text", defaultFontSize: COVER_TEXT_FONT_SIZES.status, fallback: COVER_BLOCK_LAYOUTS.status },
+        status: { id: "status", label: "Status", type: "generated", defaultFontSize: COVER_TEXT_FONT_SIZES.status, fallback: COVER_BLOCK_LAYOUTS.status },
         rightTitle: { id: "rightTitle", label: "Projekttitel", type: "text", defaultFontSize: COVER_TEXT_FONT_SIZES.rightTitle, fallback: COVER_BLOCK_LAYOUTS.rightTitle },
         customer: { id: "customer", label: "Kunde", type: "generated", fallback: COVER_BLOCK_LAYOUTS.customer },
         description: { id: "description", label: "Projektbeschreibung", type: "text", defaultFontSize: COVER_TEXT_FONT_SIZES.description, fallback: COVER_BLOCK_LAYOUTS.description },
@@ -1966,6 +1967,7 @@ export default function ExposeView({
     : activePage?.kind === "visual"
       ? {
           image: { id: "image", label: activePage.visualKind === "image" ? "Projektbild" : "Aufmaßansicht", type: "image", fallback: getVisualTemplateLayouts(activePage.templateId).image },
+          image2: { id: "image2", label: "Zweites Galeriebild", type: "image", fallback: getVisualTemplateLayouts(activePage.templateId).image2 },
           title: { id: "title", label: "Seitentitel", type: "text", defaultFontSize: VISUAL_TEXT_FONT_SIZES.title, fallback: getVisualTemplateLayouts(activePage.templateId).title },
           body: { id: "body", label: "Begleittext", type: "text", defaultFontSize: VISUAL_TEXT_FONT_SIZES.body, fallback: getVisualTemplateLayouts(activePage.templateId).body }
         }[selectedBlockId]
@@ -1982,9 +1984,11 @@ export default function ExposeView({
     ? {
         id: selectedCustomBlock.id,
         label: customBlockLabel(selectedCustomBlock.type),
-        type: selectedCustomBlock.type === "logo" ? "logo" : selectedCustomBlock.type,
-        defaultFontSize: selectedCustomBlock.type === "text" ? 9 : undefined,
+        type: isDocumentTextBlock(selectedCustomBlock) ? "text" : selectedCustomBlock.type,
+        defaultFontSize: isDocumentTextBlock(selectedCustomBlock) ? 9 : undefined,
+        sourceRef: selectedCustomBlock.sourceRef,
         wholePdf: selectedCustomBlock.wholePdf === true,
+        qrKind: selectedCustomBlock.qrKind,
         custom: true
       }
     : builtInBlockDefinition;
@@ -1998,8 +2002,8 @@ export default function ExposeView({
     : activePage.kind === "cover"
       ? ({
           eyebrow: getExposeCoverText(expose, "eyebrow", "PROJEKTMAPPE"),
-          leftTitle: getExposeCoverText(expose, "title", project?.title || project?.name || ""),
-          rightTitle: getExposeCoverText(expose, "title", project?.title || project?.name || ""),
+          leftTitle: expose.documentMetadata?.title || getExposeCoverText(expose, "title", project?.title || project?.name || ""),
+          rightTitle: expose.documentMetadata?.title || getExposeCoverText(expose, "title", project?.title || project?.name || ""),
           subtitle: getExposeCoverText(expose, "subtitle", "Entwurf, Aufmaß und Fertigungsunterlagen"),
           status: getExposeCoverText(expose, "status", "ENTWURF"),
           description: getExposeCoverText(expose, "description", project?.description || "")
@@ -2012,6 +2016,22 @@ export default function ExposeView({
           ? String(expose.assetText[activePage.assetId].text ?? "")
           : activePage.fallbackBody;
 
+  const sourceOptions = [
+    ...(blockDefinition?.type === "materials" ? [{ key: JSON.stringify({ kind: "project" }), label: "Projektmaterialien" }] : []),
+    ...cabinets.filter(cabinet => cabinet.id != null).map(cabinet => ({
+      key: JSON.stringify({ kind: "cabinet", id: String(cabinet.id) }), label: cabinet.name || String(cabinet.id)
+    })),
+    ...(blockDefinition?.type === "front" ? manifest.sources.viewAssets.map(view => ({
+      key: JSON.stringify({ kind: "view", id: String(view.id) }), label: view.label
+    })) : [])
+  ];
+  const updateSource = sourceRef => {
+    if (!activePage || !selectedCustomBlock) return;
+    updateExpose({ customBlocks: { ...expose.customBlocks, [activePage.id]:
+      customBlocksForPage(expose, activePage.id).map(block => block.id === selectedCustomBlock.id ? { ...block, sourceRef } : block)
+    } });
+  };
+
   const saveLabel = saveStatus === "saving"
     ? "Wird gespeichert …"
     : saveStatus === "error"
@@ -2021,6 +2041,8 @@ export default function ExposeView({
         : "Automatisch gespeichert";
 
   return (
+    <DocumentMetadata.Provider value={metadata}>
+    <DocumentSources.Provider value={manifest.sources}>
     <div className="flex h-full min-h-0 flex-col bg-[#0c1217]">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#2a3741] bg-[#152029] px-4">
         <div>
@@ -2028,6 +2050,20 @@ export default function ExposeView({
           <p className="mt-0.5 text-[10px] text-[#6f818e]">{activePage ? (editing ? `${activePage.label} · Einzelansicht` : `${activePage.label} · Vorschau · Seite ${activePageIndex + 1} von ${pages.length}`) : `${pages.length} Seiten · Gesamtansicht`}</p>
         </div>
         <div className="flex items-center gap-2">
+          {onProfileChange && (
+            <select aria-label="Druckprofil" value={profileId} disabled={printing}
+              onChange={event => onProfileChange(event.target.value)} className="rounded border border-[#344957] bg-[#101920] px-2 py-1 text-xs text-[#dfe9ef]">
+              {Object.entries(EXPOSE_PROFILES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          )}
+          {!editing && printPages.length > 0 && (
+            <select value={activePage?.chapter ?? ""} aria-label="Kapitel der Druckvorschau"
+              className="rounded border border-[#344957] bg-[#101920] px-2 py-1 text-xs text-[#dfe9ef]"
+              onChange={event => setActivePageId(printPages.find(page => page.chapter === event.target.value)?.id ?? null)}>
+              <option value="">Alle Kapitel</option>
+              {[...new Set(printPages.map(page => page.chapter))].map(id => <option key={id} value={id}>{DOCUMENT_CHAPTERS[id]}</option>)}
+            </select>
+          )}
           {!editing && activePage && (
             <div className="flex items-center gap-1 rounded-md border border-[#344957] bg-[#101920] p-0.5" role="group" aria-label="Durch Exposé-Seiten blättern">
               <button type="button" onClick={() => setActivePageId(null)} className="rounded px-2 py-1 text-[10px] font-semibold text-[#b8c7d0] hover:bg-[#223541]" aria-label="Alle Exposé-Seiten anzeigen">Alle Seiten</button>
@@ -2049,59 +2085,38 @@ export default function ExposeView({
           ) : (
             <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-2 rounded-md border border-[#405d70] bg-[#203746] px-3 py-1.5 text-[11px] font-semibold text-[#cee6f4] hover:bg-[#29495d]"><AufmasIcon name="edit" className="size-4" /> Bearbeiten</button>
           ))}
-          <button type="button" onClick={onPrint} disabled={printing} className="inline-flex items-center gap-2 rounded-md border border-[#466a7f] bg-[#234052] px-3 py-1.5 text-[11px] font-semibold text-[#d6ebf6] hover:bg-[#2d5268] disabled:opacity-50" title="Exposé als PDF drucken">
+          <button type="button" onClick={() => setPrintDialogOpen(true)} disabled={printing} className="inline-flex items-center gap-2 rounded-md border border-[#466a7f] bg-[#234052] px-3 py-1.5 text-[11px] font-semibold text-[#d6ebf6] hover:bg-[#2d5268] disabled:opacity-50" title="Exposé als PDF drucken">
             <AufmasIcon name="print" className="size-4" /> {printing ? "PDF wird erstellt …" : "Drucken"}
           </button>
         </div>
       </header>
 
+      {printDialogOpen && <DocumentPrintDialog manifest={manifest} photos={photos} project={project}
+        branding={companySettings?.branding} onOptions={readOnly ? null : updateExpose} onPrint={onPrint}
+        onClose={() => setPrintDialogOpen(false)} onOpenWarning={({ pageId, blockId }) => {
+          setPrintDialogOpen(false);
+          choosePage(pageId);
+          if (!readOnly) {
+            setEditing(true);
+            setSelectedBlockId(blockId);
+          }
+        }} />}
+
       <div className={`grid min-h-0 flex-1 ${editing ? "grid-cols-[184px_minmax(0,1fr)_292px]" : "grid-cols-1"}`}>
         {editing && <aside className="min-h-0 overflow-y-auto border-r border-[#2a3741] bg-[#141e26] p-3">
           <div className="flex items-center justify-between gap-2 px-1">
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#718391]">Seiten</p>
-            <button type="button" onClick={addManualPage} disabled={readOnly} className="inline-flex items-center gap-1 rounded border border-[#3b5667] bg-[#1d303b] px-2 py-1 text-[9px] font-semibold text-[#bcd6e4] hover:bg-[#274454] disabled:opacity-40" title="Neue Seite nach der aktiven Seite einfügen"><AufmasIcon name="plus" className="size-3" /> Seite</button>
+            <button type="button" onClick={() => addManualPage()} disabled={readOnly} className="inline-flex items-center gap-1 rounded border border-[#3b5667] bg-[#1d303b] px-2 py-1 text-[9px] font-semibold text-[#bcd6e4] hover:bg-[#274454] disabled:opacity-40" title="Neue Seite nach der aktiven Seite einfügen"><AufmasIcon name="plus" className="size-3" /> Seite</button>
           </div>
-          <div className="mt-2 space-y-1">
-            {pages.map((page, index) => (
-              <div
-                key={page.id}
-                draggable={!readOnly}
-                onDragStart={(event) => {
-                  draggedPageIdRef.current = page.id;
-                  setDraggedPageId(page.id);
-                  event.dataTransfer?.setData("text/plain", page.id);
-                  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-                }}
-                onDragOver={(event) => { if (!readOnly) event.preventDefault(); }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  reorderPages(draggedPageIdRef.current || draggedPageId || event.dataTransfer?.getData("text/plain"), page.id);
-                  draggedPageIdRef.current = null;
-                  setDraggedPageId(null);
-                }}
-                onDragEnd={() => { draggedPageIdRef.current = null; setDraggedPageId(null); }}
-                className={draggedPageId === page.id ? "opacity-45" : ""}
-              >
-                <button type="button" onClick={() => { setActivePageId(page.id); setSelectedBlockId(null); setInsertTool(null); }} className={`flex w-full items-center gap-2 rounded-md border px-2 py-2 text-left text-[10px] ${activePageId === page.id ? "border-[#5687a6] bg-[#223846] text-white" : "border-transparent text-[#91a3af] hover:bg-[#1c2932]"}`}>
-                  <span className="cursor-grab text-[11px] tracking-[-0.2em] text-[#536a78]" title="Seite verschieben">⠿</span>
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded bg-[#0f171d] text-[9px] tabular-nums text-[#718491]">{index + 1}</span>
-                  <span className="min-w-0 flex-1 truncate">{page.label}</span>
-                  {page.optional && <span className={`size-1.5 rounded-full ${pageEnabled(page) ? "bg-[#5daf91]" : "bg-[#6a4b4b]"}`} />}
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 border-t border-[#2a3741] pt-3">
-            <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#718391]">Druckbereiche</p>
-            <div className="mt-1">
-              <SectionSwitch label="Perspektiven" checked={expose.sections.perspectives !== false} disabled={readOnly} onChange={(value) => updateSection("perspectives", value)} />
-              <SectionSwitch label="Aufmaßansichten" checked={expose.sections.measurement !== false} disabled={readOnly} onChange={(value) => updateSection("measurement", value)} />
-              <SectionSwitch label="Korpusblätter" checked={expose.sections.cabinets !== false} disabled={readOnly} onChange={(value) => updateSection("cabinets", value)} />
-              <SectionSwitch label="Zuschnittliste" checked={expose.sections.partsList !== false} disabled={readOnly} onChange={(value) => updateSection("partsList", value)} />
-              <SectionSwitch label="CNC" checked={expose.sections.cnc !== false} disabled={readOnly} onChange={(value) => updateSection("cnc", value)} />
-              <SectionSwitch label="Nesting" checked={expose.sections.nesting !== false} disabled={readOnly} onChange={(value) => updateSection("nesting", value)} />
-            </div>
-          </div>
+          <DocumentPageList pages={pages} sections={expose.sections} activeId={activePage?.id}
+            disabled={readOnly} onSelect={choosePage} onChapterChange={updateSection} onPrintSelection={setPrintSelection}
+            onTemplates={updatePageTemplates} onReorder={reorderPages} />
+          {profileId !== "default" && onProfileReset && (
+            <button type="button" className="mt-3 text-xs text-[#b8c7d0] hover:text-white" disabled={readOnly}
+              onClick={() => { if (window.confirm("Änderungen an diesem Profil verwerfen und Standard wiederherstellen?")) onProfileReset(); }}>
+              Profil zurücksetzen
+            </button>
+          )}
         </aside>}
 
         <main
@@ -2138,7 +2153,8 @@ export default function ExposeView({
                     width: basePageWidth,
                     height: basePageHeight,
                     transform: `scale(${displayScale})`,
-                    transformOrigin: "top left"
+                    transformOrigin: "top left",
+                    filter: !editing && expose.printColor === "mono" ? "grayscale(100%)" : undefined
                   }}
                 >
                   <PageCanvas
@@ -2157,11 +2173,11 @@ export default function ExposeView({
                     onTextChange={(blockId, text) => updateBlockText(activePage, blockId, text)}
                     insertTool={insertTool}
                     onCreateCustomBlock={(type, layout) => createCustomBlock(activePage, type, layout)}
-                    pageNumber={pages.indexOf(activePage) + 1}
+                    pageNumber={printedNumbers.get(activePage.id)}
                   />
-                  {activePage.optional && (
+                  {editing && activePage.optional && (
                     <label data-expose-ui className="absolute right-3 top-3 z-[60] flex cursor-pointer items-center gap-2 rounded-md border border-black/20 bg-white/95 px-2.5 py-1.5 text-[10px] font-semibold text-[#27343b] shadow">
-                      <input type="checkbox" checked={pageEnabled(activePage)} disabled={editorReadOnly} onChange={(event) => togglePage(activePage, event.target.checked)} className="size-3.5 accent-[#39779c]" /> Im Druck verwenden
+                      <input type="checkbox" checked={pageEnabled(activePage)} disabled={editorReadOnly || expose.sections[activePage.chapter] === false} onChange={(event) => togglePage(activePage, event.target.checked)} className="size-3.5 accent-[#39779c]" /> Im Druck verwenden
                     </label>
                   )}
                 </div>
@@ -2169,28 +2185,26 @@ export default function ExposeView({
             </div>
           ) : (
             <div className="mx-auto grid max-w-[1500px] grid-cols-1 gap-5 xl:grid-cols-2">
-              {pages.map((page, index) => (
+              {pages.map((page) => (
                 <div
                   key={page.id}
                   className={`group relative overflow-hidden text-left shadow-[0_14px_45px_rgba(0,0,0,.42)] transition hover:-translate-y-0.5 hover:ring-2 hover:ring-[#5ba2cd] ${pageEnabled(page) ? "" : "opacity-45 grayscale"}`}
-                  style={{ aspectRatio: `${page.width}/${page.height}` }}
-                  onClick={() => { setActivePageId(page.id); setSelectedBlockId(null); setInsertTool(null); }}
+                  style={{ aspectRatio: `${page.width}/${page.height}`, filter: !editing && expose.printColor === "mono" ? "grayscale(100%)" : undefined }}
+                  onClick={() => choosePage(page.id)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      setActivePageId(page.id);
-                      setSelectedBlockId(null);
-                      setInsertTool(null);
+                      choosePage(page.id);
                     }
                   }}
                   role="button"
                   tabIndex={0}
                   aria-label={`${page.label} ${editing ? "bearbeiten" : "öffnen"}`}
                 >
-                  <PageCanvas page={page} expose={expose} project={project} photos={photos} materials={materials} companySettings={companySettings} editable={false} selectedBlockId={null} setSelectedBlockId={() => {}} readOnly snapTolerance={snapTolerance} onLayoutChange={() => {}} onTextChange={() => {}} insertTool={null} onCreateCustomBlock={() => {}} pageNumber={index + 1} />
-                  {page.optional && (
+                  <PageCanvas page={page} expose={expose} project={project} photos={photos} materials={materials} companySettings={companySettings} editable={false} selectedBlockId={null} setSelectedBlockId={() => {}} readOnly snapTolerance={snapTolerance} onLayoutChange={() => {}} onTextChange={() => {}} insertTool={null} onCreateCustomBlock={() => {}} pageNumber={printedNumbers.get(page.id)} />
+                  {editing && page.optional && (
                     <label className="absolute right-2 top-2 z-[60] flex cursor-pointer items-center gap-1.5 rounded bg-white/90 px-2 py-1 text-[9px] font-semibold text-[#27343b] shadow" onClick={(event) => event.stopPropagation()}>
-                      <input type="checkbox" checked={pageEnabled(page)} disabled={editorReadOnly} onChange={(event) => togglePage(page, event.target.checked)} className="size-3 accent-[#39779c]" /> Druck
+                      <input type="checkbox" checked={pageEnabled(page)} disabled={editorReadOnly || expose.sections[page.chapter] === false} onChange={(event) => togglePage(page, event.target.checked)} className="size-3 accent-[#39779c]" /> Druck
                     </label>
                   )}
                 </div>
@@ -2206,10 +2220,22 @@ export default function ExposeView({
           readOnly={editorReadOnly || blockDefinition?.type === "generated"}
           insertTool={insertTool}
           onInsertToolChange={(tool) => { setInsertTool(tool); setSelectedBlockId(null); }}
-          onTemplateChange={(templateId) => activePage && updatePageTemplate(activePage.id, templateId)}
+          onTemplateChange={(templateId) => activePage && updatePageTemplates([activePage], templateId)}
+          showFooter={Boolean(expose.pageLayouts[activePage?.id]?.showFooter)}
+          onFooterChange={showFooter => updateExpose({ pageLayouts: {
+            ...expose.pageLayouts, [activePage.id]: { ...expose.pageLayouts[activePage.id], showFooter }
+          } })}
           onManualPageChange={(patch) => activePage?.kind === "manual" && updateManualPage(activePage.id, patch)}
           onPageOrientationChange={(orientation) => activePage?.kind === "manual" && updateManualPageOrientation(activePage.id, orientation)}
           onRemoveManualPage={() => activePage?.kind === "manual" && removeManualPage(activePage.id)}
+          metadataValues={{ status: metadata.status === DOCUMENT_STATUSES.released ? "released" : "draft", ...expose.documentMetadata }}
+          onMetadataChange={patch => updateExpose({ documentMetadata: { ...expose.documentMetadata, ...patch } })}
+          onNestingStyleChange={nestingStyle => updateExpose({ nestingStyle })}
+          onCabinetOptionsChange={updateCabinetOptions}
+          onAddCabinetDetail={id => addManualPage(cabinets.find(cabinet => String(cabinet.id) === id))}
+          sourceOptions={sourceOptions}
+          onSourceChange={updateSource}
+          profileId={profileId}
           onCncProgramsPerPageChange={(count) => updateExpose({ cncProgramsPerPage: count })}
           onLayoutChange={(layout) => activePage && blockDefinition && updateBlockLayout(activePage.id, blockDefinition.id, layout)}
           onReset={() => activePage && blockDefinition && resetBlockLayout(activePage.id, blockDefinition.id)}
@@ -2227,5 +2253,7 @@ export default function ExposeView({
         />}
       </div>
     </div>
+    </DocumentSources.Provider>
+    </DocumentMetadata.Provider>
   );
 }

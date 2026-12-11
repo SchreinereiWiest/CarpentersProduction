@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import axios from "axios";
+import { PREFLIGHT_CONFIRMATION_REQUIRED } from "@Engine/contracts/project/preflight-workflow.js";
+import PreflightTransitionDialog from "../preflight/PreflightTransitionDialog.jsx";
 
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
@@ -33,7 +35,7 @@ export default function ProjectSettings() {
 
   const [projectState, setProjectState] = useState("inactive");
   const [savedProjectState, setSavedProjectState] = useState("inactive");
-  const [activationError, setActivationError] = useState("");
+  const [activationWarning, setActivationWarning] = useState(null);
 
   const [selectedCustomer, setSelectedCustomer] = useState(null);
 
@@ -105,6 +107,44 @@ export default function ProjectSettings() {
   // Save project
   // --------------------------------------------------
 
+  const activateVisibility = async (customerId, confirmWithoutPreflight = false) => {
+    if (!confirmWithoutPreflight) {
+      try {
+        await syncProjectForProduction(projectId);
+      } catch {
+        setActivationWarning({
+          customerId,
+          message: "Offene Projektänderungen konnten nicht synchronisiert werden. Der aktuelle Stand ist noch nicht geprüft."
+        });
+        return;
+      }
+    }
+
+    try {
+      await axios.put(`/api/projects/update/${projectId}`, {
+        customerId, status: "active", ...(confirmWithoutPreflight && { confirmWithoutPreflight })
+      });
+      setProjectState("active");
+      setSavedProjectState("active");
+      setActivationWarning(null);
+    } catch (error) {
+      const warning = error.response?.data;
+      if (warning?.code !== PREFLIGHT_CONFIRMATION_REQUIRED) throw error;
+      setActivationWarning({ customerId, message: warning.message });
+    }
+  };
+
+  const confirmActivation = async () => {
+    setSaving(true);
+    try {
+      await activateVisibility(activationWarning.customerId, true);
+    } catch (error) {
+      alert(error.response?.data?.message ?? error.message ?? "Das Projekt konnte nicht aktiviert werden.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -119,7 +159,7 @@ export default function ProjectSettings() {
     }
 
     setSaving(true);
-    setActivationError("");
+    setActivationWarning(null);
 
     try {
       if (localOnly) {
@@ -150,6 +190,10 @@ export default function ProjectSettings() {
           setProjectState(uploadedProject.status);
           setSavedProjectState(uploadedProject.status);
           setLocalOnly(false);
+          if (projectState === "active" && uploadedProject.status !== "active") {
+            setProjectState("active");
+            await activateVisibility(selectedCustomer.id);
+          }
         }
         return;
       }
@@ -209,11 +253,8 @@ export default function ProjectSettings() {
          * Neue Dateien zurücksetzen
          */
         setNewFiles([]);
-        if (activating) {
-          await syncProjectForProduction(projectId);
-          await axios.put(updatePath, { customerId: selectedCustomer.id, status: "active" });
-        }
-        setSavedProjectState(projectState);
+        if (activating) await activateVisibility(selectedCustomer.id);
+        else setSavedProjectState(projectState);
 
         /*
          * Projekt neu laden
@@ -225,11 +266,7 @@ export default function ProjectSettings() {
         setProjectFiles(project.files ?? []);
     } catch (error) {
       console.error("Projekt konnte nicht gespeichert werden:", error);
-      if (error.response?.data?.error === "PREFLIGHT_REQUIRED") {
-        setActivationError(error.response.data.message);
-      } else {
-        alert(error?.response?.data?.message ?? error.message ?? "Projekt konnte nicht gespeichert werden.");
-      }
+      alert(error?.response?.data?.message ?? error.message ?? "Projekt konnte nicht gespeichert werden.");
     } finally {
       setSaving(false);
     }
@@ -402,9 +439,12 @@ export default function ProjectSettings() {
         <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
           <ProjectBar selected={8} />
         </div>
-        {activationError && <p role="alert" className="mx-4 mt-4 rounded-lg border border-amber-700 bg-amber-950 p-3 text-sm text-amber-100">
-          {activationError} <Link className="ml-2 underline" to={`/Projects/Preflight/${projectId}`}>Prüfprotokoll öffnen</Link>
-        </p>}
+        {activationWarning && <PreflightTransitionDialog projectId={projectId} message={activationWarning.message}
+          continueLabel="Trotzdem aktivieren" onContinue={confirmActivation} busy={saving}
+          onCancel={() => {
+            setActivationWarning(null);
+            setProjectState(savedProjectState);
+          }} />}
 
         {/* Scrollable content */}
 
@@ -533,7 +573,7 @@ export default function ProjectSettings() {
                   </div>
 
                   <p className="text-xs text-gray-400 mt-2">
-                    Aus der allgemeinen Projektübersicht ausblenden
+                    Blendet das Projekt aus. Der letzte Prüflauf bleibt erhalten, ältere Prüfläufe und Snapshots werden gelöscht.
                   </p>
                 </button>
               </div>

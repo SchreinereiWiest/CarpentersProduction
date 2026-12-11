@@ -7,9 +7,9 @@ import { write } from "../services/persistence.js";
 import { READ_OPTIONS } from "../services/defaults/persistence.defaults.js";
 import { invalid, number, textValue, uuid, yearValue } from "../services/validation/values.js";
 import { presentWorkAssignment, removeProjectAssignment, upsertWorkAssignment, WORK_ASSIGNMENT_KIND, workAssignmentAccess, workAssignmentPeopleInclude } from "../../assignments/work-assignment.service.js";
-import { initializeProjectStartDate, PROJECT_START_STAGES } from "../../projects/project.logic.js";
+import { activateProject, COMPLETED_STAGE, initializeProjectStartDate, PRODUCTION_STAGE, PROJECT_START_STAGES, updateProjectStage } from "../../projects/project.logic.js";
 
-import { assertProductionRelease } from "../../projects/preflight/service.js";
+import { keepLatestPreflightRun, requirePreflightConfirmation } from "../../projects/preflight/service.js";
 import { lockProjectFiles } from "../../projects/project-file-versions.js";
 
 const goalInclude = { checkpoints: { orderBy: [{ date: "asc" }, { createdAt: "asc" }] } };
@@ -362,20 +362,20 @@ export async function saveProjectStage(req, res) {
   const result = await write(req, "project-stage.save", async db => {
     await lockProjectFiles(db, projectId);
     await assertProject(db, projectId);
-    if (PROJECT_START_STAGES.has(stageId)) {
-      const current = await db.managementProjectStage.findFirst({ where: { projectId }, select: { stageId: true } });
-      if (current?.stageId !== stageId) await assertProductionRelease(db, projectId);
+    if (stageId === PRODUCTION_STAGE && req.body?.confirmWithoutPreflight !== true) {
+      await requirePreflightConfirmation(db, projectId);
     }
-    const stage = await db.managementProjectStage.upsert({
-      where: { tenantId_projectId: { tenantId: getTenantId(), projectId } },
-      create: { projectId, stageId, position },
-      update: { stageId, position }
-    });
-    if (PROJECT_START_STAGES.has(stageId)) {
+    const stage = await updateProjectStage(db, projectId, stageId, position);
+    if (stageId === PRODUCTION_STAGE) {
+      await activateProject(db, projectId, stage.updatedAt);
+    } else if (PROJECT_START_STAGES.has(stageId)) {
       await initializeProjectStartDate(db, projectId, stage.updatedAt);
     }
+    if (stageId === COMPLETED_STAGE) {
+      await keepLatestPreflightRun(db, projectId);
+    }
     return stage;
-  });
+  }, { timeout: 60_000 });
   res.json(result);
 }
 

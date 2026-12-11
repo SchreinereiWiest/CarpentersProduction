@@ -17,7 +17,7 @@ const statusInfo = {
   unverified: ["Prüfung erforderlich", "Den gespeicherten Projektstand prüfen.", "text-blue-200"],
   stale: ["Prüfung veraltet", "Der Projektstand hat sich geändert. Eine neue Prüfung ist erforderlich.", "text-amber-300"],
   failed: ["Freigabe gesperrt", "Sperrende Befunde beheben und erneut prüfen.", "text-red-300"],
-  review: ["Geprüft · Freigabe offen", "Bericht prüfen und den Stand zur Fertigung freigeben.", "text-amber-300"],
+  review: ["Geprüft · Freigabe offen", "Die Freigabe setzt das Projekt auf Aktiv und im Management auf Fertigung.", "text-amber-300"],
   released: ["Für die Fertigung freigegeben", "Die Freigabe gilt für den aktuell gespeicherten Projektstand.", "text-green-300"]
 };
 const errorMessage = error => error.response?.data?.message ?? error.message ?? "Das Prüfprotokoll konnte nicht geladen werden.";
@@ -191,7 +191,7 @@ function PreflightDashboard({ projectId }) {
       await axios.post(`${base}/runs/${data.run.id}/release`, { reason });
       setSelectedId(data.run.id);
       setReason("");
-    }, "Fertigungsfreigabe erteilt.");
+    }, "Projekt aktiviert und im Management auf Fertigung gesetzt.");
   };
 
   const restore = entry => {
@@ -228,6 +228,14 @@ function PreflightDashboard({ projectId }) {
         {data.status === "released" && data.projectStatus !== "active" &&
           <Link className={secondaryClass} to={`/Projects/Settings/${projectId}`}>Zu den Projekteinstellungen</Link>}
       </div>}
+      {data?.status === "review" && <form className="mt-4 border-t border-gray-700 pt-4" onSubmit={release}>
+        {requestsReason && <label className="mt-3 block text-sm text-gray-200">
+          Warnungen und offene Prüfgrundlagen mit Begründung bestätigen
+          <textarea className="mt-2 block w-full rounded-md border border-gray-600 bg-gray-900 p-2" required maxLength={2000}
+            value={reason} onChange={event => setReason(event.target.value)} />
+        </label>}
+        <button className={`mt-3 ${primaryClass}`} disabled={busy || Boolean(form) || (requestsReason && !reason.trim())} type="submit">Aktiv setzen und zur Fertigung freigeben</button>
+      </form>}
       {localOnly && <p className="mt-4 text-sm text-gray-300">Lade dieses lokale Projekt über die Projekteinstellungen hoch, um es zu prüfen.</p>}
       {!data && !localOnly && !error && <p className="mt-4 text-sm text-gray-300">Prüfstatus wird geladen …</p>}
     </header>
@@ -261,15 +269,7 @@ function PreflightDashboard({ projectId }) {
       </section>
       {report && report.id === reportId && <PreflightReport key={report.id} report={report} projectId={projectId}
         materials={data.materials} onError={setError} onException={openFindingException} busy={busy} />}
-      {data.status === "review" && reportId === data.run.id && <form className={panelClass} onSubmit={release}>
-        <h2 className="text-lg font-semibold">Fertigungsfreigabe</h2>
-        {requestsReason && <label className="mt-3 block text-sm text-gray-200">
-          Warnungen und offene Prüfgrundlagen mit Begründung bestätigen
-          <textarea className="mt-2 block w-full rounded-md border border-gray-600 bg-gray-900 p-2" required maxLength={2000}
-            value={reason} onChange={event => setReason(event.target.value)} />
-        </label>}
-        <button className={`mt-3 ${primaryClass}`} disabled={busy || (requestsReason && !reason.trim())} type="submit">Zur Fertigung freigeben</button>
-      </form>}
+
       <section className={panelClass}>
         <h2 className="text-lg font-semibold">Prüfhistorie</h2>
         {!data.history.length ? <p className="mt-2 text-sm text-gray-300">Noch keine Prüfläufe gespeichert.</p> :

@@ -126,6 +126,7 @@ export function getCncPrograms(partList = []) {
         const cabinetName = part.cabinetName || part.korpusName || part.CabinetName || "";
         if (!programs.has(key)) {
             programs.set(key, {
+                key,
                 id: String(part.PID ?? `cnc-${programs.size + 1}`),
                 label: String(part.Objektname || part.PID || `CNC-Programm ${programs.size + 1}`),
                 part,

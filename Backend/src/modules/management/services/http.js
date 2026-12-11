@@ -1,3 +1,4 @@
+import { PREFLIGHT_CONFIRMATION_REQUIRED } from "../../../../../Engine/src/contracts/project/preflight-workflow.js";
 import { today } from '../../../../../Engine/src/management/utils/dates.mjs';
 import { yearValue } from './validation/values.js';
 
@@ -19,7 +20,10 @@ export function run(handler) {
       const message = error.status ? error.message
         : conflict ? 'Die Daten wurden zwischenzeitlich geändert. Bitte neu laden.'
           : missing ? 'Eintrag nicht gefunden.' : 'Betriebsdaten konnten nicht verarbeitet werden.';
-      res.status(error.status || (conflict ? 409 : missing ? 404 : 500)).json({ message });
+      res.status(error.status || (conflict ? 409 : missing ? 404 : 500)).json({
+        message,
+        ...(error.code === PREFLIGHT_CONFIRMATION_REQUIRED && { code: error.code })
+      });
     }
   }
   return managementHandler;

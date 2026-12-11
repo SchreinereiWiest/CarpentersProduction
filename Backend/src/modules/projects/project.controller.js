@@ -19,7 +19,8 @@ import {
 } from "../../../../Engine/src/contracts/project/calculation-source.js";
 import { initializeProjectStartDate, newProjectData, projectUpdateData } from "./project.logic.js";
 
-import { assertProductionRelease } from "./preflight/service.js";
+import { PREFLIGHT_CONFIRMATION_REQUIRED } from "../../../../Engine/src/contracts/project/preflight-workflow.js";
+import { keepLatestPreflightRun, requirePreflightConfirmation } from "./preflight/service.js";
 import { collectUnusedProjectObjects, lockProjectFiles } from "./project-file-versions.js";
 
 const managementStage = { select: { stageId: true } };
@@ -68,26 +69,30 @@ export const updateProject = async (req, res) => {
                 where: { id: current.id },
                 data: { ...projectData, ...(changed && { preflightEpoch: { increment: 1 } }) }
             });
-            if (current.status !== "active" && updated.status === "active") {
-                await assertProductionRelease(transaction, current.id);
+            if (current.status !== "active" && updated.status === "active" && req.body.confirmWithoutPreflight !== true) {
+                await requirePreflightConfirmation(transaction, current.id);
+            }
+            if (req.body.status === "archive") {
+                await keepLatestPreflightRun(transaction, current.id);
             }
             if (startDate) {
                 await initializeProjectStartDate(transaction, current.id, startDate);
                 updated.startDate = startDate;
             }
             return updated;
-        });
+        }, { timeout: 60_000 });
 
         return res.status(200).json(project);
 
     } catch (error) {
+        if (error.code === PREFLIGHT_CONFIRMATION_REQUIRED) {
+            return res.status(409).json({ code: error.code, error: error.code, message: error.message });
+        }
         console.error(error);
-        res.status(error.statusCode || 500).json({
-            error: error.code === "PREFLIGHT_REQUIRED" ? error.code : error.statusCode ? error.message : "Internal server error",
-            ...(error.code === "PREFLIGHT_REQUIRED" && { message: error.message })
+        return res.status(error.statusCode || 500).json({
+            error: error.statusCode ? error.message : "Internal server error"
         });
     }
-
 }
 
 

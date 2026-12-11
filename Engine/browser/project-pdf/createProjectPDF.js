@@ -1,22 +1,21 @@
+import { getDocumentFooterLabels, getDocumentMetadata } from "./documentMetadata.js";
+import { getNestingDocumentLayout } from "./nestingDocumentLayout.js";
+import { getDocumentBlocks, isDocumentDataBlock, isDocumentTextBlock, resolveDocumentBlock } from "./documentBlocks.js";
+import { DEFAULT_EXPOSE } from "./exposeConfig.js";
 import {
-    createCabinetSvg,
-    getCabinetFunctionLines,
-    getCabinetInformation
+    createCabinetDocumentSvg,
+    getCabinetDocumentDetails
 } from "./cabinetSvgRenderer.js";
-import {
-    createNestingPlateSvg,
-    getNestingPlateEntries
-} from "./nestingSvgRenderer.js";
-import { paginateNestingCuts } from "../../src/nesting/cutPlan.js";
-import { createCncProgramSvg, getCncPrograms } from "./cncProgramSvgRenderer.js";
+import { getExposeProfile } from "./exposeProfiles.js";
+import { buildDocumentPages } from "./documentPages.js";
+import { createCncProgramSvg } from "./cncProgramSvgRenderer.js";
 import {
     COVER_BLOCK_LAYOUTS,
-    getCabinetImageLayouts,
+    getCabinetCardLayouts,
     getExposeCoverText,
     getExposeBlockLayout,
-    getVisualTemplateLayouts,
-    isExposePageEnabled,
-    normalizeExposeTemplateId
+    getDocumentImagePlacement,
+    getVisualTemplateLayouts
 } from "./exposeLayout.js";
 import { fitWithin, rasterizeImageBlob, rasterizeSvg } from "./svgUtils.js";
 
@@ -26,74 +25,6 @@ const LANDSCAPE_WIDTH = 297;
 const LANDSCAPE_HEIGHT = 210;
 const PAGE_MARGIN = 12;
 const NESTING_RASTER_SCALE = 2.2;
-
-const DEFAULT_EXPOSE = {
-    version: 2,
-    cover: {
-        eyebrow: "PROJEKTMAPPE",
-        title: "",
-        subtitle: "Entwurf, Aufmaß und Fertigungsunterlagen",
-        description: "",
-        status: "ENTWURF",
-        dataDate: "",
-        projectNumber: ""
-    },
-    text: {
-        perspectivesHeading: "Perspektiven & Gestaltung",
-        perspectivesBody: "Visualisierungen und Projektbilder geben einen Überblick über Gestaltung, Proportionen und Materialwirkung.",
-        measurementHeading: "Aufmaß & Planung",
-        measurementBody: "Technische Ansichten aus dem Aufmaß. Verbindlich sind die eingetragenen Maße und die freigegebenen Fertigungsunterlagen.",
-        cabinetIntro: "Korpusblätter mit Außenmaßen, Material, Konstruktion und Funktionen.",
-        nestingIntro: "Nesting / Verschnittoptimierung",
-        footerNote: "Projektunterlagen · nur gültig mit aktuellem Datenstand"
-    },
-    sections: {
-        perspectives: true,
-        measurement: true,
-        cabinets: true,
-        partsList: true,
-        cnc: true,
-        nesting: true
-    },
-    selectedImageIds: [],
-    selectedViewIds: [],
-    assetText: {},
-    coverTextOverrides: {},
-    customBlocks: {},
-    imageOverrides: {},
-    pageTemplates: {},
-    manualPages: [],
-    pageOrder: [],
-    cncProgramsPerPage: 4,
-    disabledPageIds: [],
-    pageLayouts: {}
-};
-
-const normalizeExpose = value => ({
-    ...DEFAULT_EXPOSE,
-    ...(value ?? {}),
-    version: 2,
-    cover: { ...DEFAULT_EXPOSE.cover, ...(value?.cover ?? {}) },
-    text: { ...DEFAULT_EXPOSE.text, ...(value?.text ?? {}) },
-    sections: { ...DEFAULT_EXPOSE.sections, ...(value?.sections ?? {}) },
-    selectedImageIds: Array.isArray(value?.selectedImageIds) ? value.selectedImageIds.map(String) : [],
-    selectedViewIds: Array.isArray(value?.selectedViewIds) ? value.selectedViewIds.map(String) : [],
-    assetText: value?.assetText && typeof value.assetText === "object" ? value.assetText : {},
-    coverTextOverrides: value?.coverTextOverrides && typeof value.coverTextOverrides === "object" ? value.coverTextOverrides : {},
-    customBlocks: value?.customBlocks && typeof value.customBlocks === "object" ? value.customBlocks : {},
-    imageOverrides: value?.imageOverrides && typeof value.imageOverrides === "object" ? value.imageOverrides : {},
-    pageTemplates: Object.fromEntries(Object.entries(value?.pageTemplates && typeof value.pageTemplates === "object" ? value.pageTemplates : {}).map(([pageId, templateId]) => [pageId, templateId === "standard" ? "info" : templateId === "subtitle" ? "title" : templateId])),
-    manualPages: Array.isArray(value?.manualPages)
-        ? value.manualPages.map(page => ({
-            ...page,
-            orientation: page?.orientation === "portrait" ? "portrait" : "landscape"
-        }))
-        : [],
-    pageOrder: Array.isArray(value?.pageOrder) ? value.pageOrder.map(String) : [],
-    cncProgramsPerPage: Math.max(1, Math.min(8, Number(value?.cncProgramsPerPage) || 4)),
-    disabledPageIds: Array.isArray(value?.disabledPageIds) ? value.disabledPageIds.map(String) : [],
-    pageLayouts: value?.pageLayouts && typeof value.pageLayouts === "object" ? value.pageLayouts : {}
-});
 
 const cleanFileName = value => String(value || "Projekt")
     .split("")
@@ -152,13 +83,13 @@ const drawFooter = (doc, expose, projectTitle, pageNumber = null) => {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(5.8);
     doc.setTextColor(105, 111, 114);
-    doc.text(expose.text.footerNote || "Projektunterlagen", PAGE_MARGIN, height - 5.4);
-    doc.text(projectTitle, width / 2, height - 5.4, { align: "center" });
+    const [left, middle] = getDocumentFooterLabels(expose.metadata);
+    doc.text(doc.splitTextToSize(left, width * 0.39)[0], PAGE_MARGIN, height - 5.4);
+    doc.text(doc.splitTextToSize(middle || projectTitle, width * 0.32)[0], width * 0.64, height - 5.4, { align: "center" });
     if (pageNumber != null) doc.text(String(pageNumber).padStart(2, "0"), width - PAGE_MARGIN, height - 5.4, { align: "right" });
 };
 
-const drawSectionHeader = (doc, section, title, subtitle, expose, projectTitle, { minimal = false } = {}) => {
-    const pageNumber = doc.getNumberOfPages() - 1;
+const drawSectionHeader = (doc, section, title, subtitle, expose, projectTitle, { minimal = false, pageNumber } = {}) => {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(6.5);
     doc.setTextColor(...(minimal ? [88, 99, 104] : [174, 96, 51]));
@@ -222,21 +153,19 @@ const drawLayoutText = (doc, text, layout, {
     doc.text(lines, layout.x, layout.y + fontSize * 0.3528, { lineHeightFactor });
 };
 
-const drawCover = async (doc, { expose, project, customer, branding, warnings, imageAssets }) => {
+const drawCover = (doc, { expose, project, customer, branding, warnings, pageNumber, templateId }) => {
     const projectTitle = project?.title || project?.name || "Projekt";
-    const coverTitle = getExposeCoverText(expose, "title", projectTitle);
+    const coverTitle = expose.documentMetadata?.title?.trim() || getExposeCoverText(expose, "title", projectTitle);
     const customerName = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
     const description = getExposeCoverText(
         expose,
         "description",
-        project?.description || "Projektunterlagen und Planungsstand in einer klaren Dokumentation."
+        expose.profileId === "customer" ? "" : project?.description || "Projektunterlagen und Planungsstand in einer klaren Dokumentation."
     );
 
-    doc.addPage("a4", "landscape");
     doc.setFillColor(255, 255, 255);
     doc.rect(0, 0, LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT, "F");
-    const coverTemplate = normalizeExposeTemplateId(expose.pageTemplates?.cover, "title");
-    const minimalTemplate = coverTemplate === "minimal";
+    const minimalTemplate = templateId === "minimal";
     if (!minimalTemplate) {
         doc.setFillColor(23, 42, 54);
         doc.rect(0, 0, 112, LANDSCAPE_HEIGHT, "F");
@@ -271,7 +200,7 @@ const drawCover = async (doc, { expose, project, customer, branding, warnings, i
     drawLayoutText(doc, getExposeCoverText(expose, "subtitle", DEFAULT_EXPOSE.cover.subtitle), layout("subtitle"), {
         fontSize: layout("subtitle").fontSize ?? 8.5, color: minimalTemplate ? [93, 105, 111] : [190, 202, 208], lineHeightFactor: 1.35
     });
-    drawLayoutText(doc, getExposeCoverText(expose, "status", "ENTWURF"), layout("status"), {
+    drawLayoutText(doc, expose.metadata.status, layout("status"), {
         style: "bold", fontSize: layout("status").fontSize ?? 6.5, color: [174, 96, 51], transform: value => value.toUpperCase()
     });
     drawLayoutText(doc, coverTitle, layout("rightTitle"), {
@@ -292,10 +221,10 @@ const drawCover = async (doc, { expose, project, customer, branding, warnings, i
     doc.line(meta.x, meta.y, meta.x + meta.width, meta.y);
     doc.setFontSize(6.2);
     doc.setTextColor(104, 111, 114);
-    doc.text(`DATENSTAND ${formatDate(expose.cover.dataDate)}`, meta.x, meta.y + Math.min(8, meta.height));
-    doc.text(expose.cover.projectNumber || "PROJEKTMAPPE", meta.x + meta.width, meta.y + Math.min(8, meta.height), { align: "right" });
-    await drawCustomBlocks(doc, expose, "cover", { imageAssets, branding, warnings });
-    drawFooter(doc, expose, projectTitle, 1);
+    doc.text(`ERSTELLT ${expose.metadata.created}`, meta.x, meta.y + Math.min(5, meta.height));
+    if (expose.cover.dataDate) doc.text(`DATENSTAND ${formatDate(expose.cover.dataDate)}`, meta.x, meta.y + Math.min(10, meta.height));
+    doc.text(expose.metadata.projectNumber || expose.metadata.type.toUpperCase(), meta.x + meta.width, meta.y + Math.min(5, meta.height), { align: "right" });
+    drawFooter(doc, expose, projectTitle, pageNumber);
 };
 
 const prepareRaster = async asset => {
@@ -307,85 +236,74 @@ const prepareRaster = async asset => {
             height: asset.height || 1
         };
     }
-    return rasterizeImageBlob(asset.blob);
+    if (!asset?.blob) throw new Error("Bilddatei fehlt.");
+    return rasterizeImageBlob(asset.blob, { maxDimension: 3600 });
 };
 
-export const getContainedImagePlacement = ({
-    sourceWidth,
-    sourceHeight,
-    targetWidth,
-    targetHeight,
-    zoom = 1,
-    cropX = 50,
-    cropY = 50
-}) => {
-    const safeSourceWidth = Math.max(1, Number(sourceWidth) || 1);
-    const safeSourceHeight = Math.max(1, Number(sourceHeight) || 1);
-    const safeTargetWidth = Math.max(1, Number(targetWidth) || 1);
-    const safeTargetHeight = Math.max(1, Number(targetHeight) || 1);
-    const containScale = Math.min(
-        safeTargetWidth / safeSourceWidth,
-        safeTargetHeight / safeSourceHeight
-    );
-    const drawWidth = safeSourceWidth * containScale * Math.max(1, Number(zoom) || 1);
-    const drawHeight = safeSourceHeight * containScale * Math.max(1, Number(zoom) || 1);
-    const positionX = Math.max(0, Math.min(100, Number(cropX) || 0)) / 100;
-    const positionY = Math.max(0, Math.min(100, Number(cropY) || 0)) / 100;
-    return {
-        x: drawWidth <= safeTargetWidth
-            ? (safeTargetWidth - drawWidth) / 2
-            : -(drawWidth - safeTargetWidth) * positionX,
-        y: drawHeight <= safeTargetHeight
-            ? (safeTargetHeight - drawHeight) / 2
-            : -(drawHeight - safeTargetHeight) * positionY,
-        width: drawWidth,
-        height: drawHeight
-    };
-};
+export { getDocumentImagePlacement as getContainedImagePlacement } from "./exposeLayout.js";
 
-const cropRasterToLayout = (raster, layout) => new Promise((resolve, reject) => {
+const cropRasterToLayout = (raster, layout, { printQuality, printColor } = {}) => new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => {
-        const sourceWidth = image.naturalWidth || raster.width || 1;
-        const sourceHeight = image.naturalHeight || raster.height || 1;
-        const canvas = document.createElement("canvas");
-        const rasterScale = Math.min(6, 1800 / layout.width, 1800 / layout.height);
-        canvas.width = Math.max(1, Math.round(layout.width * rasterScale));
-        canvas.height = Math.max(1, Math.round(layout.height * rasterScale));
-        const context = canvas.getContext("2d");
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        const placement = getContainedImagePlacement({
-            sourceWidth,
-            sourceHeight,
-            targetWidth: canvas.width,
-            targetHeight: canvas.height,
-            zoom: layout.zoom,
-            cropX: layout.cropX,
-            cropY: layout.cropY
-        });
-        context.drawImage(
-            image,
-            placement.x,
-            placement.y,
-            placement.width,
-            placement.height
-        );
-        resolve({ dataUrl: canvas.toDataURL("image/png"), format: "PNG" });
+        try {
+            const sourceWidth = image.naturalWidth || raster.width || 1;
+            const sourceHeight = image.naturalHeight || raster.height || 1;
+            const canvas = document.createElement("canvas");
+            const highQuality = printQuality === "high";
+            const maxDimension = highQuality ? 3600 : 1800;
+            const pixelsPerMm = highQuality ? 300 / 25.4 : 6;
+            const rasterScale = Math.min(pixelsPerMm, maxDimension / layout.width, maxDimension / layout.height);
+            canvas.width = Math.max(1, Math.round(layout.width * rasterScale));
+            canvas.height = Math.max(1, Math.round(layout.height * rasterScale));
+            const context = canvas.getContext("2d");
+            if (!context) throw new Error("Bildfläche konnte nicht initialisiert werden.");
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            const placement = getDocumentImagePlacement({
+                sourceWidth,
+                sourceHeight,
+                targetWidth: canvas.width,
+                targetHeight: canvas.height,
+                fit: layout.fit,
+                zoom: layout.zoom,
+                cropX: layout.cropX,
+                cropY: layout.cropY
+            });
+            if (printColor === "mono") context.filter = "grayscale(100%)";
+            context.drawImage(
+                image,
+                placement.x,
+                placement.y,
+                placement.width,
+                placement.height
+            );
+            resolve({ dataUrl: canvas.toDataURL("image/png"), format: "PNG" });
+        } catch (error) {
+            reject(error);
+        }
     };
     image.onerror = () => reject(new Error("Der gewählte Bildausschnitt konnte nicht gerendert werden."));
     image.src = raster.dataUrl;
 });
 
-const drawCustomBlocks = async (doc, expose, pageId, { imageAssets = [], branding, warnings }) => {
-    const blocks = Array.isArray(expose.customBlocks?.[pageId])
-        ? expose.customBlocks[pageId]
-        : [];
+const drawCustomBlocks = async (doc, expose, page, { imageAssets = [], branding, warnings, sources }) => {
+    const blocks = getDocumentBlocks(expose, page);
     for (const block of blocks) {
         const layout = block?.layout;
         if (!layout || !(layout.width > 0) || !(layout.height > 0)) continue;
         try {
-            if (block.type === "text") {
+            if (isDocumentDataBlock(block)) {
+                const data = resolveDocumentBlock(block, sources);
+                if (data.warning) warnings.push(`${page.label} · ${data.label}: ${data.warning}`);
+                if (data.image) {
+                    const image = await cropRasterToLayout(await prepareRaster(data.image), layout, expose);
+                    doc.addImage(image.dataUrl, image.format, layout.x, layout.y, layout.width, layout.height, undefined, "FAST");
+                } else {
+                    drawLayoutText(doc, [data.label, ...(data.lines ?? [data.warning])].join("\n"), layout, {
+                        fontSize: layout.fontSize ?? 9, color: [36, 51, 59]
+                    });
+                }
+            } else if (isDocumentTextBlock(block)) {
                 drawLayoutText(doc, block.text ?? "", layout, {
                     fontSize: Math.max(5, Math.min(36, Number(layout.fontSize) || 9)),
                     color: [36, 51, 59],
@@ -409,7 +327,7 @@ const drawCustomBlocks = async (doc, expose, pageId, { imageAssets = [], brandin
             } else if (block.type === "image") {
                 const asset = imageAssets.find(candidate => String(candidate.id) === String(block.imageId));
                 if (!asset) continue;
-                const cropped = await cropRasterToLayout(await prepareRaster(asset), layout);
+                const cropped = await cropRasterToLayout(await prepareRaster(asset), layout, expose);
                 doc.addImage(cropped.dataUrl, cropped.format, layout.x, layout.y, layout.width, layout.height, undefined, "FAST");
             }
         } catch (error) {
@@ -418,71 +336,64 @@ const drawCustomBlocks = async (doc, expose, pageId, { imageAssets = [], brandin
     }
 };
 
-const addVisualPages = async (doc, assets, options) => {
-    const { section, heading, body, expose, projectTitle, warnings, pagePrefix, imageAssets, branding } = options;
-    for (const [index, asset] of (assets ?? []).entries()) {
+const drawVisualPage = async (doc, page, context) => {
+    const { expose, projectTitle, warnings, imageAssets } = context;
+    const { id, assetId, defaultTitle, section, heading, fallbackBody, templateId, pageNumber } = page;
+    const assetCopy = expose.assetText[assetId] ?? {};
+    const pageTitle = Object.hasOwn(assetCopy, "title") ? String(assetCopy.title ?? "") : defaultTitle;
+    const layouts = getVisualTemplateLayouts(templateId);
+    if (!["full-bleed", "caption"].includes(templateId)) {
+        drawSectionHeader(doc, section, "", heading, expose, projectTitle, { minimal: templateId === "minimal", pageNumber });
+    }
+    const primary = page.visualKind === "image" ? context.images.get(assetId) ?? page.asset
+        : context.viewAssets.get(assetId) ?? page.asset;
+    const galleries = [
+        ["image", id, primary],
+        ["image2", `${id}:gallery`, context.images.get(page.galleryAssetId)]
+    ];
+    for (const [blockId, assetKey, defaultAsset] of galleries) {
+        if (!layouts[blockId]) continue;
+        const imageBox = getExposeBlockLayout(expose, id, blockId, layouts[blockId]);
+        const overrideId = expose.imageOverrides[assetKey];
+        const asset = overrideId
+            ? imageAssets.find(candidate => String(candidate.id) === String(overrideId))
+            : defaultAsset;
         try {
-            const assetCopy = expose.assetText?.[asset.id] ?? {};
-            const pageTitle = Object.prototype.hasOwnProperty.call(assetCopy, "title")
-                ? String(assetCopy.title ?? "")
-                : asset.label || asset.name || `${heading} ${index + 1}`;
-            const pageId = `${pagePrefix}:${asset.id}`;
-            const templateId = normalizeExposeTemplateId(expose.pageTemplates?.[pageId]);
-            const templateLayouts = getVisualTemplateLayouts(templateId);
-            const overrideAsset = imageAssets.find(candidate =>
-                String(candidate.id) === String(expose.imageOverrides?.[pageId])
-            );
-            const raster = await prepareRaster(overrideAsset ?? asset);
-            const imageBox = getExposeBlockLayout(expose, pageId, "image", templateLayouts.image);
-            const titleBox = getExposeBlockLayout(expose, pageId, "title", templateLayouts.title);
-            const bodyBox = getExposeBlockLayout(expose, pageId, "body", templateLayouts.body);
-            const cropped = await cropRasterToLayout(raster, imageBox);
-            doc.addPage("a4", "landscape");
-            options.renderedPageIds?.push(pageId);
-            drawSectionHeader(doc, section, "", heading, expose, projectTitle, { minimal: templateId === "minimal" });
-
-            doc.setFillColor(255, 255, 255);
-            doc.setDrawColor(197, 201, 201);
-            doc.roundedRect(imageBox.x, imageBox.y, imageBox.width, imageBox.height, 1.5, 1.5, "FD");
-            doc.addImage(
-                cropped.dataUrl,
-                cropped.format,
-                imageBox.x,
-                imageBox.y,
-                imageBox.width,
-                imageBox.height,
-                undefined,
-                "FAST"
-            );
-
-            doc.setFillColor(228, 221, 209);
-            if (templateId === "info") doc.roundedRect(224, 37, 2.2, 158, 1, 1, "F");
-            if (templateId === "info-horizontal") doc.roundedRect(12, 143, 273, 2.2, 1, 1, "F");
-            drawLayoutText(doc, pageTitle, titleBox, {
-                style: "bold", fontSize: titleBox.fontSize ?? 12.5, color: [28, 40, 47], lineHeightFactor: 1.12
-            });
-            drawLayoutText(
-                doc,
-                Object.prototype.hasOwnProperty.call(assetCopy, "text") ? assetCopy.text : body,
-                bodyBox,
-                {
-                fontSize: bodyBox.fontSize ?? 7.4, color: [83, 98, 105], lineHeightFactor: 1.38
-                }
-            );
-            doc.setFontSize(5.7);
-            doc.setTextColor(116, 123, 126);
-            doc.text(`Ansicht ${index + 1} von ${assets.length}`, 231, 184);
-            await drawCustomBlocks(doc, expose, pageId, { imageAssets, branding, warnings });
-            await options.afterPage?.(pageId);
+            const cropped = await cropRasterToLayout(await prepareRaster(asset), imageBox, expose);
+            doc.addImage(cropped.dataUrl, cropped.format, imageBox.x, imageBox.y, imageBox.width, imageBox.height, undefined, "FAST");
         } catch (error) {
-            warnings.push(`${asset.name || asset.label || "Projektansicht"}: ${error.message}`);
+            warnings.push(`${page.label}: ${error.message}`);
+            drawLayoutText(doc, "Bild nicht verfügbar", { ...imageBox, x: imageBox.x + 5, y: imageBox.y + 5 }, {
+                fontSize: 9, color: [83, 98, 105]
+            });
         }
+    }
+
+    doc.setFillColor(228, 221, 209);
+    if (templateId === "info") doc.roundedRect(224, 37, 2.2, 158, 1, 1, "F");
+    if (templateId === "info-horizontal") doc.roundedRect(12, 143, 273, 2.2, 1, 1, "F");
+    if (layouts.title && layouts.body) {
+        const titleBox = getExposeBlockLayout(expose, id, "title", layouts.title);
+        const bodyBox = getExposeBlockLayout(expose, id, "body", layouts.body);
+        drawLayoutText(doc, pageTitle, titleBox, {
+            style: "bold", fontSize: titleBox.fontSize ?? 12.5, color: [28, 40, 47], lineHeightFactor: 1.12
+        });
+        drawLayoutText(doc, Object.hasOwn(assetCopy, "text") ? assetCopy.text : fallbackBody, bodyBox, {
+            fontSize: bodyBox.fontSize ?? 7.4, color: [83, 98, 105], lineHeightFactor: 1.38
+        });
+    }
+    if (templateId === "caption" || (templateId === "full-bleed" && expose.pageLayouts[id]?.showFooter)) {
+        if (templateId === "full-bleed") {
+            doc.setFillColor(255, 255, 255);
+            doc.rect(0, 199, 297, 11, "F");
+        }
+        drawFooter(doc, expose, projectTitle, pageNumber);
     }
 };
 
 const drawWrappedLines = (doc, lines, x, startY, width, maxY) => {
     const availableHeight = Math.max(1, maxY - startY);
-    let fontSize = 6.2;
+    let fontSize = 7;
     let wrappedLines = [];
     let heightUnits = 1;
     const createLayout = size => {
@@ -491,8 +402,8 @@ const drawWrappedLines = (doc, lines, x, startY, width, maxY) => {
         heightUnits = wrappedLines.reduce((total, wrapped) => total + wrapped.length + 0.3, 0);
     };
     createLayout(fontSize);
-    while (fontSize > 3.5 && heightUnits * fontSize * 0.46 > availableHeight) {
-        fontSize -= 0.2;
+    while (fontSize > 6.01 && heightUnits * fontSize * 0.46 > availableHeight) {
+        fontSize = Math.max(6, fontSize - 0.2);
         createLayout(fontSize);
     }
     doc.setFont("helvetica", "normal");
@@ -507,117 +418,54 @@ const drawWrappedLines = (doc, lines, x, startY, width, maxY) => {
         });
         y += lineHeight * 0.3;
     });
+    return heightUnits * fontSize * 0.46 <= availableHeight;
 };
 
-const drawCabinetCard = async (doc, cabinet, index, x, y, width, height, context, drawingBox) => {
+const drawCabinetCard = async (doc, cabinet, index, card, drawingBox, detail, includeFront, context) => {
+    const { x, y, width, height, header, details } = card;
     doc.setFillColor(250, 249, 246);
     doc.setDrawColor(202, 202, 197);
     doc.roundedRect(x, y, width, height, 1.5, 1.5, "FD");
     doc.setFillColor(32, 47, 57);
-    doc.roundedRect(x, y, width, 15, 1.5, 1.5, "F");
-    doc.rect(x, y + 10, width, 5, "F");
+    doc.rect(x, y, width, header, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(218, 167, 126);
-    doc.text(`B${String(index + 1).padStart(2, "0")}`, x + 5, y + 9.5);
-    doc.setFontSize(11.5);
+    doc.setFontSize(8);
     doc.setTextColor(255, 255, 255);
-    doc.text(String(cabinet.name || `Korpus ${index + 1}`).slice(0, 35), x + 21, y + 9.5);
+    const name = `B${String(index + 1).padStart(2, "0")} · ${cabinet.name || `Korpus ${index + 1}`}`;
+    doc.text(doc.splitTextToSize(name, width - 8)[0], x + 4, y + header * 0.65);
 
-    const svg = createCabinetSvg(cabinet, { cncConfig: context.cncConfig });
-    const targetPixels = fitWithin(svg.width, svg.height, 800, 1050);
-    const raster = await rasterizeSvg(svg.svg, { width: targetPixels.width, height: targetPixels.height });
+    const svg = createCabinetDocumentSvg(cabinet, { cncConfig: context.cncConfig, includeFront });
+    const maxPixels = context.expose.printQuality === "high" ? 2200 : 1050;
+    const targetPixels = fitWithin(svg.width, svg.height, maxPixels, maxPixels);
+    const raster = await rasterizeSvg(svg.svg, { ...targetPixels, monochrome: context.expose.printColor === "mono" });
     const fitted = fitWithin(svg.width, svg.height, drawingBox.width, drawingBox.height);
-
-    const information = getCabinetInformation(cabinet, context.materials)
-        .map(([label, value]) => `${label.toUpperCase()}\n${value}`);
-    const functions = getCabinetFunctionLines(cabinet);
-    const informationBottom = y + height - 52;
-    drawWrappedLines(doc, information, x + 67, y + 23, width - 72, informationBottom);
-    doc.setFillColor(241, 237, 230);
-    doc.setDrawColor(221, 214, 203);
-    doc.roundedRect(x + 65, informationBottom + 3, width - 69, 43, 1.2, 1.2, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.5);
-    doc.setTextColor(143, 91, 58);
-    doc.text("FUNKTIONEN / INNENAUSBAU", x + 69, informationBottom + 10);
-    drawWrappedLines(
-        doc,
-        functions.length ? functions.map(line => `• ${line}`) : ["• Keine Funktionen hinterlegt"],
-        x + 69,
-        informationBottom + 17,
-        width - 77,
-        y + height - 8
-    );
-    doc.addImage(
-        raster.dataUrl,
-        "PNG",
+    doc.addImage(raster.dataUrl, "PNG",
         drawingBox.x + (drawingBox.width - fitted.width) / 2,
-        drawingBox.y + (drawingBox.height - fitted.height) / 2,
-        fitted.width,
-        fitted.height,
-        undefined,
-        "FAST"
-    );
+        drawingBox.y + (drawingBox.height - fitted.height) / 2, fitted.width, fitted.height, undefined, "FAST");
+
+    const { information, functions } = getCabinetDocumentDetails(cabinet, context.materials, detail);
+    const lines = information.map(([label, value]) => `${label}: ${value}`);
+    if (functions.length) lines.push("Funktionen / Innenausbau", ...functions.map(line => `• ${line}`));
+    if (!drawWrappedLines(doc, lines, details.x, details.y + 2, details.width, details.y + details.height)) {
+        context.warnings.push(`${cabinet.name || `Korpus ${index + 1}`}: Detailtext abgeschnitten. Weniger Korpusse pro Blatt oder Übersicht wählen.`);
+    }
 };
 
-const addCabinetPages = async (doc, cabinets, context) => {
-    for (let index = 0; index < cabinets.length; index += 2) {
-        const pageId = `cabinet:${index / 2}`;
-        const templateId = normalizeExposeTemplateId(context.expose.pageTemplates?.[pageId], "cabinet-standard");
-        const area = templateId === "info"
-            ? { x: 12, y: 36, width: 205, height: 159 }
-            : templateId === "info-horizontal"
-                ? { x: 12, y: 36, width: 273, height: 103 }
-                : { x: 12, y: 36, width: 273, height: 159 };
-        const cardGap = 3;
-        const cardWidth = (area.width - cardGap) / 2;
-        const cardHeight = area.height;
-        const cabinetImageFallbacks = getCabinetImageLayouts(templateId, Math.min(2, cabinets.length - index));
-        doc.addPage("a4", "landscape");
-        context.renderedPageIds?.push(pageId);
-        drawSectionHeader(
-            doc,
-            "03 / EINZELBAUTEILE",
-            "Korpusblätter",
-            `${context.expose.text.cabinetIntro} · Einheiten ${String(index + 1).padStart(2, "0")}–${String(Math.min(index + 2, cabinets.length)).padStart(2, "0")}`,
-            context.expose,
-            context.projectTitle,
-            { minimal: templateId === "minimal" }
-        );
-        if (templateId === "info") {
-            doc.setFillColor(228, 221, 209);
-            doc.roundedRect(224, 36, 2.2, 159, 1, 1, "F");
-        } else if (templateId === "info-horizontal") {
-            doc.setFillColor(228, 221, 209);
-            doc.roundedRect(12, 143, 273, 2.2, 1, 1, "F");
-        }
-        await drawCabinetCard(
-            doc,
-            cabinets[index],
-            index,
-            area.x,
-            area.y,
-            cardWidth,
-            cardHeight,
-            context,
-            getExposeBlockLayout(context.expose, pageId, "cabinetImage:0", cabinetImageFallbacks[0])
-        );
-        if (cabinets[index + 1]) {
-            await drawCabinetCard(
-                doc,
-                cabinets[index + 1],
-                index + 1,
-                area.x + cardWidth + cardGap,
-                area.y,
-                cardWidth,
-                cardHeight,
-                context,
-                getExposeBlockLayout(context.expose, pageId, "cabinetImage:1", cabinetImageFallbacks[1])
-            );
-        }
-        await drawCustomBlocks(doc, context.expose, pageId, context);
-        await context.afterPage?.(pageId);
+const drawCabinetPage = async (doc, page, context) => {
+    const { cabinets, index, id, templateId, pageNumber, cabinetDetail } = page;
+    const cards = getCabinetCardLayouts(templateId, cabinets.length);
+    drawSectionHeader(
+        doc, page.section, "Korpusblätter",
+        `${context.expose.text.cabinetIntro} · Einheiten ${index + 1}–${index + cabinets.length}`,
+        context.expose, context.projectTitle, { minimal: templateId === "minimal", pageNumber }
+    );
+    doc.setFillColor(228, 221, 209);
+    if (templateId === "info") doc.roundedRect(224, 36, 2.2, 159, 1, 1, "F");
+    if (templateId === "info-horizontal") doc.roundedRect(12, 143, 273, 2.2, 1, 1, "F");
+    for (const [offset, cabinet] of cabinets.entries()) {
+        const card = cards[offset];
+        const drawing = getExposeBlockLayout(context.expose, id, `cabinetImage:${offset}`, card.drawing);
+        await drawCabinetCard(doc, cabinet, index + offset, card, drawing, cabinetDetail, cabinetDetail === "detail" && cabinets.length === 1, context);
     }
 };
 
@@ -648,7 +496,7 @@ const drawCutPlan = (doc, plan, cutPage, x, y, width, height) => {
     const maximumRows = Math.max(1, ...cutPage.columns.map(column => column.length));
     const rowHeight = Math.min(11.5, available / maximumRows);
     const visibleHeight = Math.max(5.5, rowHeight - 0.8);
-    const fontSize = Math.max(4.2, Math.min(6.2, visibleHeight * 0.46));
+    const fontSize = Math.max(5.5, Math.min(7, visibleHeight * 0.65));
     const columnGap = cutPage.columnCount === 2 ? 2 : 0;
     const totalWidth = width - 10;
     const columnWidth = (totalWidth - columnGap * (cutPage.columnCount - 1)) / cutPage.columnCount;
@@ -697,126 +545,107 @@ const drawCutPlan = (doc, plan, cutPage, x, y, width, height) => {
     }
 };
 
-const addCncPages = async (doc, partList, context) => {
-    const programs = getCncPrograms(partList);
-    const perPage = context.expose.cncProgramsPerPage;
-    for (let start = 0; start < programs.length; start += perPage) {
-        const pageIndex = start / perPage;
-        const pageId = `cnc:${pageIndex}`;
-        const templateId = normalizeExposeTemplateId(context.expose.pageTemplates?.[pageId]);
-        const pagePrograms = programs.slice(start, start + perPage);
-        doc.addPage("a4", "landscape");
-        context.renderedPageIds?.push(pageId);
-        drawSectionHeader(
-            doc,
-            "05 / CNC-PROGRAMME",
-            "CNC-Programme",
-            "Kompakte Linienansichten mit Außenmaßen und vorhandenen Bearbeitungen.",
-            context.expose,
-            context.projectTitle,
-            { minimal: templateId === "minimal" }
-        );
-        const columns = pagePrograms.length <= 1 ? 1 : 2;
-        const rows = Math.ceil(pagePrograms.length / columns);
-        const gap = 2.2;
-        const area = templateId === "info"
-            ? { x: 12, y: 36, width: 205, height: 159 }
-            : templateId === "info-horizontal"
-                ? { x: 12, y: 36, width: 273, height: 103 }
-                : { x: 12, y: 36, width: 273, height: 159 };
-        if (templateId === "info") {
-            doc.setFillColor(228, 221, 209);
-            doc.roundedRect(224, 36, 2.2, 159, 1, 1, "F");
-        } else if (templateId === "info-horizontal") {
-            doc.setFillColor(228, 221, 209);
-            doc.roundedRect(12, 143, 273, 2.2, 1, 1, "F");
+const drawCncPage = async (doc, page, context) => {
+    const { programs: pagePrograms, templateId, pageNumber } = page;
+    drawSectionHeader(
+        doc,
+        "05 / CNC-PROGRAMME",
+        "CNC-Programme",
+        "Kompakte Linienansichten mit Außenmaßen und vorhandenen Bearbeitungen.",
+        context.expose,
+        context.projectTitle,
+        { minimal: templateId === "minimal", pageNumber }
+    );
+    const columns = pagePrograms.length <= 1 ? 1 : 2;
+    const rows = Math.ceil(pagePrograms.length / columns);
+    const gap = 2.2;
+    const area = templateId === "info"
+        ? { x: 12, y: 36, width: 205, height: 159 }
+        : templateId === "info-horizontal"
+            ? { x: 12, y: 36, width: 273, height: 103 }
+            : { x: 12, y: 36, width: 273, height: 159 };
+    if (templateId === "info") {
+        doc.setFillColor(228, 221, 209);
+        doc.roundedRect(224, 36, 2.2, 159, 1, 1, "F");
+    } else if (templateId === "info-horizontal") {
+        doc.setFillColor(228, 221, 209);
+        doc.roundedRect(12, 143, 273, 2.2, 1, 1, "F");
+    }
+    const cardWidth = (area.width - gap * (columns - 1)) / columns;
+    const cardHeight = (area.height - gap * (rows - 1)) / rows;
+    for (const [index, program] of pagePrograms.entries()) {
+        const column = index % columns;
+        const row = Math.floor(index / columns);
+        const x = area.x + column * (cardWidth + gap);
+        const y = area.y + row * (cardHeight + gap);
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(225, 222, 216);
+        doc.setLineWidth(0.15);
+        doc.roundedRect(x, y, cardWidth, cardHeight, 1.4, 1.4, "FD");
+        if (templateId !== "minimal") {
+            doc.setFillColor(207, 157, 119);
+            doc.rect(x, y, cardWidth, 1.1, "F");
         }
-        const cardWidth = (area.width - gap * (columns - 1)) / columns;
-        const cardHeight = (area.height - gap * (rows - 1)) / rows;
-        for (const [index, program] of pagePrograms.entries()) {
-            const column = index % columns;
-            const row = Math.floor(index / columns);
-            const x = area.x + column * (cardWidth + gap);
-            const y = area.y + row * (cardHeight + gap);
-            doc.setFillColor(255, 255, 255);
-            doc.setDrawColor(225, 222, 216);
-            doc.setLineWidth(0.15);
-            doc.roundedRect(x, y, cardWidth, cardHeight, 1.4, 1.4, "FD");
-            if (templateId !== "minimal") {
-                doc.setFillColor(207, 157, 119);
-                doc.rect(x, y, cardWidth, 1.1, "F");
-            }
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(Math.max(5, Math.min(8, cardHeight / 9)));
-            doc.setTextColor(29, 43, 51);
-            doc.text(String(program.label).slice(0, 42), x + 4, y + 7);
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(4.8);
-            doc.setTextColor(102, 112, 117);
-            doc.text(`${program.cabinetNames.join(", ") || "CNC-Programm"} · ${program.quantity}×`, x + 4, y + 12);
-            const graphic = createCncProgramSvg(program, { showDimensions: false });
-            const targetPixels = fitWithin(graphic.width, graphic.height, 1000, 700);
-            const raster = await rasterizeSvg(graphic.svg, { width: targetPixels.width, height: targetPixels.height });
-            const imageBox = { x: x + 1.5, y: y + 13, width: cardWidth - 3, height: cardHeight - 20 };
-            const dimensionSpace = { left: 10, bottom: 9, top: 1, right: 1 };
-            const drawingArea = {
-                x: imageBox.x + dimensionSpace.left,
-                y: imageBox.y + dimensionSpace.top,
-                width: Math.max(1, imageBox.width - dimensionSpace.left - dimensionSpace.right),
-                height: Math.max(1, imageBox.height - dimensionSpace.top - dimensionSpace.bottom)
-            };
-            const fitted = fitWithin(graphic.width, graphic.height, drawingArea.width, drawingArea.height);
-            const drawingX = drawingArea.x + (drawingArea.width - fitted.width) / 2;
-            const drawingY = drawingArea.y + (drawingArea.height - fitted.height) / 2;
-            doc.addImage(raster.dataUrl, "PNG", drawingX, drawingY, fitted.width, fitted.height, undefined, "FAST");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(Math.max(5, Math.min(8, cardHeight / 9)));
+        doc.setTextColor(29, 43, 51);
+        doc.text(String(program.label).slice(0, 42), x + 4, y + 7);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(4.8);
+        doc.setTextColor(102, 112, 117);
+        doc.text(`${program.cabinetNames.join(", ") || "CNC-Programm"} · ${program.quantity}×`, x + 4, y + 12);
+        const graphic = createCncProgramSvg(program, { showDimensions: false });
+        const targetPixels = fitWithin(graphic.width, graphic.height, 1000, 700);
+        const raster = await rasterizeSvg(graphic.svg, { ...targetPixels, monochrome: context.expose.printColor === "mono" });
+        const imageBox = { x: x + 1.5, y: y + 13, width: cardWidth - 3, height: cardHeight - 20 };
+        const dimensionSpace = { left: 10, bottom: 9, top: 1, right: 1 };
+        const drawingArea = {
+            x: imageBox.x + dimensionSpace.left,
+            y: imageBox.y + dimensionSpace.top,
+            width: Math.max(1, imageBox.width - dimensionSpace.left - dimensionSpace.right),
+            height: Math.max(1, imageBox.height - dimensionSpace.top - dimensionSpace.bottom)
+        };
+        const fitted = fitWithin(graphic.width, graphic.height, drawingArea.width, drawingArea.height);
+        const drawingX = drawingArea.x + (drawingArea.width - fitted.width) / 2;
+        const drawingY = drawingArea.y + (drawingArea.height - fitted.height) / 2;
+        doc.addImage(raster.dataUrl, "PNG", drawingX, drawingY, fitted.width, fitted.height, undefined, "FAST");
 
-            // Draw dimensions in PDF units after scaling the program graphic.
-            // Their line width, offsets and font size therefore stay identical
-            // across programs with very different aspect ratios.
-            const bottomDimensionY = drawingY + fitted.height + 2.4;
-            // Match the compact lateral spacing used by the live editor.
-            // Keeping this close to the part also prevents the vertical
-            // dimension from appearing detached on narrow CNC programs.
-            const leftDimensionX = drawingX - 1.4;
-            doc.setDrawColor(23, 36, 43);
-            doc.setLineWidth(0.28);
-            doc.line(drawingX, bottomDimensionY, drawingX + fitted.width, bottomDimensionY);
-            doc.line(drawingX, bottomDimensionY - 1.5, drawingX, bottomDimensionY + 1.5);
-            doc.line(drawingX + fitted.width, bottomDimensionY - 1.5, drawingX + fitted.width, bottomDimensionY + 1.5);
-            doc.line(leftDimensionX, drawingY, leftDimensionX, drawingY + fitted.height);
-            doc.line(leftDimensionX - 1.5, drawingY, leftDimensionX + 1.5, drawingY);
-            doc.line(leftDimensionX - 1.5, drawingY + fitted.height, leftDimensionX + 1.5, drawingY + fitted.height);
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(6.2);
-            doc.setTextColor(23, 36, 43);
-            doc.text(`${formatNumber(program.part.L)} mm`, drawingX + fitted.width / 2, bottomDimensionY + 3.2, { align: "center" });
-            const verticalDimensionText = `${formatNumber(program.part.B)} mm`;
-            const verticalDimensionTextWidth = doc.getTextWidth(verticalDimensionText);
-            doc.text(verticalDimensionText, leftDimensionX - 1.4, drawingY + fitted.height / 2 + verticalDimensionTextWidth / 2, {
-                angle: 90,
-                baseline: "middle"
-            });
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(6.2);
-            doc.setTextColor(72, 87, 95);
-            const thickness = program.part.D ?? program.part.Staerke;
-            doc.text(`${formatNumber(program.part.L)} × ${formatNumber(program.part.B)} × ${thickness == null ? "–" : formatNumber(thickness)} mm · ${(program.part.CNC?.operations ?? []).length} Bearbeitungen`, x + cardWidth / 2, y + cardHeight - 2.8, { align: "center" });
-        }
-        await drawCustomBlocks(doc, context.expose, pageId, context);
-        await context.afterPage?.(pageId);
+        // Draw dimensions in PDF units after scaling the program graphic.
+        // Their line width, offsets and font size therefore stay identical
+        // across programs with very different aspect ratios.
+        const bottomDimensionY = drawingY + fitted.height + 2.4;
+        // Match the compact lateral spacing used by the live editor.
+        // Keeping this close to the part also prevents the vertical
+        // dimension from appearing detached on narrow CNC programs.
+        const leftDimensionX = drawingX - 1.4;
+        doc.setDrawColor(23, 36, 43);
+        doc.setLineWidth(0.28);
+        doc.line(drawingX, bottomDimensionY, drawingX + fitted.width, bottomDimensionY);
+        doc.line(drawingX, bottomDimensionY - 1.5, drawingX, bottomDimensionY + 1.5);
+        doc.line(drawingX + fitted.width, bottomDimensionY - 1.5, drawingX + fitted.width, bottomDimensionY + 1.5);
+        doc.line(leftDimensionX, drawingY, leftDimensionX, drawingY + fitted.height);
+        doc.line(leftDimensionX - 1.5, drawingY, leftDimensionX + 1.5, drawingY);
+        doc.line(leftDimensionX - 1.5, drawingY + fitted.height, leftDimensionX + 1.5, drawingY + fitted.height);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(6.2);
+        doc.setTextColor(23, 36, 43);
+        doc.text(`${formatNumber(program.part.L)} mm`, drawingX + fitted.width / 2, bottomDimensionY + 3.2, { align: "center" });
+        const verticalDimensionText = `${formatNumber(program.part.B)} mm`;
+        const verticalDimensionTextWidth = doc.getTextWidth(verticalDimensionText);
+        doc.text(verticalDimensionText, leftDimensionX - 1.4, drawingY + fitted.height / 2 + verticalDimensionTextWidth / 2, {
+            angle: 90,
+            baseline: "middle"
+        });
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(6.2);
+        doc.setTextColor(72, 87, 95);
+        const thickness = program.part.D ?? program.part.Staerke;
+        doc.text(`${formatNumber(program.part.L)} × ${formatNumber(program.part.B)} × ${thickness == null ? "–" : formatNumber(thickness)} mm · ${(program.part.CNC?.operations ?? []).length} Bearbeitungen`, x + cardWidth / 2, y + cardHeight - 2.8, { align: "center" });
     }
 };
 
-const addManualPage = async (doc, manualPage, context) => {
-    const template = normalizeExposeTemplateId(
-        context.expose.pageTemplates?.[manualPage.id] ?? manualPage.templateId,
-        "title"
-    );
-    const orientation = manualPage.orientation === "portrait" ? "portrait" : "landscape";
-    const pageWidth = orientation === "portrait" ? PORTRAIT_WIDTH : LANDSCAPE_WIDTH;
-    const pageHeight = orientation === "portrait" ? PORTRAIT_HEIGHT : LANDSCAPE_HEIGHT;
-    doc.addPage("a4", orientation);
-    context.renderedPageIds?.push(manualPage.id);
+const drawManualPage = (doc, page, context) => {
+    const { manual: manualPage, templateId: template, width: pageWidth, height: pageHeight, pageNumber } = page;
     doc.setFillColor(255, 255, 255);
     doc.rect(0, 0, pageWidth, pageHeight, "F");
     if (template === "info") {
@@ -826,80 +655,90 @@ const addManualPage = async (doc, manualPage, context) => {
         doc.setFillColor(228, 221, 209);
         doc.roundedRect(pageWidth * 0.04, pageHeight * 0.705, pageWidth * 0.92, Math.max(1.5, pageHeight * 0.007), 1, 1, "F");
     }
-    const pageNumber = doc.getNumberOfPages() - 1;
     drawLayoutText(doc, `${String(pageNumber).padStart(2, "0")} / ${manualPage.eyebrow || "PROJEKTUNTERLAGEN"}`, { x: pageWidth * 0.04, y: pageHeight * 0.05, width: pageWidth * 0.88, height: pageHeight * 0.04 }, { style: "bold", fontSize: 6.5, color: [174, 96, 51], transform: value => value.toUpperCase() });
     drawLayoutText(doc, manualPage.subtitle || "Projektunterlagen", { x: pageWidth * 0.04, y: pageHeight * 0.095, width: pageWidth * 0.88, height: pageHeight * 0.055 }, { fontSize: 7.2, color: [105, 114, 119] });
     if (template === "title") {
         drawLayoutText(doc, manualPage.title || manualPage.label || "Zwischentitel", { x: pageWidth * 0.09, y: pageHeight * 0.37, width: pageWidth * 0.78, height: pageHeight * 0.23 }, { style: "bold", fontSize: 27, color: [27, 42, 50], lineHeightFactor: 1.05 });
     }
-    await drawCustomBlocks(doc, context.expose, manualPage.id, context);
-    drawFooter(doc, context.expose, context.projectTitle, doc.getNumberOfPages() - 1);
+    drawFooter(doc, context.expose, context.projectTitle, pageNumber);
 };
 
-const addManualPagesAfter = async (doc, afterPageId, context, visited) => {
-    const pages = context.expose.manualPages.filter(page => page.afterPageId === afterPageId && !visited.has(page.id));
-    for (const page of pages) {
-        visited.add(page.id);
-        await addManualPage(doc, page, context);
-        await addManualPagesAfter(doc, page.id, context, visited);
-    }
-};
-
-const addNestingPages = async (doc, nesting, context) => {
-    const entries = getNestingPlateEntries(nesting);
-    for (const entry of entries) {
-        const result = createNestingPlateSvg(entry);
-        if (!result) continue;
-        const raster = await rasterizeSvg(result.svg, {
-            width: result.width * NESTING_RASTER_SCALE,
-            height: result.height * NESTING_RASTER_SCALE
-        });
-        const cutPages = paginateNestingCuts(result.plan.cuts);
-        for (const cutPage of cutPages) {
-            doc.addPage("a4", "landscape");
-            context.renderedPageIds?.push(`nesting:${entry.groupIndex}:${entry.plateIndex}:${cutPage.pageIndex}`);
-            drawSectionHeader(
-                doc,
-                "06 / ZUSCHNITT & NESTING",
-                "Nesting & Schnittplan",
-                `${context.expose.text.nestingIntro} · ${result.plan.material}${result.plan.thickness == null ? "" : ` · ${formatNumber(result.plan.thickness)} mm`}${cutPage.pageCount > 1 ? ` · Schnittfolge ${cutPage.pageIndex + 1}/${cutPage.pageCount}` : ""}`,
-                context.expose,
-                context.projectTitle
-            );
-            drawCutPlan(doc, result.plan, cutPage, 12, 37, 70, 158);
-            doc.setFillColor(255, 255, 255);
-            doc.setDrawColor(190, 193, 193);
-            doc.roundedRect(88, 37, 197, 158, 1.5, 1.5, "FD");
-            const fitted = fitWithin(raster.width, raster.height, 191, 152);
-            doc.addImage(
-                raster.dataUrl,
-                "PNG",
-                91 + (191 - fitted.width) / 2,
-                40 + (152 - fitted.height) / 2,
-                fitted.width,
-                fitted.height,
-                undefined,
-                "FAST"
-            );
-            await drawCustomBlocks(
-                doc,
-                context.expose,
-                `nesting:${entry.groupIndex}:${entry.plateIndex}:${cutPage.pageIndex}`,
-                context
-            );
-            await context.afterPage?.(`nesting:${entry.groupIndex}:${entry.plateIndex}:${cutPage.pageIndex}`);
-        }
-    }
-};
-
-const selectedAssets = (assets, ids, expose, pagePrefix) => {
-    const enabledAssets = (assets ?? []).filter(asset =>
-        isExposePageEnabled(expose, `${pagePrefix}:${asset.id}`)
+const drawNestingPage = async (doc, page, context) => {
+    const { drawing, plan, cutPage, section, pageNumber } = page;
+    const frames = getNestingDocumentLayout(page);
+    drawSectionHeader(
+        doc, section, page.nestingSheet === "cuts" ? "Schnittfolge" : "Nesting & Schnittplan",
+        `${context.expose.text.nestingIntro} · ${page.label}${plan.thickness == null ? "" : ` · ${formatNumber(plan.thickness)} mm`}`,
+        context.expose, context.projectTitle, { pageNumber }
     );
-    if (!Array.isArray(ids) || !ids.length) return enabledAssets;
-    const selected = new Set(ids.map(String));
-    return enabledAssets.filter(asset => selected.has(String(asset.id)));
+    if (frames.table) {
+        const { x, y, width, height } = frames.table;
+        drawCutPlan(doc, plan, cutPage, x, y, width, height);
+    }
+    if (frames.plan) {
+        const { x, y, width, height } = frames.plan;
+        const scale = context.expose.printQuality === "high" ? 3 : NESTING_RASTER_SCALE;
+        const raster = await rasterizeSvg(drawing.svg, {
+            width: drawing.width * scale,
+            height: drawing.height * scale,
+            monochrome: context.expose.printColor === "mono"
+        });
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(190, 193, 193);
+        doc.roundedRect(x, y, width, height, 1.5, 1.5, "FD");
+        const fitted = fitWithin(raster.width, raster.height, width - 6, height - 6);
+        doc.addImage(raster.dataUrl, "PNG", x + (width - fitted.width) / 2, y + (height - fitted.height) / 2,
+            fitted.width, fitted.height, undefined, "FAST");
+    }
+    if (frames.notes) {
+        const { x, y, width, height } = frames.notes;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(54, 65, 72);
+        doc.text(plan.cuts.length ? `${plan.cuts.length} Schnitte · siehe Schnittfolge dieser Platte` : "Keine Schnitte vorhanden", x, y + 3);
+        doc.text("Werkstattnotizen", x, y + 9);
+        doc.line(x + 24, y + 9, x + width, y + 9);
+        doc.line(x, y + height - 2, x + width, y + height - 2);
+    }
 };
+
+function drawContentsPage(doc, page, context) {
+    drawSectionHeader(doc, context.expose.metadata.type.toUpperCase(), page.label, "", context.expose,
+        context.projectTitle, { pageNumber: page.pageNumber });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    for (const [index, entry] of page.entries.entries()) {
+        const y = 40 + index * 8;
+        doc.setDrawColor(214, 214, 214);
+        doc.line(13, y + 2, 284, y + 2);
+        doc.setTextColor(33, 47, 55);
+        doc.text(entry.label, 14, y);
+        doc.text(String(entry.pageNumber), 283, y, { align: "right" });
+    }
+}
+
+const pageRenderers = {
+    cover: (doc, page, context) => drawCover(doc, { ...context, templateId: page.templateId }), visual: drawVisualPage, cabinet: drawCabinetPage,
+    cnc: drawCncPage, manual: drawManualPage, nesting: drawNestingPage, contents: drawContentsPage,
+    data: (doc, page, context) => drawSectionHeader(
+        doc, "PROJEKTEXPOSÉ", page.label, "", context.expose, context.projectTitle, { pageNumber: page.pageNumber }
+    )
+};
+
+function applyMonochrome(doc) {
+    return new Proxy(doc, {
+        get(target, property) {
+            if (!["setFillColor", "setDrawColor", "setTextColor"].includes(property)) return target[property];
+            return (...channels) => {
+                if (channels.length === 3 && channels.every(value => typeof value === "number")) {
+                    const [r, g, b] = channels;
+                    return target[property](Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+                }
+                return target[property](...channels);
+            };
+        }
+    });
+}
 
 export async function createProjectPDF({
     createDocument,
@@ -915,139 +754,95 @@ export async function createProjectPDF({
     cncConfig,
     expose: exposeValue,
     companySettings,
-    appendPartsList
+    appendPartsList,
+    manifest
 }) {
     if (typeof createDocument !== "function") {
         throw new Error("PDF-Dokument konnte nicht initialisiert werden.");
     }
 
-    const doc = createDocument();
+    const configuration = manifest?.expose ?? getExposeProfile(exposeValue);
+    const original = createDocument();
+    const doc = configuration.printColor === "mono" ? applyMonochrome(original) : original;
     const warnings = [];
-    const expose = normalizeExpose(exposeValue);
-    const projectTitle = expose.cover.title || project?.title || project?.name || "Projekt";
+    const printsPartsList = manifest
+        ? manifest.printPages.some(page => page.kind === "parts")
+        : configuration.sections.partsList !== false && partsList.length > 0;
+    const partsPages = printsPartsList && typeof appendPartsList === "function"
+        ? appendPartsList(doc, partsList, { addPage: true, numberPages: false })
+        : [];
+    const { expose: configured, printPages, sources } = manifest ?? buildDocumentPages({
+        expose: configuration, images, viewAssets, cabinets, partsList, partsPages, nesting, materials
+    });
+    if (!printPages.length) throw new Error("Keine Seiten für den Druck ausgewählt.");
+
+    const metadata = getDocumentMetadata(configured, project);
+    const expose = { ...configured, metadata };
+    const projectTitle = metadata.title;
+    let branding = companySettings?.branding;
+    if (branding?.logoDataUrl && expose.printColor === "mono") {
+        try {
+            const width = Number(branding.logoWidth) || 600;
+            const height = Number(branding.logoHeight) || 200;
+            const raster = await cropRasterToLayout({ dataUrl: branding.logoDataUrl }, { width: width / 8, height: height / 8 }, expose);
+            branding = { ...branding, logoDataUrl: raster.dataUrl, logoMimeType: "image/png" };
+        } catch (error) {
+            warnings.push(`Unternehmenslogo: ${error.message}`);
+            branding = undefined;
+        }
+    }
     const context = {
-        expose,
-        projectTitle,
-        materials,
-        cncConfig,
-        warnings,
-        imageAssets: customImageAssets,
-        branding: companySettings?.branding,
-        renderedPageIds: []
+        expose, project, customer, projectTitle, materials, cncConfig, warnings,
+        sources: { ...sources, materials: materials.length ? materials : sources?.materials,
+            viewAssets: viewAssets.length ? viewAssets : sources?.viewAssets },
+        imageAssets: customImageAssets, branding,
+        images: new Map(images.map(asset => [String(asset.id), asset])),
+        viewAssets: new Map(viewAssets.map(asset => [String(asset.id), asset]))
     };
-    const renderedManualPages = new Set();
-    context.afterPage = pageId => addManualPagesAfter(doc, pageId, context, renderedManualPages);
+    const documentType = metadata.type;
     doc.setProperties({
         title: projectTitle,
-        subject: "Projektmappe / Exposé",
+        subject: documentType,
         author: [customer?.firstName, customer?.lastName].filter(Boolean).join(" ")
     });
 
-    await drawCover(doc, {
-        expose,
-        project,
-        customer,
-        branding: companySettings?.branding,
-        warnings,
-        imageAssets: customImageAssets
-    });
-    context.renderedPageIds.push("cover");
-    await addManualPagesAfter(doc, "cover", context, renderedManualPages);
-
-    if (expose.sections.perspectives !== false) {
-        await addVisualPages(doc, selectedAssets(images, expose.selectedImageIds, expose, "image"), {
-            section: "01 / PROJEKTEXPOSÉ",
-            heading: expose.text.perspectivesHeading,
-            body: expose.text.perspectivesBody,
-            expose,
-            projectTitle,
-            warnings,
-            pagePrefix: "image",
-            imageAssets: customImageAssets,
-            branding: companySettings?.branding,
-            afterPage: context.afterPage,
-            renderedPageIds: context.renderedPageIds
-        });
-    }
-    if (expose.sections.measurement !== false) {
-        await addVisualPages(doc, selectedAssets(viewAssets, expose.selectedViewIds, expose, "view"), {
-            section: "02 / AUFMASS & PLANUNG",
-            heading: expose.text.measurementHeading,
-            body: expose.text.measurementBody,
-            expose,
-            projectTitle,
-            warnings,
-            pagePrefix: "view",
-            imageAssets: customImageAssets,
-            branding: companySettings?.branding,
-            afterPage: context.afterPage,
-            renderedPageIds: context.renderedPageIds
-        });
-    }
-    if (expose.sections.cabinets !== false && cabinets.length) {
-        await addCabinetPages(doc, cabinets, context);
-    }
-    // Die Zuschnittliste bleibt vollständig beim bestehenden Generator.
-    if (expose.sections.partsList !== false && partsList.length && typeof appendPartsList === "function") {
-        const pageCountBeforePartsList = doc.getNumberOfPages();
-        appendPartsList(doc, partsList, { addPage: true, pageNumberOffset: -1 });
-        const pageCountAfterPartsList = doc.getNumberOfPages();
-        for (let pageIndex = 0; pageIndex < pageCountAfterPartsList - pageCountBeforePartsList; pageIndex += 1) {
-            doc.setPage(pageCountBeforePartsList + pageIndex + 1);
-            context.renderedPageIds.push(`parts:${pageIndex}`);
-            await drawCustomBlocks(doc, expose, `parts:${pageIndex}`, context);
-        }
-        doc.setPage(pageCountAfterPartsList);
-        for (let pageIndex = 0; pageIndex < pageCountAfterPartsList - pageCountBeforePartsList; pageIndex += 1) {
-            await context.afterPage(`parts:${pageIndex}`);
-        }
-    }
-    if (expose.sections.cnc !== false && partsList.length) {
-        await addCncPages(doc, partsList, context);
-    }
-    if (expose.sections.nesting !== false && nesting.length) {
-        await addNestingPages(doc, nesting, context);
-    }
-    for (const manualPage of expose.manualPages) {
-        if (renderedManualPages.has(manualPage.id)) continue;
-        renderedManualPages.add(manualPage.id);
-        await addManualPage(doc, manualPage, context);
-        await addManualPagesAfter(doc, manualPage.id, context, renderedManualPages);
-    }
-
-    doc.deletePage(1);
-    if (typeof doc.movePage === "function" && expose.pageOrder.length) {
-        const currentOrder = [...context.renderedPageIds];
-        const available = new Set(currentOrder);
-        const desiredOrder = [
-            ...expose.pageOrder.filter(pageId => available.has(pageId)),
-            ...currentOrder.filter(pageId => !expose.pageOrder.includes(pageId))
-        ];
-        desiredOrder.forEach((pageId, targetIndex) => {
-            const sourceIndex = currentOrder.indexOf(pageId);
-            if (sourceIndex < 0 || sourceIndex === targetIndex) return;
-            doc.movePage(sourceIndex + 1, targetIndex + 1);
-            currentOrder.splice(targetIndex, 0, currentOrder.splice(sourceIndex, 1)[0]);
-        });
-        currentOrder.forEach((pageId, index) => {
-            if (pageId.startsWith("parts:")) return;
-            doc.setPage(index + 1);
-            const width = doc.internal.pageSize.getWidth();
-            const height = doc.internal.pageSize.getHeight();
-            doc.setFillColor(255, 255, 255);
-            doc.rect(width - 23, height - 8.2, 12, 5.4, "F");
-            doc.setFont("helvetica", "normal");
-            doc.setFontSize(5.8);
-            doc.setTextColor(105, 111, 114);
-            doc.text(String(index + 1).padStart(2, "0"), width - PAGE_MARGIN, height - 5.4, { align: "right" });
-            if (pageId.startsWith("manual:")) {
-                const manualPage = expose.manualPages.find(page => page.id === pageId);
-                doc.setFillColor(255, 255, 255);
-                doc.rect(width * 0.035, height * 0.035, width * 0.9, height * 0.06, "F");
-                drawLayoutText(doc, `${String(index + 1).padStart(2, "0")} / ${manualPage?.eyebrow || "PROJEKTUNTERLAGEN"}`, { x: width * 0.04, y: height * 0.05, width: width * 0.88, height: height * 0.04 }, { style: "bold", fontSize: 6.5, color: [174, 96, 51], transform: value => value.toUpperCase() });
+    const partsById = new Map(partsPages.map(page => [page.id, page.pageNumber]));
+    const rendered = new Map();
+    for (const page of printPages) {
+        try {
+            if (page.kind === "parts") {
+                const sourcePage = partsById.get(page.id);
+                if (!sourcePage) throw new Error("Die Teileliste hat sich geändert. Bitte Vorschau neu laden.");
+                doc.setPage(sourcePage);
+                drawFooter(doc, expose, projectTitle, page.pageNumber);
+            } else {
+                doc.addPage("a4", page.width > page.height ? "landscape" : "portrait");
+                const renderer = pageRenderers[page.kind];
+                await renderer(doc, page, { ...context, pageNumber: page.pageNumber });
             }
-        });
+            await drawCustomBlocks(doc, expose, page, context);
+            rendered.set(doc.internal.getCurrentPageInfo().pageNumber, page.id);
+        } catch (error) {
+            throw new Error(`${page.label}: ${error.message}`, { cause: error });
+        }
     }
-    doc.save(`${cleanFileName(projectTitle)} - Projektmappe.pdf`);
-    return { warnings };
+
+    // The existing table renderer paginates vector output in one pass. Keep just
+    // its chosen pages and move those into their positions in the manifest.
+    const currentOrder = [];
+    for (let index = doc.getNumberOfPages(); index > 0; index -= 1) {
+        if (rendered.has(index)) currentOrder.unshift(rendered.get(index));
+        else doc.deletePage(index);
+    }
+    printPages.forEach(({ id }, index) => {
+        const previousIndex = currentOrder.indexOf(id);
+        if (previousIndex === index) return;
+        doc.movePage(previousIndex + 1, index + 1);
+        currentOrder.splice(index, 0, currentOrder.splice(previousIndex, 1)[0]);
+    });
+    if (doc.getNumberOfPages() !== printPages.length || currentOrder.some((id, index) => id !== printPages[index].id)) {
+        throw new Error("Die PDF-Seiten stimmen nicht mit der Druckauswahl überein.");
+    }
+    doc.save(`${cleanFileName(projectTitle)} - ${cleanFileName(documentType)}.pdf`);
+    return { warnings, pageIds: currentOrder };
 }

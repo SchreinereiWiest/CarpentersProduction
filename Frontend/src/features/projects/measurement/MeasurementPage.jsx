@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { jsPDF } from "jspdf";
 import QRCode from "qrcode";
+import { getExposeProfile, getExposeProfileId, resetExposeProfile, saveExposeProfile } from "@EngineBrowser/project-pdf/exposeProfiles.js";
 import { createProjectPDF } from "@EngineBrowser/project-pdf/createProjectPDF.js";
-import { measurementViewSvgDataUrl } from "@EngineBrowser/project-pdf/measurementViewSvgRenderer.js";
+import { buildMeasurementDocumentAssets, getDocumentAssetUsage } from "./expose/documentAssets.js";
+import { isDocumentView } from "@EngineBrowser/project-pdf/documentPages.js";
 import { useNavigate, useParams } from "react-router";
 import { createMeasurementPrintDocuments } from "@EngineBrowser/measurement-pdf/createMeasurementPDF.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
@@ -217,7 +219,8 @@ export default function AufmasWorkspace() {
     () => cachedWorkspace?.partsList ?? []
   );
   const [materials, setMaterials] = useState([]);
-  const [partsListPdfPages, setPartsListPdfPages] = useState([]);
+  const [partsListPreviewImages, setPartsListPreviewImages] = useState(null);
+  const [exposePlanImages, setExposePlanImages] = useState({});
   const [nesting, setNesting] = useState(
     () => cachedWorkspace?.nesting ?? []
   );
@@ -253,19 +256,44 @@ export default function AufmasWorkspace() {
   );
 
   const activeView = views.find((view) => view.id === activeViewId) ?? views[0];
+  const partsListDocument = useMemo(() => {
+    if (activeView?.type !== "expose" || !partsList.length) return null;
+    const document = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    const pages = appendPartsListPDF(document, partsList, { numberPages: false });
+    return { document, pages };
+  }, [activeView?.type, partsList]);
+  const partsListPdfPages = useMemo(() => partsListDocument?.pages.map((page, index) => ({
+    ...page,
+    dataUrl: partsListPreviewImages?.source === partsListDocument
+      ? partsListPreviewImages.images?.[index]?.dataUrl : undefined,
+    previewFailed: partsListPreviewImages?.source === partsListDocument && partsListPreviewImages.error
+  })) ?? [], [partsListDocument, partsListPreviewImages]);
   const activeExposeId = activeView?.type === "expose"
     ? String(activeView.exposeId || "default")
     : "default";
-  const expose = exposes[activeExposeId] ?? exposes.default ?? normalizeExpose(DEFAULT_EXPOSE);
-  const setExpose = useCallback((valueOrUpdater) => {
-    setExposes((current) => {
-      const currentValue = current[activeExposeId] ?? current.default ?? normalizeExpose(DEFAULT_EXPOSE);
-      const nextValue = typeof valueOrUpdater === "function"
-        ? valueOrUpdater(currentValue)
-        : valueOrUpdater;
-      return { ...current, [activeExposeId]: normalizeExpose(nextValue) };
-    });
+  const exposeDocument = exposes[activeExposeId] ?? exposes.default;
+  const [previewProfile, setPreviewProfile] = useState(null);
+  const activePrintProfile = isCompleted && previewProfile?.exposeId === activeExposeId
+    ? previewProfile.id : getExposeProfileId(exposeDocument);
+  const expose = useMemo(() => getExposeProfile(exposeDocument, activePrintProfile), [exposeDocument, activePrintProfile]);
+  const updateExposeDocument = useCallback((update) => {
+    setExposes(current => ({
+      ...current,
+      [activeExposeId]: update(current[activeExposeId] ?? current.default)
+    }));
   }, [activeExposeId]);
+  const setExpose = useCallback((valueOrUpdater) => {
+    updateExposeDocument(document => {
+      const current = getExposeProfile(document, activePrintProfile);
+      const next = typeof valueOrUpdater === "function" ? valueOrUpdater(current) : valueOrUpdater;
+      return saveExposeProfile(document, activePrintProfile, next);
+    });
+  }, [activePrintProfile, updateExposeDocument]);
+  const setPrintProfile = id => {
+    if (isCompleted) setPreviewProfile({ exposeId: activeExposeId, id });
+    else updateExposeDocument(document => ({ ...document, activePrintProfile: id }));
+  };
+  const restorePrintProfile = () => updateExposeDocument(document => resetExposeProfile(document, activePrintProfile));
   const activeObjects = useMemo(
     () => objects.filter((object) => object.viewId === activeView?.id),
     [activeView?.id, objects]
@@ -461,25 +489,18 @@ export default function AufmasWorkspace() {
   }, []);
 
   useEffect(() => {
+    if (!partsListDocument || activeView?.type !== "expose") return;
     let cancelled = false;
-    const renderPartsList = async () => {
-      if (!partsList.length) return [];
-      const document = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-      appendPartsListPDF(document, partsList);
-      return renderPdfPages(document.output("blob"));
-    };
-    renderPartsList()
-      .then((pages) => {
-        if (!cancelled) setPartsListPdfPages(pages);
+    renderPdfPages(partsListDocument.document.output("blob"), { cropMargins: false })
+      .then(images => {
+        if (!cancelled) setPartsListPreviewImages({ source: partsListDocument, images });
       })
-      .catch((error) => {
+      .catch(error => {
+        if (!cancelled) setPartsListPreviewImages({ source: partsListDocument, error: true });
         console.warn("Teilelisten-Vorschau konnte nicht erzeugt werden", error);
-        if (!cancelled) setPartsListPdfPages([]);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [partsList]);
+    return () => { cancelled = true; };
+  }, [partsListDocument, activeView?.type]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -561,7 +582,7 @@ export default function AufmasWorkspace() {
             return { ...file, url: await getProjectAssetUrl(file) };
           } catch (error) {
             console.warn(`${file.fileName} konnte nicht geladen werden`, error);
-            return null;
+            return file;
           }
         })
       );
@@ -605,41 +626,41 @@ export default function AufmasWorkspace() {
 
   useEffect(() => {
     if (activeView?.type !== "expose" || !project?.files) return;
-    const missingFileIds = [...new Set(
-      views
-        .filter((view) =>
-          view.planFileId &&
-          !pdfPages[`${view.planFileId}:${view.pageNumber || 1}`]
-        )
-        .map((view) => view.planFileId)
-    )];
-    if (!missingFileIds.length) return;
     let cancelled = false;
-    Promise.all(missingFileIds.map(async (fileId) => {
-      const file = project.files.find((candidate) => candidate.id === fileId);
-      if (!file) return [];
-      return renderPdfPages(await getProjectAssetBlob(file));
-    }))
-      .then((pageGroups) => {
-        if (cancelled) return;
-        setPdfPages((current) => {
-          const next = { ...current };
-          pageGroups.forEach((pages, groupIndex) => {
-            const fileId = missingFileIds[groupIndex];
-            pages.forEach((page) => {
-              next[`${fileId}:${page.pageNumber}`] = page;
-            });
-          });
-          return next;
-        });
+    const files = project.files;
+    const drawingViews = views.filter(isDocumentView);
+    const loadFiles = async (ids, load) => Object.fromEntries(await Promise.all(
+      [...new Set(ids.filter(Boolean))].map(async id => {
+        try {
+          const file = files.find(item => item.id === id);
+          return [id, file ? await load(await getProjectAssetBlob(file)) : null];
+        } catch (error) {
+          console.warn("Verknüpfte Exposé-Datei konnte nicht geladen werden", error);
+          return [id, null];
+        }
       })
-      .catch((error) => {
-        console.warn("Exposé-Ansichten konnten nicht vollständig vorbereitet werden", error);
-      });
-    return () => {
-      cancelled = true;
+    ));
+    const load = async () => {
+      const [plans, images, dxf] = await Promise.all([
+        loadFiles(drawingViews.map(view => view.planFileId), renderPdfPages),
+        loadFiles(drawingViews.map(view => view.imageFileId), async blob => ({ dataUrl: await blobToDataUrl(blob) })),
+        loadFiles(drawingViews.map(view => view.dxfFileId), async blob => parseDxf(await blob.text()))
+      ]);
+      if (cancelled) return;
+      const pages = Object.fromEntries(Object.entries(plans).flatMap(([id, result]) =>
+        (result ?? []).map(page => [`${id}:${page.pageNumber}`, page])));
+      setPdfPages(current => ({ ...current, ...pages }));
+      setExposePlanImages(images);
+      setDxfLayers(current => ({ ...current, ...Object.fromEntries(drawingViews
+        .filter(view => view.dxfFileId && dxf[view.dxfFileId]).map(view => [view.id, dxf[view.dxfFileId]])) }));
     };
-  }, [activeView?.type, pdfPages, project?.files, views]);
+    void load();
+    return () => { cancelled = true; };
+  }, [activeView?.type, project?.files, views]);
+
+  const exposePlanPages = useMemo(() => Object.fromEntries(views.map(view => [
+    view.id, view.planFileId ? pdfPages[`${view.planFileId}:${view.pageNumber || 1}`] : exposePlanImages[view.imageFileId]
+  ])), [views, pdfPages, exposePlanImages]);
 
   useEffect(() => {
     if (!activeView?.dxfFileId || dxfLayers[activeView.id] || !project?.files)
@@ -884,10 +905,18 @@ export default function AufmasWorkspace() {
     }
   };
 
-  const preparePrintAssets = async () => {
-    const drawingViews = views.filter(
-      (view) => !["three", "images", "expose"].includes(view.type)
-    );
+  const preparePrintAssets = async ({ viewIds, tolerateMissing = false } = {}) => {
+    const drawingViews = views.filter(view => isDocumentView(view) && (!viewIds || viewIds.has(String(view.id))));
+    const warnings = [];
+    const loadAsset = async (message, load) => {
+      try {
+        return await load();
+      } catch (error) {
+        if (!tolerateMissing) throw error;
+        warnings.push(`${message}: ${error.message}`);
+        return null;
+      }
+    };
     const nextPdfPages = { ...pdfPages };
     const nextDxfLayers = { ...dxfLayers };
     const files = project?.files ?? [];
@@ -904,48 +933,45 @@ export default function AufmasWorkspace() {
       )
     ];
     await Promise.all(
-      missingPdfIds.map(async (fileId) => {
-        const file = files.find((candidate) => candidate.id === fileId);
-        if (!file) throw new Error("Eine verknüpfte PDF-Datei fehlt im Projekt.");
+      missingPdfIds.map(fileId => loadAsset("Aufmaßplan", async () => {
+        const file = files.find(candidate => candidate.id === fileId);
+        if (!file) throw new Error("Verknüpfte PDF-Datei fehlt.");
         const pages = await renderPdfPages(await getProjectAssetBlob(file));
-        pages.forEach((page) => {
-          nextPdfPages[`${fileId}:${page.pageNumber}`] = page;
-        });
-      })
+        pages.forEach(page => { nextPdfPages[`${fileId}:${page.pageNumber}`] = page; });
+      }))
     );
 
     await Promise.all(
       drawingViews
         .filter((view) => view.dxfFileId && !nextDxfLayers[view.id])
-        .map(async (view) => {
-          const file = files.find((candidate) => candidate.id === view.dxfFileId);
-          if (!file) throw new Error("Eine verknüpfte DXF-Datei fehlt im Projekt.");
-          nextDxfLayers[view.id] = parseDxf(
-            await (await getProjectAssetBlob(file)).text()
-          );
-        })
+        .map(view => loadAsset(view.label || "DXF-Ansicht", async () => {
+          const file = files.find(candidate => candidate.id === view.dxfFileId);
+          if (!file) throw new Error("Verknüpfte DXF-Datei fehlt.");
+          nextDxfLayers[view.id] = parseDxf(await (await getProjectAssetBlob(file)).text());
+        }))
     );
 
     const planPages = {};
     await Promise.all(
-      drawingViews.map(async (view) => {
+      drawingViews.map(view => loadAsset(view.label || "Aufmaßansicht", async () => {
         if (view.planFileId) {
           planPages[view.id] =
             nextPdfPages[`${view.planFileId}:${view.pageNumber || 1}`] ?? null;
           return;
         }
         if (view.imageFileId) {
-          const photo = photos.find((candidate) => candidate.id === view.imageFileId);
-          if (!photo) return;
-          const dataUrl = await blobToDataUrl(await getProjectAssetBlob(photo));
+          const photo = photos.find(candidate => candidate.id === view.imageFileId)
+            ?? files.find(candidate => candidate.id === view.imageFileId);
+          if (!photo) throw new Error("Verknüpfte Bilddatei fehlt.");
+          const dataUrl = exposePlanImages[view.imageFileId]?.dataUrl ?? await blobToDataUrl(await getProjectAssetBlob(photo));
           const dimensions = await imageDimensions(dataUrl);
           planPages[view.id] = { dataUrl, ...dimensions };
         }
-      })
+      }))
     );
     setPdfPages(nextPdfPages);
     setDxfLayers(nextDxfLayers);
-    return { planPages, dxfLayers: nextDxfLayers };
+    return { planPages, dxfLayers: nextDxfLayers, warnings };
   };
 
   const printMeasurement = async () => {
@@ -1003,65 +1029,36 @@ export default function AufmasWorkspace() {
     }
   };
 
-  const printExpose = async () => {
+  const printExpose = async (manifest) => {
     if (printingExpose) return;
     setPrintingExpose(true);
     try {
+      const usage = getDocumentAssetUsage(manifest);
       const [assets, materialResponse, cncSettings] = await Promise.all([
-        preparePrintAssets(),
+        preparePrintAssets({ viewIds: usage.views, tolerateMissing: true }),
         axios.get("/api/materials/get").catch(() => ({ data: { materials: [] } })),
         getGlobalFile({
           file: "settings-cnc.json",
           loadFromServer: { download: downloadFile, path: "/api/settings/cnc" }
         }).catch(() => null)
       ]);
-      const printablePhotos = photos.filter((photo) =>
-        photo.category !== "production-attachment" &&
-        photo.category !== "measurement-image"
-      );
-      const printableIds = new Set(printablePhotos.map((photo) => String(photo.id)));
-      const customImageAssets = (await Promise.all(photos.map(async (photo) => {
+      const customImageAssets = (await Promise.all(photos.filter(photo => usage.images.has(String(photo.id))).map(async photo => {
         try {
-          return {
-            id: photo.id,
-            label: photo.fileName,
-            name: photo.fileName,
-            blob: await getProjectAssetBlob(photo)
-          };
+          return { id: photo.id, name: photo.fileName, blob: await getProjectAssetBlob(photo) };
         } catch (error) {
           console.warn(`${photo.fileName || "Projektbild"} konnte nicht geladen werden`, error);
           return null;
         }
       }))).filter(Boolean);
-      const images = customImageAssets
-        .filter((asset) => printableIds.has(String(asset.id)))
-        .map((asset, index) => ({ ...asset, label: `Perspektive ${index + 1}` }));
-      const viewAssets = views
-        .filter((view) => !["three", "images", "expose"].includes(view.type))
-        .map((view, index) => {
-          const page = assets.planPages[view.id];
-          return {
-            id: view.id,
-            label: view.type === "floor" ? "Grundriss" : `Ansicht ${index + 1}`,
-            name: view.label,
-            dataUrl: measurementViewSvgDataUrl({
-              view,
-              objects,
-              planPage: page,
-              dxf: assets.dxfLayers[view.id],
-              measurementLabelOffsetY:
-                companySettings.userInterface?.measurementLabelOffsetY ?? -30
-            }),
-            width: 1000,
-            height: 650,
-            format: "SVG"
-          };
-        });
+      const viewAssets = buildMeasurementDocumentAssets({
+        views, objects, planPages: assets.planPages, dxfLayers: assets.dxfLayers,
+        labelOffset: companySettings.userInterface?.measurementLabelOffsetY ?? -30
+      }).filter(view => usage.views.has(String(view.id)));
       const result = await createProjectPDF({
         createDocument: () => new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" }),
         project,
         customer: project?.customer,
-        images,
+        images: customImageAssets,
         customImageAssets,
         viewAssets,
         cabinets,
@@ -1071,14 +1068,18 @@ export default function AufmasWorkspace() {
         cncConfig: cncSettings?.cncDefault ?? cncSettings ?? undefined,
         expose,
         companySettings,
-        appendPartsList: appendPartsListPDF
+        appendPartsList: appendPartsListPDF,
+        manifest
       });
+      result.warnings.unshift(...assets.warnings);
       showNotice(result.warnings.length
         ? `Exposé erstellt. ${result.warnings.length} Inhalt${result.warnings.length === 1 ? "" : "e"} konnte${result.warnings.length === 1 ? "" : "n"} nicht eingebettet werden.`
         : "Das druckbare Exposé wurde erstellt.");
+      return result;
     } catch (error) {
       console.error("Exposé-PDF konnte nicht erstellt werden", error);
       showNotice(error.message || "Exposé-PDF konnte nicht erstellt werden.", "error");
+      throw error;
     } finally {
       setPrintingExpose(false);
     }
@@ -1193,6 +1194,7 @@ export default function AufmasWorkspace() {
     setExposeImageTarget({
       ...target,
       exposeId: activeExposeId,
+      profileId: activePrintProfile,
       returnViewId: activeView?.id
     });
     setExposeReturnFocus({ pageId: target.pageId, blockId: target.blockId });
@@ -1228,11 +1230,9 @@ export default function AufmasWorkspace() {
     const target = exposeImageTarget;
     setExposes((currentVariants) => {
       const targetExposeId = String(target.exposeId || "default");
-      const current = normalizeExpose(
-        currentVariants[targetExposeId]
-        ?? currentVariants.default
-        ?? DEFAULT_EXPOSE
-      );
+      const document = currentVariants[targetExposeId] ?? currentVariants.default;
+      const profileId = target.profileId ?? getExposeProfileId(document);
+      const current = getExposeProfile(document, profileId);
       let next;
       if (target.kind === "custom") {
         const pageBlocks = Array.isArray(current.customBlocks[target.pageId])
@@ -1252,13 +1252,13 @@ export default function AufmasWorkspace() {
           ...current,
           imageOverrides: {
             ...current.imageOverrides,
-            [target.pageId]: String(photo.id)
+            [target.blockId === "image2" ? `${target.pageId}:gallery` : target.pageId]: String(photo.id)
           }
         };
       }
       return {
         ...currentVariants,
-        [targetExposeId]: normalizeExpose(next)
+        [targetExposeId]: saveExposeProfile(document, profileId, next)
       };
     });
     setExposeReturnFocus({ pageId: target.pageId, blockId: target.blockId });
@@ -1485,12 +1485,16 @@ export default function AufmasWorkspace() {
               />
             ) : activeView?.type === "expose" ? (
               <ExposeView
+                key={`${activeExposeId}:${activePrintProfile}`}
                 value={expose}
+                profileId={activePrintProfile}
+                onProfileChange={setPrintProfile}
+                onProfileReset={restorePrintProfile}
                 onChange={setExpose}
                 project={project}
                 photos={photos}
                 views={views}
-                pdfPages={pdfPages}
+                planPages={exposePlanPages}
                 objects={objects}
                 dxfLayers={dxfLayers}
                 cabinets={cabinets}
@@ -1512,7 +1516,7 @@ export default function AufmasWorkspace() {
                 measurementLabelOffsetY={
                   companySettings.userInterface?.measurementLabelOffsetY ?? -30
                 }
-                cacheKey={`${projectId}:${activeExposeId}`}
+                cacheKey={`${projectId}:${activeExposeId}:${activePrintProfile}`}
               />
             ) : (
               <AufmasEditor

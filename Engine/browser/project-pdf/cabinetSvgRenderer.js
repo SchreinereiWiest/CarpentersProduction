@@ -1,3 +1,4 @@
+import { getLeafFronts } from "../../src/cabinet/partList/geometry/get/getLeafFronts.js";
 import { getLegraboxHeight } from "../../src/cabinet/cnc/legraboxDimensions.js";
 import { getMiddleWallCenter } from "../../src/cabinet/geometry/middleWall.js";
 import { escapeXml, finiteNumber } from "./svgUtils.js";
@@ -301,4 +302,55 @@ export function getCabinetInformation(cabinet, materials = []) {
         ["Ausführung", CONSTRUCTION_LABELS[cabinet.backPanel?.construction] ?? cabinet.backPanel?.construction ?? "–"],
         ["Geschraubt", (cabinet.spax ?? true) ? "Ja" : "Nein"]
     ];
+}
+
+
+export function getCabinetDocumentDetails(cabinet, materials, detail) {
+    const information = getCabinetInformation(cabinet, materials);
+    return {
+        information: detail === "overview"
+            ? information.filter(([label, value]) => label === "Außenmaße" ||
+                (["Korpusmaterial", "Frontmaterial"].includes(label) && value !== "–"))
+            : information.filter(([, value]) => value !== "–"),
+        functions: detail === "overview" ? [] : getCabinetFunctionLines(cabinet)
+    };
+}
+
+export function createCabinetFrontSvg(cabinet) {
+    const fronts = getLeafFronts(cabinet.fronts ?? []).filter(front => !front.isRemoved)
+        .map(front => ({
+            x: Number(front.x), y: Number(front.y),
+            width: Number(front.width), height: Number(front.height)
+        }))
+        .filter(front => Number.isFinite(front.x) && Number.isFinite(front.y) &&
+            Number.isFinite(front.width) && Number.isFinite(front.height) && front.width > 0 && front.height > 0);
+    if (!fronts.length) return null;
+    const minX = Math.min(0, ...fronts.map(front => front.x)) - 12;
+    const minY = Math.min(0, ...fronts.map(front => front.y)) - 12;
+    const width = Math.max(finiteNumber(cabinet.width), ...fronts.map(front => front.x + front.width)) - minX + 12;
+    const height = Math.max(finiteNumber(cabinet.height), ...fronts.map(front => front.y + front.height)) - minY + 12;
+    const panels = fronts.map(front => rectangle({ ...front, fill: "#f4f4f4", stroke: "#263238", strokeWidth: 2 }));
+    return {
+        width, height,
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}">${panels.join("")}</svg>`
+    };
+}
+
+
+export function createCabinetDocumentSvg(cabinet, { cncConfig, includeFront = false } = {}) {
+    const interior = createCabinetSvg(cabinet, { cncConfig });
+    const front = includeFront ? createCabinetFrontSvg(cabinet) : null;
+    if (!front) return interior;
+    const labelHeight = 75;
+    const gap = 35;
+    const frontScale = (interior.height - labelHeight) / front.height;
+    const frontWidth = front.width * frontScale;
+    const frontX = interior.width + gap;
+    const width = frontX + frontWidth;
+    const height = interior.height + labelHeight;
+    const label = (text, x) => `<text x="${x}" y="48" text-anchor="middle" font-family="Arial, sans-serif" font-size="38" fill="#263238">${text}</text>`;
+    return {
+        width, height,
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${label("Innenansicht", interior.width / 2)}${label("Frontansicht", frontX + frontWidth / 2)}<g transform="translate(0 ${labelHeight})">${interior.svg}</g><g transform="translate(${frontX} ${labelHeight}) scale(${frontScale})">${front.svg}</g></svg>`
+    };
 }

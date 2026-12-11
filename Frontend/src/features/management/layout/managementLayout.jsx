@@ -1,3 +1,4 @@
+import { PREFLIGHT_CONFIRMATION_REQUIRED } from "@Engine/contracts/project/preflight-workflow.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet } from "react-router";
 import axios from "axios";
@@ -48,7 +49,7 @@ export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebar
     };
   }, [load, sidebarSelected]);
 
-  const request = useCallback(async (method, path, data, success = "Änderung gespeichert.") => {
+  const request = useCallback(async (method, path, data, success = "Änderung gespeichert.", onPreflightWarning) => {
     if (busy) return false;
     setBusy(true);
     setError("");
@@ -59,7 +60,12 @@ export default function ManagementLayout({ sidebarSelected = UI_DEFAULTS.sidebar
       setMessage(success);
       return true;
     } catch (err) {
-      setError(err.response?.data?.message || "Änderung konnte nicht gespeichert werden.");
+      const problem = err.response?.data;
+      if (problem?.code === PREFLIGHT_CONFIRMATION_REQUIRED && onPreflightWarning) {
+        onPreflightWarning(problem.message);
+      } else {
+        setError(problem?.message || "Änderung konnte nicht gespeichert werden.");
+      }
       return false;
     } finally {
       setBusy(false);

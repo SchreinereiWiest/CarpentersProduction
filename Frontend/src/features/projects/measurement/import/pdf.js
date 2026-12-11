@@ -55,7 +55,7 @@ function cropWhiteMargins(canvas) {
   return cropped;
 }
 
-export async function renderPdfPages(source, { scale = 2 } = {}) {
+export async function renderPdfPages(source, { scale = 2, cropMargins = true } = {}) {
   const data =
     source instanceof ArrayBuffer ? source : await source.arrayBuffer();
   const loadingTask = pdfjs.getDocument({ data });
@@ -75,7 +75,7 @@ export async function renderPdfPages(source, { scale = 2 } = {}) {
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       await page.render({ canvasContext: context, canvas, viewport }).promise;
-      const croppedCanvas = cropWhiteMargins(canvas);
+      const croppedCanvas = cropMargins ? cropWhiteMargins(canvas) : canvas;
       pages.push({
         pageNumber,
         width: croppedCanvas.width,

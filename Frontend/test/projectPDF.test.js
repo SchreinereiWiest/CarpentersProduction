@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { jsPDF } from "jspdf";
+import { appendPartsListPDF } from "../src/features/projects/part-list/createPDF.js";
+import { buildDocumentPages } from "@EngineBrowser/project-pdf/documentPages.js";
+import { createProjectPDF } from "@EngineBrowser/project-pdf/createProjectPDF.js";
 import {
     createCabinetSvg,
     getCabinetFunctionLines,
@@ -247,4 +251,132 @@ describe("Projekt-PDF Nestingdarstellung", () => {
         ]));
         expect(result.height).toBeLessThan(1660);
     });
+});
+
+describe("Projekt-PDF Seitenmanifest", () => {
+    it("lässt ausgeschlossene Vektorseiten weg und exportiert das ausgewählte Mischformat", async () => {
+        const partsList = [{
+            PID: "cab-1", Objektname: "Korpus",
+            Children: Array.from({ length: 95 }, (_, i) => ({ PID: `p-${i}`, Objektname: `Teil ${i}` }))
+        }];
+        const preview = new jsPDF({ unit: "mm", format: "a4" });
+        const partsPages = appendPartsListPDF(preview, partsList, { numberPages: false });
+        expect(partsPages.length).toBeGreaterThan(1);
+        const selected = partsPages.at(-1);
+        const manifest = buildDocumentPages({
+            images: [{ id: "image-file" }],
+            cabinets: [{ id: "cab-1" }],
+            nesting: [{ MID: "Eiche", nestingPlates: [{ id: 1, width: 900, height: 500 }] }],
+            partsList, partsPages,
+            expose: {
+                sections: { nesting: false, cabinets: false, perspectives: false },
+                disabledPageIds: partsPages.slice(0, -1).map(page => page.id),
+                pageOrder: [selected.id, "cover", "manual:note"],
+                manualPages: [{ id: "manual:note", orientation: "portrait", title: "Notiz" }]
+            }
+        });
+        const doc = new jsPDF({ unit: "mm", format: "a4" });
+        doc.save = vi.fn();
+        const result = await createProjectPDF({
+            createDocument: () => doc, manifest, partsList, appendPartsList: appendPartsListPDF
+        });
+        expect(result.pageIds).toEqual(manifest.printPages.map(page => page.id));
+        expect(doc.getNumberOfPages()).toBe(3);
+        expect(doc.internal.pages[1].join("\n")).toContain("Teil 94");
+        expect(doc.internal.pages[1].join("\n")).not.toContain("Teil 0");
+        expect(doc.internal.pages[2].join("\n")).toContain("PROJEKTMAPPE");
+        expect(doc.internal.pages[3].join("\n")).toContain("Notiz");
+        expect(Array.from({ length: 3 }, (_, i) => doc.internal.getPageInfo(i + 1).pageContext.mediaBox.topRightX))
+            .toEqual([expect.closeTo(595.28), expect.closeTo(841.89), expect.closeTo(595.28)]);
+        expect(doc.save).toHaveBeenCalledOnce();
+    });
+});
+
+it("verwendet im Werkstattlayout monochrome Pläne und vollständig nummerierte Schnittfolgen", () => {
+    const cuts = Array.from({ length: 42 }, (_, index) =>
+        ({ x: 20 + 20 * index, y: 0, width: 3, height: 900, stripId: `s${index}` }));
+    const nesting = [{ MID: "M1", T: 19, nestingPlates: [{
+        id: "p1", width: 1200, height: 900, cuts,
+        plates: [{ PID: "P-42", x: 10, y: 10, width: 400, height: 400 }]
+    }] }];
+    const compact = buildDocumentPages({ expose: { printColor: "mono" }, nesting }).printPages.filter(page => page.kind === "nesting");
+    const workshop = buildDocumentPages({ expose: { printColor: "mono", nestingStyle: "workshop" }, nesting }).printPages.filter(page => page.kind === "nesting");
+    expect(compact.every(page => page.nestingSheet === "compact")).toBe(true);
+    expect(workshop[0].nestingSheet).toBe("plan");
+    expect(workshop[0].drawing.svg).toContain("<pattern");
+    expect(workshop[0].drawing.svg).toContain(">P-42</text>");
+    expect(workshop.slice(1).flatMap(page => page.cutPage.cuts.map(cut => cut.number))).toEqual(
+        workshop[0].plan.cuts.map(cut => cut.number));
+    expect(workshop.at(-1).label).toContain("Folge 2/2");
+});
+
+it("rendert alle gewählten Seitentypen einschließlich CNC und Nesting in der Reihenfolge des Manifests", async () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC";
+    const canvases = [];
+    vi.stubGlobal("Image", class {
+        naturalWidth = 1200;
+        naturalHeight = 800;
+        set src(source) {
+            queueMicrotask(() => source === "unavailable" ? this.onerror?.() : this.onload?.());
+        }
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function () {
+        canvases.push([this.width, this.height]);
+        return { fillRect: vi.fn(), drawImage: vi.fn() };
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(png);
+    if (!URL.createObjectURL) {
+        vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+            createObjectURL: () => "blob:graphic", revokeObjectURL: () => {}
+        }));
+    }
+
+    const cabinets = Array.from({ length: 5 }, (_, i) => ({ id: `cabinet-${i}`, name: `Korpus ${i + 1}` }));
+    const partsList = Array.from({ length: 15 }, (_, i) => ({
+        PID: `part-${i}`, Objektname: `Teil ${i}`, L: 600 + i, B: 500, D: 19,
+        CNC: { operations: [{ type: "BO", x: 25, y: 30 }] }
+    }));
+    const photos = [{ id: "cover-photo", dataUrl: "source-image" }, { id: "failed-photo", dataUrl: "unavailable" }];
+    const nesting = [{ MID: "Eiche", T: 19, nestingPlates: [
+        { id: "first", width: 1200, height: 900 }, { id: "second", width: 1200, height: 900 }
+    ] }];
+    const partsDocument = new jsPDF({ unit: "mm", format: "a4" });
+    const partsPages = appendPartsListPDF(partsDocument, partsList, { numberPages: false });
+    const inputs = { cabinets, partsList, images: photos, nesting, partsPages };
+    const first = buildDocumentPages({ ...inputs, expose: {
+        cabinetsPerPage: 3, cncProgramsPerPage: 4, printQuality: "high", printColor: "mono",
+        pageTemplates: { "image:cover-photo": "full-bleed" },
+        documentMetadata: { tableOfContents: true, revision: "A" },
+        manualPages: [{ id: "manual:note", title: "Notiz", orientation: "portrait" }]
+    } });
+    const disabled = ["cabinet", "cnc", "nesting"].map(kind => first.pages.find(page => page.kind === kind).id);
+    const manifest = buildDocumentPages({ ...inputs, expose: {
+        ...first.expose, disabledPageIds: disabled,
+        pageOrder: ["cover", partsPages[0].id, "image:cover-photo", "manual:note"]
+    } });
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    doc.save = vi.fn();
+    const result = await createProjectPDF({
+        createDocument: () => doc, manifest, partsList, images: photos, appendPartsList: appendPartsListPDF
+    });
+    expect(result.pageIds).toEqual(manifest.printPages.map(page => page.id));
+    disabled.forEach(id => expect(result.pageIds).not.toContain(id));
+    expect(result.warnings).toEqual([expect.stringContaining("Perspektive 2")]);
+    expect(doc.internal.pages[2].join("\n")).toContain("Inhaltsverzeichnis");
+    expect(doc.internal.pages[3].join("\n")).toContain("Teileliste");
+    expect(doc.internal.pages[5].join("\n")).toContain("Notiz");
+    expect(canvases).toContainEqual([3508, 2480]);
+    expect(doc.save).toHaveBeenCalledOnce();
+});
+
+it("speichert keine PDF, wenn ein gewähltes Teilelistenblatt beim Export fehlt", async () => {
+    const manifest = buildDocumentPages({ partsPages: [{ id: "parts:items:stale" }] });
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    doc.save = vi.fn();
+    await expect(createProjectPDF({
+        createDocument: () => doc, manifest,
+        appendPartsList: appendPartsListPDF,
+        partsList: [{ Objektname: "Anderer Stand" }]
+    })).rejects.toThrow("Teileliste hat sich geändert");
+    expect(doc.save).not.toHaveBeenCalled();
 });

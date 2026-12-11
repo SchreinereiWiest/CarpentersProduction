@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import ExposeView from "../../src/features/projects/measurement/views/expose/ExposeView.jsx";
 
 describe("Exposé-Live-Editor", () => {
-  it("wechselt zwischen Gesamt- und Einzelseite und bietet den PDF-Druck an", () => {
+  it("wechselt zwischen Gesamt- und Einzelseite und bietet den PDF-Druck an", async () => {
     const onPrint = vi.fn();
     render(
       <ExposeView
@@ -37,7 +37,11 @@ describe("Exposé-Live-Editor", () => {
     expect(screen.getByText("125 %")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Drucken" }));
+    expect(screen.getByRole("dialog", { name: "Druckvorschau" })).toBeVisible();
+    expect(screen.getByText(/1 Druckseiten/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "PDF erstellen" }));
     expect(onPrint).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     fireEvent.pointerDown(screen.getByLabelText("Exposé-Arbeitsfläche"));
     expect(screen.getByText("Titelseite · Einzelansicht")).toBeInTheDocument();
@@ -314,4 +318,22 @@ describe("Exposé-Live-Editor", () => {
 
     expect(screen.getByTestId("page-order")).toHaveTextContent('["image:photo-1","cover"]');
   });
+});
+
+it("wendet eine Druckaktion auf markierte Seiten an und zeigt nur die gewählten Seiten im Druckdialog", () => {
+  function Harness() {
+    const [value, setValue] = useState({});
+    return <ExposeView value={value} onChange={setValue} project={{ id: "p1", title: "Muster" }}
+      photos={[{ id: "a" }, { id: "b" }]} views={[]} />;
+  }
+  render(<Harness />);
+  fireEvent.click(screen.getByLabelText("Perspektive 1 markieren"));
+  fireEvent.click(screen.getByRole("button", { name: "Auslassen" }));
+  expect(screen.getByLabelText("Perspektive 1 drucken")).not.toBeChecked();
+  expect(screen.getByLabelText("Perspektive 2 drucken")).toBeChecked();
+  fireEvent.click(screen.getByTitle("Exposé als PDF drucken"));
+  const summary = screen.getByRole("list", { name: "Druckreihenfolge" });
+  expect(summary).toHaveTextContent("Titelseite");
+  expect(summary).toHaveTextContent("Perspektive 2");
+  expect(summary).not.toHaveTextContent("Perspektive 1");
 });
