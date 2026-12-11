@@ -228,16 +228,21 @@ export default function CabinetViewport({
             const cabinetTop = -(elevation + numberOr(current.height));
             return flattenLeafFronts(current.fronts ?? []).map(front => {
                 const context = getFrontGapContext(current.fronts, front.id, current);
+                const gapLabel = (side, abbreviation) => {
+                    const gap = numberOr(context?.gaps[side]);
+                    const share = context?.neighbors[side] ? gap / 2 : gap;
+                    return `${abbreviation} ${share} mm`;
+                };
                 const x = cabinetX + numberOr(front.x);
                 const y = cabinetTop + numberOr(front.y);
                 const width = numberOr(front.width);
                 const height = numberOr(front.height);
                 return {
                     id: `${current.id}:${front.id}`,
-                    left: { x: x + 34, y: y + height / 2, label: `L ${numberOr(context?.gaps.left)} mm` },
-                    right: { x: x + width - 34, y: y + height / 2, label: `R ${numberOr(context?.gaps.right)} mm` },
-                    top: { x: x + width / 2, y: y + 18, label: `O ${numberOr(context?.gaps.top)} mm` },
-                    bottom: { x: x + width / 2, y: y + height - 18, label: `U ${numberOr(context?.gaps.bottom)} mm` }
+                    left: { x: x + 34, y: y + height / 2, label: gapLabel("left", "L") },
+                    right: { x: x + width - 34, y: y + height / 2, label: gapLabel("right", "R") },
+                    top: { x: x + width / 2, y: y + 18, label: gapLabel("top", "O") },
+                    bottom: { x: x + width / 2, y: y + height - 18, label: gapLabel("bottom", "U") }
                 };
             });
         });

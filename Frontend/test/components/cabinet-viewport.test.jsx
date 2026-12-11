@@ -59,6 +59,25 @@ describe("CabinetViewport", () => {
         expect(svg.getAttribute("viewBox")).not.toBe(initialViewBox);
     });
 
+    it("shows each front's half of a shared gap and the full distance at the outer edges", () => {
+        const fronts = [5, 300.5].map((x, column) => ({
+            id: `column-${column}`,
+            children: [4, 360.5].map((y, row) => ({
+                id: `${column}-${row}`, x, y, width: 292.5, height: 353.5
+            }))
+        }));
+        const { getAllByText } = render(
+            <CabinetViewport mode="front" cabinet={{ id: "cabinet", width: 600, height: 720, thickness: 19, fronts }} />
+        );
+
+        for (const side of ["L", "R", "O", "U"]) {
+            expect(getAllByText(`${side} 1.5 mm`)).toHaveLength(2);
+        }
+        for (const label of ["L 5 mm", "R 7 mm", "O 4 mm", "U 6 mm"]) {
+            expect(getAllByText(label)).toHaveLength(2);
+        }
+    });
+
     it("renders the active cabinet last so its dimensions stay above neighboring cabinets", () => {
         const cabinets = [
             { id: "left", name: "Links", width: 600, height: 2000, sections: [], fronts: [] },
