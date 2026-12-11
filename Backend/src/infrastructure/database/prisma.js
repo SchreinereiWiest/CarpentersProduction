@@ -56,6 +56,7 @@ const TENANT_DELEGATES = new Set([
     "managementPeriod",
     "managementTransaction",
     "managementPayment",
+    "managementOpeningBalance",
     "managementAsset",
     "managementLoan",
     "managementRepayment",

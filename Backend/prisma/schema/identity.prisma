@@ -185,6 +185,7 @@ model WorkAssignment {
   projectId   String?   @map("project_id") @db.Uuid
   project     Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
   isPrivate   Boolean   @default(false) @map("is_private")
+  isOffice    Boolean   @default(false) @map("is_office")
   dueDate     DateTime? @map("due_date") @db.Date
   version     Int       @default(1)
   status      String    @default("open")
@@ -200,6 +201,7 @@ model WorkAssignment {
   @@index([assigneeId, status, updatedAt])
   @@index([createdById, status, updatedAt])
   @@index([tenantId, kind, sourceId])
+  @@index([tenantId, isOffice, status, dueDate])
   @@map("work_assignments")
 }
 

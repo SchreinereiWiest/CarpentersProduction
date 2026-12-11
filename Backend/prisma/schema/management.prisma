@@ -32,12 +32,26 @@ model ManagementTransaction {
   fileId       String?             @map("file_id") @db.Uuid
   file         File?               @relation(fields: [fileId], references: [id], onDelete: SetNull)
   payments     ManagementPayment[]
+  customerId   String?             @map("customer_id") @db.Uuid
+  commissionId String?             @map("commission_id") @db.Uuid
+  documentDate DateTime?           @map("document_date") @db.Date
+  expectedDate DateTime?           @map("expected_date") @db.Date
+  cancelled    Boolean             @default(false)
+  sourceSnapshot Json?             @map("source_snapshot")
+  seriesId     String?             @map("series_id") @db.Uuid
+  occurrenceDate DateTime?        @map("occurrence_date") @db.Date
+  repeatMonths Int?                @map("repeat_months")
+  repeatUntil  DateTime?           @map("repeat_until") @db.Date
+  reminderAssigneeId String?       @map("reminder_assignee_id") @db.Uuid
+  assignmentId String?             @map("assignment_id") @db.Uuid
   version      Int                 @default(0)
   createdAt    DateTime            @default(now()) @map("created_at")
   updatedAt    DateTime            @updatedAt @map("updated_at")
 
   @@unique([tenantId, sourceKey])
   @@unique([tenantId, id])
+  @@unique([tenantId, seriesId, occurrenceDate])
+  @@index([tenantId, basis, expectedDate])
   @@index([date, basis])
   @@index([fileId])
   @@index([projectId])
@@ -52,6 +66,7 @@ model ManagementPayment {
   date          DateTime              @db.Date
   amount        Decimal               @db.Decimal(14, 2)
   note          String?
+  source        String?
 
   @@unique([tenantId, id])
   @@index([transactionId])
@@ -210,4 +225,14 @@ model ManagementGoalCheckpoint {
   @@unique([tenantId, id])
   @@index([goalId, date])
   @@map("management_goal_checkpoints")
+}
+
+model ManagementOpeningBalance {
+  tenantId String   @id @map("tenant_id") @db.Uuid
+  date     DateTime @db.Date
+  amount   Decimal  @db.Decimal(14, 2)
+  note     String
+  version  Int      @default(0)
+
+  @@map("management_opening_balances")
 }
