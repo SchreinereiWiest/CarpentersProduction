@@ -94,6 +94,7 @@ const groupEquivalentParts = (
       B: Number(part.B),
       T: Number(part.T),
       MID: part.MID ?? "",
+      materialId: part.materialId ?? "",
       Maserung: part.Maserung ?? "",
       ELID: part.ELID ?? "",
       ERID: part.ERID ?? "",

@@ -1,3 +1,4 @@
+import { findingExceptionKey } from "@Engine/contracts/project/preflight-exceptions.js";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import axios from "axios";
@@ -26,6 +27,8 @@ function PreflightDashboard({ projectId }) {
   const [data, setData] = useState(null);
   const [localOnly, setLocalOnly] = useState(false);
   const [form, setForm] = useState(null);
+  const [focusedException, setFocusedException] = useState(null);
+  const [suggestion, setSuggestion] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [report, setReport] = useState(null);
   const [reason, setReason] = useState("");
@@ -66,6 +69,25 @@ function PreflightDashboard({ projectId }) {
     };
   }, [refresh, projectId]);
 
+  const needsProfile = data?.status === "needsProfile";
+  const requestSuggestion = useCallback(async (signal) => {
+    const { data } = await axios.get(`${base}/profile-suggestion`, { signal, skipOfflineCache: true });
+    return data;
+  }, [base]);
+
+  useEffect(() => {
+    if (!needsProfile || suggestion) return;
+    const controller = new AbortController();
+    requestSuggestion(controller.signal).then(result => {
+      if (!controller.signal.aborted) setSuggestion(result);
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setSuggestion({ profile: newProfile(), sources: {} });
+      setError(errorMessage(error));
+    });
+    return () => controller.abort();
+  }, [needsProfile, suggestion, requestSuggestion]);
+
   const reportId = selectedId ?? data?.run?.id;
   const reportApproval = data?.history.find(run => run.id === reportId)?.acknowledgedAt;
   useEffect(() => {
@@ -96,19 +118,70 @@ function PreflightDashboard({ projectId }) {
     }
   };
 
+  const openFindingException = candidate => {
+    const draft = form ?? data.profile ?? suggestion?.profile ?? newProfile();
+    const key = findingExceptionKey(candidate.finding);
+    const exists = draft.exceptions.some(item => item.finding && findingExceptionKey(item.finding) === key);
+    setForm(exists ? draft : { ...draft, exceptions: [...draft.exceptions, { ...candidate, reason: "" }] });
+    setFocusedException({ key });
+  };
+
+  const executeRun = async () => {
+    const { data: result } = await axios.post(`${base}/runs`);
+    setSelectedId(result.id);
+    setReason("");
+  };
+
+  const closeProfile = () => {
+    setForm(null);
+    setFocusedException(null);
+  };
+
   const save = event => {
     event.preventDefault();
+    const profile = form ?? suggestion?.profile ?? newProfile();
+    const confirmFinding = focusedException && profile.exceptions.some(item =>
+      item.finding && findingExceptionKey(item.finding) === focusedException.key
+    );
     void act(async () => {
-      await axios.put(`${base}/profile`, form ?? newProfile());
-      setForm(null);
-    }, "Soll-Profil gespeichert.");
+      if (confirmFinding) await syncProjectForProduction(projectId);
+      await axios.put(`${base}/profile`, profile);
+      closeProfile();
+      if (confirmFinding) {
+        try {
+          await executeRun();
+        } catch (error) {
+          await refresh();
+          throw new Error(`Ausnahme gespeichert. Die erneute Prüfung ist fehlgeschlagen: ${errorMessage(error)}`, { cause: error });
+        }
+      }
+    }, confirmFinding ? "Ausnahme gespeichert und Prüfprotokoll aktualisiert." : "Soll-Profil gespeichert.");
+  };
+
+  const importProfile = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await requestSuggestion();
+      const previous = form ?? suggestion?.profile ?? data.profile;
+      setSuggestion(result);
+      setForm({
+        ...result.profile,
+        tolerance: previous?.tolerance ?? result.profile.tolerance,
+        jointGap: previous?.jointGap ?? result.profile.jointGap,
+        disabled: previous?.disabled ?? [],
+        exceptions: previous?.exceptions ?? []
+      });
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const run = () => act(async () => {
     await syncProjectForProduction(projectId);
-    const { data: result } = await axios.post(`${base}/runs`);
-    setSelectedId(result.id);
-    setReason("");
+    await executeRun();
   }, "Prüfprotokoll und Snapshot gespeichert.");
 
   const release = event => {
@@ -128,7 +201,7 @@ function PreflightDashboard({ projectId }) {
       await axios.post(`${base}/runs/${entry.id}/restore`, { revision: data.restoreRevision });
       await invalidateProject(projectId);
       clearAufmasWorkspaceCache(projectId);
-      setForm(null);
+      closeProfile();
       setSelectedId(entry.id);
     }, "Snapshot wiederhergestellt. Bitte den Projektstand erneut prüfen.");
   };
@@ -163,12 +236,15 @@ function PreflightDashboard({ projectId }) {
     </div>}
     {notice && <p role="status" className="rounded-lg border border-green-800 bg-green-950 p-3 text-green-100">{notice}</p>}
     {data && <>
-      {form || !data.profile ? <PreflightProfile draft={form ?? newProfile()} onChange={setForm} materials={data.materials}
-        onSave={save} onCancel={() => setForm(null)} busy={busy} saved={Boolean(data.profile)} />
+      {!data.profile && !suggestion && !form && <p className={panelClass}>Soll-Werte werden aus dem Cabinet-Editor geladen …</p>}
+      {form || !data.profile ? (form || suggestion) && <PreflightProfile
+        draft={form ?? suggestion.profile} onChange={setForm} materials={data.materials} sources={suggestion?.sources}
+        onSave={save} onCancel={closeProfile} onImport={() => void importProfile()}
+        focusedException={focusedException} busy={busy} saved={Boolean(data.profile)} />
         : <section className={`${panelClass} flex flex-wrap items-center justify-between gap-3`}>
           <div>
             <h2 className="text-lg font-semibold">1. Soll-Profil</h2>
-            <p className="text-sm text-gray-300">Zwischenfuge {data.profile.innerGap} mm · Toleranz {data.profile.tolerance} mm</p>
+            <p className="text-sm text-gray-300">Zwischenfuge {data.profile.innerGap} mm · Korpusstoß {data.profile.jointGap ?? 3} mm · Toleranz {data.profile.tolerance} mm</p>
           </div>
           <button className={secondaryClass} disabled={busy} onClick={() => setForm(data.profile)}>Soll-Profil bearbeiten</button>
         </section>}
@@ -183,7 +259,8 @@ function PreflightDashboard({ projectId }) {
           </button>
         </div>
       </section>
-      {report && report.id === reportId && <PreflightReport key={report.id} report={report} projectId={projectId} materials={data.materials} onError={setError} />}
+      {report && report.id === reportId && <PreflightReport key={report.id} report={report} projectId={projectId}
+        materials={data.materials} onError={setError} onException={openFindingException} busy={busy} />}
       {data.status === "review" && reportId === data.run.id && <form className={panelClass} onSubmit={release}>
         <h2 className="text-lg font-semibold">Fertigungsfreigabe</h2>
         {requestsReason && <label className="mt-3 block text-sm text-gray-200">

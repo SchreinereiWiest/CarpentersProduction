@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runPreflight } from "../src/modules/projects/preflight/engine.js";
 import { DEFAULT_PROFILE, normalizeProfile } from "../src/modules/projects/preflight/profile.js";
+import { exceptionFromFinding } from "../../Engine/src/contracts/project/preflight-exceptions.js";
 import { buildPartList } from "../../Engine/src/cabinet/partList/buildPartList.js";
+import { suggestProfile } from "../src/modules/projects/preflight/profile-suggestion.js";
 import { classifyPreflight, revisionHash } from "../src/modules/projects/preflight/revision.js";
 import { DEFAULT_CABINET } from "../../Engine/src/cabinet/cabinetDefaults.js";
 
@@ -14,6 +16,7 @@ const materials = [
 ];
 const profileInput = {
   ...DEFAULT_PROFILE,
+  innerGap: 4, outerGaps: { left: 0, right: 0, top: 0, bottom: 0 },
   materials: { corpus: { materialId: "corpus" }, front: { materialId: "front" }, back: { materialId: "back" } }
 };
 const profile = normalizeProfile(profileInput, materials);
@@ -79,6 +82,7 @@ test("Falsches Material, Stärke, Seite und begründete Kantenausnahme", async (
   const list = await buildPartList([source], materials);
   const front = rows(list).find(item => item.Source?.type === "front");
   front.MID = "WHITE";
+  front.materialId = "corpus";
   front.T = 17;
   front.ELID = "EDGE";
   front.Kante = "EDGE:OAK:OAK:OAK";
@@ -176,4 +180,165 @@ test("Eine Freigabe gilt für genau eine Dateirevision, ein Soll-Profil und eine
   assert.equal(classifyPreflight(run, revisionHash(values), "1", true), "stale");
   assert.equal(classifyPreflight(run, run.revision, "2", true), "stale");
   assert.equal(classifyPreflight({ ...run, summary: { blocking: 1 } }, run.revision, "1", true), "failed");
+});
+
+
+function adjacentCabinets(firstGap = 1.5, secondGap = 1.5) {
+  const cabinets = [cabinet(), { ...cabinet(), id: "cab-2" }];
+  for (const [index, source] of cabinets.entries()) {
+    source.frontGap = 3;
+    source.frontGapLeft = index === 0 ? 3 : secondGap;
+    source.frontGapRight = index === 0 ? firstGap : 3;
+    source.fronts = [{
+      id: `front-${source.id}`, x: source.frontGapLeft, y: 0, height: 720,
+      width: 600 - source.frontGapLeft - source.frontGapRight
+    }];
+  }
+  return {
+    cabinets,
+    workspace: { version: 2, placements: {
+      "cab-1": { pageId: "wall", x: 0, y: 0 },
+      "cab-2": { pageId: "wall", x: 600, y: 0 }
+    } }
+  };
+}
+
+test("Zwei 1,5-mm-Kanten am Korpusstoß bilden eine gemeinsame Fuge von 3 mm", async () => {
+  for (const [firstGap, secondGap] of [[1.5, 1.5], [1, 2], [3, 3]]) {
+    const { cabinets, workspace } = adjacentCabinets(firstGap, secondGap);
+    const list = await buildPartList(cabinets, materials);
+    const profile = normalizeProfile({
+      ...profileInput, outerGaps: { left: 3, right: 3, top: 0, bottom: 0 }
+    }, materials);
+    const result = check(cabinets, list, { workspace, profile });
+    assert.ok(!result.findings.some(finding => finding.ruleId === "FRONT-05"));
+    const joint = result.findings.find(finding => finding.ruleId === "FRONT-06");
+    if (firstGap === 3) {
+      assert.equal(joint.actual, 6);
+      assert.equal(joint.expected, 3);
+    } else assert.equal(joint, undefined);
+
+    workspace.placements["cab-2"].pageId = "other-page";
+    const separate = check(cabinets, list, { workspace, profile });
+    assert.ok(!separate.findings.some(finding => finding.ruleId === "FRONT-06"));
+    if (firstGap !== 3) assert.equal(separate.findings.filter(finding => finding.ruleId === "FRONT-05").length, 2);
+  }
+});
+
+test("Außenfugen werden auf dem unbedeckten Teil einer versetzten Korpuskante weiter geprüft", async () => {
+  const { cabinets, workspace } = adjacentCabinets();
+  workspace.placements["cab-2"].y = 120;
+  const list = await buildPartList(cabinets, materials);
+  const profile = normalizeProfile({
+    ...profileInput, outerGaps: { left: 3, right: 3, top: 0, bottom: 0 }
+  }, materials);
+  const result = check(cabinets, list, { workspace, profile });
+  assert.equal(result.findings.filter(finding => finding.ruleId === "FRONT-05").length, 2);
+  assert.ok(result.findings.some(finding => finding.ruleId === "FRONT-07"));
+  assert.ok(!result.findings.some(finding => finding.ruleId === "FRONT-06"));
+});
+
+test("Vorschläge übernehmen Außenmaße aus dem Editor und behandeln geerbte Rückwände sowie Fachböden gesondert", async () => {
+  const { cabinets, workspace } = adjacentCabinets();
+  const catalog = [
+    ...materials, { id: "corpus16", materialNumber: "WHITE", name: "Weiß", thickness: 16 }
+  ];
+  for (const source of cabinets) {
+    source.backPanel = { construction: "butt", materialId: "corpus" };
+    source.frontEdgeMaterialId = "front";
+    source.sections = [{ id: "section", width: 562, height: 680, functionConfig: [{ id: "shelf", type: "shelf", compartmentCount: 2 }] }];
+  }
+  const suggested = suggestProfile({ cabinets, workspace, materials: catalog, cncConfig: () => ({}) });
+  assert.deepEqual(suggested.profile.outerGaps, { left: 3, right: 3, top: 0, bottom: 0 });
+  assert.equal(suggested.profile.jointGap, 3);
+  assert.equal(suggested.profile.materials.corpus.materialId, "corpus");
+  assert.equal(suggested.profile.materials.corpus.edges.ERID, "front");
+  assert.equal(suggested.profile.materials.shelf.edges.ERID, "corpus");
+  assert.deepEqual(suggested.profile.materials.back, { thickness: 8 });
+  const list = await buildPartList(cabinets, catalog);
+  // Ältere Partlists enthalten bei gleichem Dekor nur die Materialnummer.
+  for (const row of rows(list)) delete row.materialId;
+  assert.deepEqual(check(cabinets, list, { workspace, materials: catalog, profile: suggested.profile }).findings, []);
+  const side = rows(list).find(row => row.Source.role === "side");
+  side.T = 16;
+  const inaccurate = check(cabinets, list, { workspace, materials: catalog, profile: suggested.profile });
+  assert.ok(inaccurate.findings.some(f => f.ruleId === "MAT-03" && f.object.pid === side.PID && f.actual.includes("16 mm")));
+
+  cabinets[1].materialId = "corpus16";
+  const mixed = suggestProfile({ cabinets, workspace, materials: catalog, cncConfig: () => ({}) });
+  assert.equal(mixed.profile.materials.corpus.materialId, undefined);
+  assert.deepEqual(mixed.sources.corpus, ["corpus", "corpus16"]);
+});
+
+test("Neue Partlist-Zeilen behalten die Material-ID und die Frontstärke aus dem Katalog", async () => {
+  const source = cabinet();
+  const catalog = materials.map(material => material.id === "front" ? { ...material, thickness: 22 } : material);
+  const list = await buildPartList([source], catalog);
+  const front = rows(list).find(row => row.Source.type === "front");
+  assert.equal(front.materialId, "front");
+  assert.equal(front.T, 22);
+  assert.equal(check([source], list, { materials: catalog }).summary.blocking, 0);
+  front.MID = "WHITE";
+  assert.ok(check([source], list, { materials: catalog }).findings.some(f => f.ruleId === "MAT-08"));
+});
+
+
+test("Bestätigte Befunde bleiben als erkannte Ausnahmen mit Soll, Ist und Begründung im Bericht", async () => {
+  const source = cabinet();
+  const partList = await buildPartList([source], materials);
+  const bottom = rows(partList).find(part => part.Source.role === "horizontalPanel");
+  bottom.L = 570;
+  bottom.B = 520;
+  const before = check([source], partList);
+  const length = before.findings.find(item => item.ruleId === "PART-08-L");
+  const width = before.findings.find(item => item.ruleId === "PART-08-B");
+  const exception = { ...exceptionFromFinding(length), reason: "Zusätzliche Breite für die Anpassung vor Ort" };
+  assert.equal(exception.id, bottom.PID);
+
+  const withOne = normalizeProfile({ ...profileInput, exceptions: [exception] }, materials);
+  const checked = check([source], partList, { profile: withOne });
+  const accepted = checked.findings.find(item => item.severity === "exception");
+  assert.deepEqual({
+    rule: accepted.ruleId, originalSeverity: accepted.originalSeverity, expected: accepted.expected,
+    actual: accepted.actual, reason: accepted.exceptionReason, blocking: accepted.blocking
+  }, {
+    rule: "PART-08-L", originalSeverity: "error", expected: 562,
+    actual: 570, reason: exception.reason, blocking: false
+  });
+  assert.equal(checked.summary.exception, 1);
+  assert.equal(checked.summary.blocking, 1);
+  assert.ok(checked.findings.some(item => item.ruleId === "PART-08-B" && item.severity === "error"));
+
+  const withBoth = normalizeProfile({ ...profileInput, exceptions: [
+    exception, { ...exceptionFromFinding(width), reason: "Geplante kürzere Tiefe" }
+  ] }, materials);
+  const both = check([source], partList, { profile: withBoth });
+  assert.equal(both.summary.exception, 2);
+  assert.equal(both.summary.blocking, 0);
+
+  bottom.L = 580;
+  const changed = check([source], partList, { profile: withBoth });
+  assert.ok(changed.findings.some(item => item.ruleId === "PART-08-L" && item.severity === "error"));
+  assert.equal(changed.summary.exception, 1);
+  assert.equal(changed.summary.blocking, 1);
+});
+
+test("Ausnahmen aus Frontbefunden behalten den passenden Objektbezug und benötigen eine Begründung", async () => {
+  const source = cabinet(3);
+  const partList = await buildPartList([source], materials);
+  const deviation = check([source], partList).findings.find(item => item.ruleId === "FRONT-04");
+  const accepted = { ...exceptionFromFinding(deviation), reason: "Geringere Fuge am Griff" };
+  assert.equal(accepted.scope, "front");
+  assert.equal(accepted.id, "f1");
+  assert.equal(accepted.finding.object.relatedFrontId, "f2");
+  assert.throws(() => normalizeProfile({
+    ...profileInput, exceptions: [{ ...accepted, reason: " " }]
+  }, materials), /Begründung/);
+  assert.throws(() => normalizeProfile({
+    ...profileInput, exceptions: [{ ...accepted, finding: { ...accepted.finding, ruleId: "FRONT-03" } }]
+  }, materials), /kann nicht als Ausnahme bestätigt werden/);
+  const confirmed = normalizeProfile({ ...profileInput, exceptions: [accepted] }, materials);
+  const result = check([source], partList, { profile: confirmed });
+  assert.equal(result.summary.blocking, 0);
+  assert.equal(result.summary.exception, 1);
 });

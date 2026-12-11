@@ -1,51 +1,22 @@
+export const getMaterial = (materials = [], id) =>
+    id ? materials.find(material => material.id === id) ?? null : null;
 
+export const getMaterialNumber = (materials, id) =>
+    getMaterial(materials, id)?.materialNumber ?? "";
 
-export const getMaterial = (
-    materials = [],
-    id
-) => {
+export const getGrainValue = (materials, id) =>
+    getMaterial(materials, id)?.maser ? "Ja" : "";
 
-    if (!id) {
-        return null;
-    }
-
-    return materials.find(
-        material =>
-            material.id === id
-    ) ?? null;
+export const getBackMaterialOverride = cabinet => {
+    const back = cabinet.backPanel;
+    return back?.materialSource === "legacy" || back?.materialManuallyChanged === true || back?.manualMaterial === true
+        ? back.materialId || null
+        : null;
 };
 
+export const getFrontMaterialId = cabinet => cabinet.frontMaterialId || cabinet.materialId;
 
-export const getMaterialNumber = (
-    materials,
-    id
-) => {
-
-    const material =
-        getMaterial(
-            materials,
-            id
-        );
-
-    return (
-        material?.materialNumber ??
-        ""
-    );
-};
-
-
-export const getGrainValue = (
-    materials,
-    id
-) => {
-
-    const material =
-        getMaterial(
-            materials,
-            id
-        );
-
-    return material?.maser
-        ? "Ja"
-        : "";
+export const getFrontThickness = (cabinet, materials) => {
+    const thickness = Number(getMaterial(materials, getFrontMaterialId(cabinet))?.thickness);
+    return cabinet.frontThickness ?? (Number.isFinite(thickness) && thickness > 0 ? thickness : cabinet.thickness);
 };

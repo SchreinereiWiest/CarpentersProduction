@@ -33,12 +33,20 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
         axios.get("/api/materials/get", { signal: controller.signal }).then(({ data }) => {
             if (controller.signal.aborted) return;
             const catalog = Array.isArray(data?.materials) ? data.materials : [];
-            const resolve = value => {
-                if (value == null || value === "") return "";
-                return catalog.find(material => String(material.materialNumber) === String(value))?.id ?? value;
+            const matching = value => catalog.filter(material => String(material.materialNumber) === String(value));
+            const resolveEdge = value => {
+                if (!value) return "";
+                const matches = matching(value);
+                return catalog.find(material => material.edgeArticleNumber === value)?.id ??
+                    matches.find(material => material.edgeArticleNumber)?.id ??
+                    (matches.length === 1 ? matches[0].id : value);
             };
+            const boards = matching(part.MID);
+            const byThickness = boards.filter(material => Number(part.T) > 0 && Number(material.thickness) === Number(part.T));
+            const board = catalog.find(material => material.id === part.materialId || String(material.id) === String(part.MID)) ??
+                (byThickness.length === 1 ? byThickness[0] : null) ?? (boards.length === 1 ? boards[0] : null);
             setMaterials(catalog);
-            setDraft(previous => ({ ...previous, MID: resolve(part.MID), ...importPlateEdges(part, resolve) }));
+            setDraft(previous => ({ ...previous, MID: board?.id ?? part.MID ?? "", ...importPlateEdges(part, resolveEdge) }));
         }).catch(() => {
             if (!controller.signal.aborted) setMaterialError("Der Materialkatalog konnte nicht geladen werden.");
         }).finally(() => {
@@ -75,8 +83,12 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
             return;
         }
         const resolve = value => materials.find(material => String(material.id) === String(value))?.materialNumber ?? value ?? "";
+        const board = materials.find(material => String(material.id) === String(draft.MID));
+        const { materialId: savedMaterialId, ...existing } = part;
+        const materialId = board?.id ?? (loading || materialError ? savedMaterialId : null);
         persist({
-            ...part,
+            ...existing,
+            ...(materialId && { materialId }),
             Objektname: name,
             ...measurements,
             MID: resolve(draft.MID),

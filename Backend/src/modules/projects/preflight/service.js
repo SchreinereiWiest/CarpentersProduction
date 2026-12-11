@@ -9,7 +9,8 @@ import { projectAccessWhere } from "../../../middleware/resourceAuthorization.mi
 import { PROJECT_DOCUMENTS } from "../../../../../Engine/src/contracts/project/project-documents.js";
 import { getCncConfig } from "../../../../../Engine/src/cabinet/cnc/compiler/cncHelpers.js";
 import { PREFLIGHT_ENGINE_VERSION, runPreflight } from "./engine.js";
-import { normalizeProfile, preflightError } from "./profile.js";
+import { normalizeProfile, preflightError, withCatalogThickness } from "./profile.js";
+import { suggestProfile } from "./profile-suggestion.js";
 import { classifyPreflight, revisionHash } from "./revision.js";
 
 const projectFields = {
@@ -33,6 +34,10 @@ const pick = (source, fields) => Object.fromEntries(Object.keys(fields).map(fiel
 const immutableJson = value => JSON.parse(JSON.stringify(value));
 const isUuid = value => typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 const sortIds = { id: "asc" };
+const uniqueProjectFile = (files, name) => {
+  const matches = files.filter(file => file.fileName === name);
+  return matches.length === 1 ? matches[0] : null;
+};
 const isProjectJson = name => Object.values(PROJECT_DOCUMENTS).some(definition => definition.fileName === name);
 
 async function projectInputs(db, projectId, user) {
@@ -138,18 +143,31 @@ export function getPreflight(projectId, user) {
     const [state, history, materials] = await Promise.all([
       currentState(db, projectId, inputs),
       db.projectPreflightRun.findMany({ where: { projectId }, select: runFields, orderBy: runOrder }),
-      db.material.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, materialNumber: true } })
+      db.material.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, materialNumber: true, thickness: true } })
     ]);
     return { ...state, profile: inputs.project.preflightProfile, projectStatus: inputs.project.status,
       projectTitle: inputs.project.title, history, materials, restoreRevision: revision(inputs, []) };
   }, { isolationLevel: "RepeatableRead" });
 }
 
+export function getPreflightProfileSuggestion(projectId, user) {
+  return prisma.$transaction(async db => {
+    const { files, cncSettings } = await projectInputs(db, projectId, user);
+    const [cabinets, workspace, config, materials] = await Promise.all([
+      readJson(uniqueProjectFile(files, "cabinet.json")),
+      readJson(uniqueProjectFile(files, "cabinetWorkspace.json")),
+      readJson(cncSettings),
+      db.material.findMany({ select: materialFields, orderBy: sortIds })
+    ]);
+    return suggestProfile({ cabinets, workspace, materials, cncConfig: cabinet => getCncConfig(cabinet, config ?? {}) });
+  }, { ...transactionOptions, isolationLevel: "RepeatableRead" });
+}
+
 export function savePreflightProfile(projectId, user, input) {
   return prisma.$transaction(async db => {
     await lockProjectFiles(db, projectId);
     const { project } = await projectInputs(db, projectId, user);
-    const materials = await db.material.findMany({ select: { id: true } });
+    const materials = await db.material.findMany({ select: { id: true, thickness: true } });
     const profile = normalizeProfile(input, materials);
     if (revisionHash(profile) !== revisionHash(project.preflightProfile)) {
       await db.project.update({ where: { id: projectId }, data: { preflightProfile: profile, preflightEpoch: { increment: 1 } } });
@@ -162,18 +180,16 @@ export function createPreflightRun(projectId, user) {
   return prisma.$transaction(async db => {
     await lockProjectFiles(db, projectId);
     const inputs = await projectInputs(db, projectId, user);
-    const profile = inputs.project.preflightProfile;
-    if (!profile) throw preflightError("Bitte zuerst ein Soll-Profil speichern.");
+    if (!inputs.project.preflightProfile) throw preflightError("Bitte zuerst ein Soll-Profil speichern.");
 
-    const find = name => {
-      const matches = inputs.files.filter(file => file.fileName === name);
-      return matches.length === 1 ? matches[0] : null;
-    };
     const [cabinets, partList, workspace, cncSettings, materials] = await Promise.all([
-      readJson(find("cabinet.json")), readJson(find("list.json")),
-      readJson(find("cabinetWorkspace.json")), readJson(inputs.cncSettings),
+      readJson(uniqueProjectFile(inputs.files, "cabinet.json")),
+      readJson(uniqueProjectFile(inputs.files, "list.json")),
+      readJson(uniqueProjectFile(inputs.files, "cabinetWorkspace.json")),
+      readJson(inputs.cncSettings),
       db.material.findMany({ select: materialFields, orderBy: sortIds })
     ]);
+    const profile = withCatalogThickness(inputs.project.preflightProfile, materials);
     const result = runPreflight({
       cabinets, partList, workspace, profile, materials, cncConfig: cabinet => getCncConfig(cabinet, cncSettings ?? {})
     });

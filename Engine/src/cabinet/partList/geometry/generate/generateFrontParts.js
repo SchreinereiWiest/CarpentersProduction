@@ -1,6 +1,6 @@
 import { getLeafFronts } from "../get/getLeafFronts.js";
 import { createPart } from "../createPart.js";
-import { getMaterialNumber } from "../../materials.js";
+import { getFrontMaterialId, getFrontThickness, getMaterialNumber } from "../../materials.js";
 
 export const generateFrontParts = ({
     cabinet,
@@ -26,16 +26,8 @@ export const generateFrontParts = ({
             const lengthOnDx =
                 isDoor || !hasHorizontalGrain;
 
-            const frontThickness =
-                Number(
-                    cabinet.frontThickness ??
-                    cabinet.thickness
-                );
-
-            const frontMaterialId =
-                cabinet.frontMaterialId ??
-                cabinet.materialId;
-
+            const frontThickness = Number(getFrontThickness(cabinet, materials));
+            const frontMaterialId = getFrontMaterialId(cabinet);
 
             const frontEdgeId = cabinet.frontMaterialId;
 

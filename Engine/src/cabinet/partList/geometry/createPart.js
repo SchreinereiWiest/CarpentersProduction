@@ -52,6 +52,8 @@ export const createPart = ({
         T:
             Number(T),
 
+        ...(materialId && { materialId }),
+
         MID:
             getMaterialNumber(
                 materials,

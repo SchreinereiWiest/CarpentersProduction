@@ -1,9 +1,12 @@
+import { exceptionFromFinding, findingExceptionKey } from "../../../../../Engine/src/contracts/project/preflight-exceptions.js";
+
 export const EDGE_SIDES = ["ELID", "ERID", "ETID", "EBID"];
 export const OUTER_SIDES = ["left", "right", "top", "bottom"];
-export const MATERIAL_ROLES = ["corpus", "front", "back", "drawer", "free"];
+export const MATERIAL_ROLES = ["corpus", "front", "back", "shelf", "drawer", "free"];
 export const OPTIONAL_RULES = ["frontGaps", "workspace", "edges"];
+export const DEFAULT_JOINT_GAP = 3;
 export const DEFAULT_PROFILE = {
-  innerGap: 4, outerGaps: { left: 0, right: 0, top: 0, bottom: 0 },
+  innerGap: 3, jointGap: DEFAULT_JOINT_GAP, outerGaps: { left: 3, right: 3, top: 3, bottom: 3 },
   tolerance: 0.1, materials: {}, disabled: [], exceptions: []
 };
 
@@ -43,11 +46,23 @@ function settings(value, knownIds) {
   return result;
 }
 
+export function withCatalogThickness(profile, catalog) {
+  const materialsById = new Map(catalog.map(material => [material.id, material]));
+  const apply = settings => {
+    const thickness = asNumber(materialsById.get(settings.materialId)?.thickness);
+    return thickness > 0 ? { ...settings, thickness } : settings;
+  };
+  return {
+    ...profile,
+    materials: Object.fromEntries(Object.entries(profile.materials).map(([role, settings]) => [role, apply(settings)])),
+    exceptions: profile.exceptions.map(apply)
+  };
+}
+
 export function normalizeProfile(input, catalog) {
   const value = input ?? {};
   const knownIds = new Set(catalog.map(material => material.id));
   const materials = Object.fromEntries(MATERIAL_ROLES.map(role => [role, settings(value.materials?.[role] ?? {}, knownIds)]));
-  for (const role of ["corpus", "front"]) validateMaterial(materials[role].materialId, knownIds, role === "corpus" ? "Korpusmaterial" : "Frontmaterial");
 
   if (!Array.isArray(value.exceptions) || value.exceptions.length > 200) {
     throw preflightError("Maximal 200 projektspezifische Ausnahmen sind möglich.");
@@ -57,6 +72,14 @@ export function normalizeProfile(input, catalog) {
     const reason = typeof exception?.reason === "string" ? exception.reason.trim() : "";
     if (!["cabinet", "front", "part"].includes(exception?.scope) || !id || id.length > 200 || !reason || reason.length > 500) {
       throw preflightError("Jede Ausnahme benötigt einen Objektbezug und eine Begründung.");
+    }
+    if (exception.finding) {
+      const confirmed = exceptionFromFinding(exception.finding);
+      if (!confirmed || confirmed.scope !== exception.scope || confirmed.id !== id ||
+          findingExceptionKey(confirmed.finding).length > 16000) {
+        throw preflightError("Dieser Befund kann nicht als Ausnahme bestätigt werden.");
+      }
+      return { ...confirmed, reason };
     }
     const overrides = settings(exception, knownIds);
     if (exception.innerGap != null && exception.innerGap !== "") overrides.innerGap = mm(exception.innerGap, "Zwischenfuge", 0);
@@ -69,12 +92,14 @@ export function normalizeProfile(input, catalog) {
     return { scope: exception.scope, id, reason, ...overrides };
   });
 
-  if (new Set(exceptions.map(item => `${item.scope}:${item.id}`)).size !== exceptions.length) {
-    throw preflightError("Pro Objekt kann eine Ausnahme mit mehreren Sollwerten erfasst werden.");
+  const keys = exceptions.map(item => item.finding ? findingExceptionKey(item.finding) : `${item.scope}:${item.id}`);
+  if (new Set(keys).size !== exceptions.length) {
+    throw preflightError("Für dieses Objekt ist bereits eine Sollwert-Ausnahme oder für diesen Befund bereits eine Bestätigung vorhanden.");
   }
 
-  return {
+  return withCatalogThickness({
     innerGap: mm(value.innerGap, "Zwischenfuge", 0),
+    jointGap: mm(value.jointGap ?? DEFAULT_JOINT_GAP, "Gesamtfuge zwischen Korpussen", 0),
     outerGaps: Object.fromEntries(OUTER_SIDES.map(side => [
       side, mm(value.outerGaps?.[side], "Außenfuge / Überstand", -100)
     ])),
@@ -82,10 +107,10 @@ export function normalizeProfile(input, catalog) {
     materials,
     disabled: OPTIONAL_RULES.filter(rule => Array.isArray(value.disabled) && value.disabled.includes(rule)),
     exceptions
-  };
+  }, catalog);
 }
 
 export function overridesFor(profile, object) {
   return [["cabinet", object.cabinetId], ["front", object.frontId], ["part", object.pid]]
-    .flatMap(([scope, id]) => id == null ? [] : profile.exceptions.filter(item => item.scope === scope && item.id === String(id)));
+    .flatMap(([scope, id]) => id == null ? [] : profile.exceptions.filter(item => !item.finding && item.scope === scope && item.id === String(id)));
 }

@@ -18,36 +18,64 @@ export function materialCatalog(materials) {
       const term = key(value);
       if (!term) return [];
       keys.add(term);
-      return (byKey.get(term) ?? []).filter(material => material.id === term ||
-        kind !== "id" && key(material.materialNumber) === term ||
-        kind === "edge" && key(material.edgeArticleNumber) === term);
+      const candidates = byKey.get(term) ?? [];
+      const exact = candidates.find(material => material.id === term);
+      if (exact) return [exact];
+      if (kind === "id") return [];
+      if (kind === "edge") {
+        const articles = candidates.filter(material => key(material.edgeArticleNumber) === term);
+        if (articles.length) return articles;
+        const assignedEdges = candidates.filter(material => key(material.materialNumber) === term && key(material.edgeArticleNumber));
+        if (assignedEdges.length) return assignedEdges;
+      }
+      return candidates.filter(material => key(material.materialNumber) === term);
     }
   };
 }
 
-const present = material => material ? `${material.name || material.materialNumber || material.id} [${material.id}]` : null;
+const thicknessOf = material => {
+  const thickness = asNumber(material?.thickness);
+  return thickness > 0 ? thickness : null;
+};
+const edgeCode = material => key(material?.edgeArticleNumber) || key(material?.materialNumber) || key(material?.id);
+const present = material => material
+  ? `${material.name || material.materialNumber || material.id}${thicknessOf(material) != null ? ` · ${material.thickness} mm` : ""} [${material.id}]`
+  : null;
 
-function checkMaterial(ctx, object, value, target, type) {
-  const kind = type === "construction" ? "id" : "plate";
-  const expected = ctx.catalog.find(target, "id")[0];
-  const matches = ctx.catalog.find(value, kind);
-  const title = type === "construction" ? "Material der Konstruktion" : "Material der Partlist";
-  if (target && !expected) {
-    ctx.add("Materialien", "MAT-01", "notCheckable", object, "Sollmaterial nicht im Katalog", target, null,
-      "Soll-Profil oder Materialkatalog aktualisieren.", { blocking: true });
+function partMaterials(ctx, part, object, slot, source) {
+  const number = part.MID;
+  const byNumber = ctx.catalog.find(number, "plate");
+  if (part.materialId) {
+    const byId = ctx.catalog.find(part.materialId, "id")[0];
+    if (!byId || key(number) && !byNumber.some(material => material.id === byId.id)) {
+      ctx.add("Materialien", "MAT-08", "error", object, "Material-ID und Materialnummer der Partlist passen nicht zusammen",
+        present(byId) ?? part.materialId, number, "Material in der Partlist erneut zuordnen.");
+      return null;
+    }
+    return [byId];
   }
+  if (byNumber.length <= 1) return byNumber;
+  const thickness = asNumber(part.T);
+  const matchingThickness = thickness === null ? [] : byNumber.filter(material =>
+    thicknessOf(material) !== null && Math.abs(thicknessOf(material) - thickness) < 1e-8);
+  if (matchingThickness.length) return matchingThickness;
+  // Eine geerbte Rückwand übernimmt das Dekor des Korpus. Ihre Stärke stammt
+  // aus der Rückwandkonstruktion, auch wenn es keinen gleich starken Lagerartikel gibt.
+  if (slot?.inheritedBackMaterial && source && byNumber.some(material => material.id === source.id)) return [source];
+  return byNumber;
+}
+
+function checkMaterial(ctx, object, value, matches, expected, title) {
   if (matches.length !== 1) {
     ctx.add("Materialien", "MAT-02", matches.length || !key(value) ? "notCheckable" : "error", object,
-      `${title} fehlt, ist unbekannt oder nicht eindeutig`, present(expected) ?? target, value,
-      "Eine eindeutige Materialnummer aus dem Katalog zuordnen.", { blocking: true });
-    return null;
+      `${title} fehlt, ist unbekannt oder nicht eindeutig`, present(expected), value,
+      "Material-ID, Materialnummer und Stärke im Katalog und in der Partlist abgleichen.", { blocking: true });
+    return;
   }
-  const [material] = matches;
-  if (expected && material.id !== expected.id) {
-    ctx.add("Materialien", "MAT-03", "error", object, `${title} weicht ab`, present(expected), present(material),
+  if (expected && matches[0].id !== expected.id) {
+    ctx.add("Materialien", "MAT-03", "error", object, `${title} weicht ab`, present(expected), present(matches[0]),
       "Materialzuordnung korrigieren oder eine begründete Ausnahme erfassen.");
   }
-  return material;
 }
 
 function checkEdges(ctx, part, object, defaults, overrides) {
@@ -73,12 +101,13 @@ function checkEdges(ctx, part, object, defaults, overrides) {
       ctx.add("Kanten", "EDGE-03", "notCheckable", ref, "Sollkante nicht im Materialkatalog",
         expected[field], value, "Kantenmaterial der Konstruktion oder des Soll-Profils korrigieren.", { blocking: true });
     }
-    if (key(value) && matches.length !== 1) {
+    const articles = new Set(matches.map(edgeCode));
+    if (key(value) && articles.size !== 1) {
       ctx.add("Kanten", "EDGE-04", matches.length ? "notCheckable" : "error", ref,
-        "Kantenmaterial unbekannt oder nicht eindeutig", present(target), value, "Kanten-ID im Katalog und im Bauteil abgleichen.", { blocking: true });
-    } else if (target && target.id !== matches[0]?.id || Object.hasOwn(expected, field) && expected[field] === null && key(value)) {
+        "Kantenmaterial unbekannt oder nicht eindeutig", edgeCode(target) || null, value, "Kantenartikel im Katalog und im Bauteil abgleichen.", { blocking: true });
+    } else if (target && !articles.has(edgeCode(target)) || Object.hasOwn(expected, field) && expected[field] === null && key(value)) {
       ctx.add("Kanten", "EDGE-05", "error", ref, key(value) ? "Kantenmaterial weicht ab" : "Kante fehlt",
-        present(target) ?? "Ohne Kante", present(matches[0]), "Kantenzuordnung korrigieren oder eine begründete Ausnahme erfassen.");
+        edgeCode(target) || "Ohne Kante", value, "Kantenzuordnung korrigieren oder eine begründete Ausnahme erfassen.");
     }
   }
 }
@@ -87,23 +116,32 @@ export function checkPartMaterial(ctx, part, object, slot) {
   const role = slot?.materialRole ?? "free";
   const settings = ctx.profile.materials[role] ?? {};
   const overrides = overridesFor(ctx.profile, object);
-  const target = overrides.findLast(item => item.materialId)?.materialId ?? settings.materialId ?? slot?.materialId;
-  const material = checkMaterial(ctx, object, part.MID, target, "part");
-  if (slot?.materialId && overrides.every(item => !item.materialId)) {
-    const sourceMaterial = checkMaterial(ctx, object, slot.materialId, settings.materialId, "construction");
-    if (sourceMaterial && material && sourceMaterial.id !== material.id && material.id === target) {
-      ctx.add("Materialien", "MAT-05", "error", object, "Partlist und Konstruktion verwenden verschiedene Materialien",
-        present(sourceMaterial), present(material), "Konstruktion und Partlist auf denselben Materialstand bringen.");
-    }
+  const explicit = overrides.findLast(item => item.materialId)?.materialId ?? settings.materialId;
+  const source = ctx.catalog.find(slot?.materialId, "id")[0];
+  const targetId = explicit ?? slot?.materialId;
+  const target = explicit ? ctx.catalog.find(explicit, "id")[0] : source;
+  if (targetId && !target) {
+    ctx.add("Materialien", "MAT-01", "notCheckable", object, "Sollmaterial nicht im Katalog", targetId, null,
+      "Soll-Profil oder Materialkatalog aktualisieren.", { blocking: true });
   }
-  const expectedThickness = overrides.findLast(item => item.thickness != null)?.thickness ?? settings.thickness;
+  const matches = partMaterials(ctx, part, object, slot, source);
+  if (matches) checkMaterial(ctx, object, part.MID || part.materialId, matches, target, "Material der Partlist");
+  if (slot?.materialId && explicit && !overrides.some(item => item.materialId)) {
+    checkMaterial(ctx, object, slot.materialId, source ? [source] : [], target, "Material der Konstruktion");
+  }
+
+  const actualMaterial = matches?.length === 1 ? matches[0] : null;
+  const exceptionThickness = overrides.findLast(item => item.thickness != null)?.thickness;
+  const catalogThickness = explicit || !slot?.inheritedBackMaterial
+    ? thicknessOf(target ?? actualMaterial)
+    : null;
+  const expectedThickness = exceptionThickness ?? catalogThickness ?? settings.thickness ?? (slot?.inheritedBackMaterial ? slot.T : null);
   if (expectedThickness != null) {
-    ctx.measure("Materialien", "MAT-04", object, "Stärke weicht vom Soll-Profil ab", expectedThickness, part.T,
-      "Stärke korrigieren oder eine begründete Ausnahme erfassen.");
-  } else if (asNumber(material?.thickness) > 0) {
-    ctx.measure("Materialien", "MAT-06", object, "Stärke weicht vom Materialkatalog ab",
-      material.thickness, part.T, "Stärke in der Partlist und im Materialkatalog abgleichen.");
-  } else if (material && role === "free") {
+    const fromCatalog = exceptionThickness == null && catalogThickness != null;
+    ctx.measure("Materialien", fromCatalog ? "MAT-06" : "MAT-04", object,
+      fromCatalog ? "Stärke weicht vom Materialkatalog ab" : "Stärke weicht vom Sollwert ab",
+      expectedThickness, part.T, "Stärke in Konstruktion, Partlist und Materialkatalog abgleichen.");
+  } else if (actualMaterial && role === "free") {
     ctx.add("Materialien", "MAT-07", "notCheckable", object, "Materialstärke fehlt im Katalog",
       "Hinterlegte Materialstärke", null, "Materialstärke im Katalog oder im Soll-Profil hinterlegen.");
   }

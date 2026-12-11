@@ -1,4 +1,5 @@
 import { getBackPanelGeometry } from "../get/getBackPanel.js";
+import { getBackMaterialOverride } from "../../materials.js";
 import { createPart } from "../createPart.js";
 
 export const generateBackPart = ({
@@ -7,10 +8,6 @@ export const generateBackPart = ({
     nextPID,
     color
 }) => {
-    const usesLegacyMaterialOverride = cabinet.backPanel?.materialSource === "legacy" ||
-        cabinet.backPanel?.materialManuallyChanged === true ||
-        cabinet.backPanel?.manualMaterial === true;
-
     const geometry =
         getBackPanelGeometry(
             cabinet
@@ -41,9 +38,7 @@ export const generateBackPart = ({
             geometry.T,
 
         materialId:
-            usesLegacyMaterialOverride
-                ? cabinet.backPanel?.materialId ?? cabinet.materialId
-                : cabinet.materialId,
+            getBackMaterialOverride(cabinet) ?? cabinet.materialId,
 
         materials,
 

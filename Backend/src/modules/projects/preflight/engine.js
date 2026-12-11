@@ -1,17 +1,29 @@
+import { exceptionFromFinding, findingExceptionKey } from "../../../../../Engine/src/contracts/project/preflight-exceptions.js";
 import { asNumber, MATERIAL_ROLES, overridesFor } from "./profile.js";
 import { checkFrontGeometry, checkWorkspace } from "./geometry-rules.js";
 import { cabinetParts, checkPartList } from "./part-rules.js";
 import { materialCatalog } from "./material-rules.js";
 
-export const PREFLIGHT_ENGINE_VERSION = "1.0.0";
+export const PREFLIGHT_ENGINE_VERSION = "1.1.0";
 
 export function runPreflight({ cabinets, partList, workspace, profile, materials, cncConfig }) {
   const findings = [];
-  const summary = { error: 0, warning: 0, information: 0, notCheckable: 0, passed: 0, blocking: 0 };
+  const summary = { error: 0, warning: 0, exception: 0, information: 0, notCheckable: 0, passed: 0, blocking: 0 };
   const catalog = materialCatalog(materials);
+  const confirmedFindings = new Map(profile.exceptions.filter(item => item.finding).map(item =>
+    [findingExceptionKey(item.finding), item.reason]
+  ));
   const add = (group, ruleId, severity, object, title, expected, actual, hint, details = {}) => {
-    findings.push({ ruleId, group, severity, object, title, expected: expected ?? null, actual: actual ?? null,
-      hint, exceptions: overridesFor(profile, object).map(item => item.reason), ...details });
+    const finding = { ruleId, group, severity, object, title, expected: expected ?? null, actual: actual ?? null,
+      hint, exceptions: overridesFor(profile, object).map(item => item.reason), ...details };
+    const candidate = confirmedFindings.size && exceptionFromFinding(finding);
+    const reason = candidate && confirmedFindings.get(findingExceptionKey(candidate.finding));
+    if (reason) {
+      findings.push({ ...finding, severity: "exception", originalSeverity: severity, exceptionReason: reason, blocking: false });
+      summary.exception++;
+      return;
+    }
+    findings.push(finding);
     summary[severity]++;
     if (severity === "error" || details.blocking) summary.blocking++;
   };
@@ -67,7 +79,7 @@ export function runPreflight({ cabinets, partList, workspace, profile, materials
     }
     let model;
     try {
-      model = cabinetParts(cabinet, typeof cncConfig === "function" ? cncConfig(cabinet) : cncConfig);
+      model = cabinetParts(cabinet, typeof cncConfig === "function" ? cncConfig(cabinet) : cncConfig, catalog);
     } catch (error) {
       if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
       add("Grundlagen", "DATA-04", "notCheckable", { cabinetId: cabinet.id, cabinetName: cabinet.name },

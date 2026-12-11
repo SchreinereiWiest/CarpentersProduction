@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authorizeProject } from "../../../middleware/resourceAuthorization.middleware.js";
 import {
-  createPreflightRun, deletePreflightRun, getApprovedProductionDocuments, getPreflight, getPreflightRun,
+  createPreflightRun, deletePreflightRun, getApprovedProductionDocuments, getPreflight, getPreflightProfileSuggestion, getPreflightRun,
   releasePreflightRun, restorePreflightSnapshot, savePreflightProfile
 } from "./service.js";
 
@@ -10,6 +10,9 @@ router.use("/:id/preflight", authorizeProject());
 
 router.get("/:id/preflight", async (req, res) => {
   res.set("Cache-Control", "no-store").json(await getPreflight(req.params.id, req.user));
+});
+router.get("/:id/preflight/profile-suggestion", async (req, res) => {
+  res.set("Cache-Control", "no-store").json(await getPreflightProfileSuggestion(req.params.id, req.user));
 });
 router.put("/:id/preflight/profile", async (req, res) => {
   res.json(await savePreflightProfile(req.params.id, req.user, req.body));

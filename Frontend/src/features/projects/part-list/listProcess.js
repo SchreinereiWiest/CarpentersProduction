@@ -5,6 +5,7 @@ const childSignature = child => ({
     B: child.B,
     T: child.T,
     MID: child.MID,
+    materialId: child.materialId,
     edges: readPlateEdges(child),
     Maserung: child.Maserung
 });

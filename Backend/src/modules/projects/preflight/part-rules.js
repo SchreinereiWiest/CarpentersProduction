@@ -1,5 +1,6 @@
 import { flattenTree } from "../../../../../Engine/src/shared/tree.js";
 import { getLegraboxInsetFronts } from "../../../../../Engine/src/cabinet/sektions/front/frontAttachments.js";
+import { getBackMaterialOverride, getFrontMaterialId } from "../../../../../Engine/src/cabinet/partList/materials.js";
 import { asNumber } from "./profile.js";
 import { checkPartMaterial } from "./material-rules.js";
 
@@ -18,7 +19,7 @@ const rootGroup = part => part.Plattentyp === "KO" || part._generatedId?.endsWit
 const dimensionMatches = (part, slot, tolerance) => ["L", "B", "T"].every(axis =>
   slot[axis] == null || number(part[axis]) !== null && Math.abs(number(part[axis]) - slot[axis]) <= tolerance + 1e-8);
 
-export function cabinetParts(cabinet, cncConfig) {
+export function cabinetParts(cabinet, cncConfig, catalog) {
   const sections = flattenTree(cabinet.sections ?? []);
   const fronts = flattenTree(cabinet.fronts ?? []).filter(front => !front.children?.length);
   const inset = getLegraboxInsetFronts(cabinet, cncConfig);
@@ -55,14 +56,20 @@ export function cabinetParts(cabinet, cncConfig) {
   }
   const cuts = { butt: [0, 0], rabbet: [12, 12], groove: [21, 21], grooveOpen: [10, 21] };
   const cut = cuts[cabinet.backPanel?.construction ?? "butt"];
-  const backMaterial = cabinet.backPanel;
+  const backMaterialId = getBackMaterialOverride(cabinet);
   slot("back", cut && h !== null ? h - cut[0] : null, cut && w !== null ? w - cut[1] : null,
-    number(backMaterial?.thickness, 8), { materialRole: "back", materialId: backMaterial?.materialId || cabinet.materialId });
+    number(cabinet.backPanel?.thickness, 8), {
+      materialRole: "back", materialId: backMaterialId ?? cabinet.materialId, inheritedBackMaterial: !backMaterialId
+    });
+  const frontMaterialId = getFrontMaterialId(cabinet);
+  const frontMaterial = catalog?.find(frontMaterialId, "id")[0];
+  const frontThickness = asNumber(frontMaterial?.thickness);
+  const expectedFrontThickness = number(cabinet.frontThickness ?? (frontThickness > 0 ? frontThickness : cabinet.thickness));
   for (const front of [...fronts, ...inset].filter(item => !item.isRemoved)) {
     const vertical = front.attachment?.type === "door" || cabinet.frontGrainDirection !== "horizontal";
     slot("front", number(vertical ? front.height : front.width), number(vertical ? front.width : front.height),
-      number(cabinet.frontThickness ?? cabinet.thickness), {
-        materialRole: "front", materialId: cabinet.frontMaterialId ?? cabinet.materialId,
+      expectedFrontThickness, {
+        materialRole: "front", materialId: frontMaterialId,
         edges: Object.fromEntries(["ELID", "ERID", "ETID", "EBID"].map(side => [side, cabinet.frontMaterialId || undefined])),
         object: { frontId: front.id, frontName: front.name }
       });
@@ -74,7 +81,7 @@ export function cabinetParts(cabinet, cncConfig) {
         const count = Math.max(0, Math.ceil(number(func.compartmentCount, 1) ?? 1) - 1);
         const offset = Math.max(0, number(func.shelfFrontOffset, 0) ?? 0);
         if (count) slot("shelf", number(section.width), d === null ? null : d - offset, t,
-          { ...options, count, edges: { ERID: cabinet.materialId || undefined } });
+          { ...options, materialRole: "shelf", count, edges: { ERID: cabinet.materialId || undefined } });
       }
       if (func.type === "middleWall" && ["horizontal", "vertical"].includes(func.orientation ?? "horizontal")) {
         slot("middleWall", number(func.orientation === "vertical" ? section.height : section.width), d, t,
