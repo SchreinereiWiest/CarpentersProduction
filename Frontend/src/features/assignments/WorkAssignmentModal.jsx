@@ -56,7 +56,7 @@ function ActivityLog({ activities, people }) {
   </section>;
 }
 
-export default function WorkAssignmentModal({ assignmentId, source, defaultPrivate = true, onClose, onChanged }) {
+export default function WorkAssignmentModal({ assignmentId, source, isOffice = false, defaultPrivate = true, onClose, onChanged }) {
   const currentUser = useAuth()?.user;
   const dialog = useRef(null);
   const titleId = useId();
@@ -70,7 +70,7 @@ export default function WorkAssignmentModal({ assignmentId, source, defaultPriva
   const [editing, setEditing] = useState(false);
   const [showHandoff, setShowHandoff] = useState(false);
   const [draft, setDraft] = useState(() => ({
-    title: source?.title || "", info: "", dueDate: "", projectId: "",
+    title: source?.title?.slice(0, 200) || "", info: "", dueDate: "", projectId: source?.projectId || "",
     assigneeIds: !source && defaultPrivate && currentUser?.id ? [currentUser.id] : [],
     isPrivate: !source && defaultPrivate
   }));
@@ -116,7 +116,7 @@ export default function WorkAssignmentModal({ assignmentId, source, defaultPriva
     setError("");
     try {
       if (!assignment) {
-        const created = await saveAssignment({ ...draft, ...(sourceId ? { kind, sourceId } : {}) });
+        const created = await saveAssignment({ ...draft, ...(isOffice ? { isOffice } : {}), ...(sourceId ? { kind, sourceId } : {}) });
         onChanged?.(created);
         onClose();
         return;

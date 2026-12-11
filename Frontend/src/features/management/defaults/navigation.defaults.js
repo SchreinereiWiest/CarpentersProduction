@@ -18,5 +18,6 @@ export const OPERATING_NAVIGATION = [
   ['Timeline', 'Projektzeitraum', ICONS[4]],
   ['Goals', 'Jahresziele', ICONS[7]],
   ['Rates', 'Stundensätze', ICONS[5]],
+  ['Office', 'Büro', ICONS[2]],
 ];
 export const YEAR_SELECT_DEFAULTS = { count: 12, pastYears: 6 };

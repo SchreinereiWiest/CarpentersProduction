@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
-import { calculateHourlyRates } from "@Engine/management/calculation/hourlyRates.mjs";
+import { calculateHourlyRates, resolveMachineAllocation } from "@Engine/management/calculation/hourlyRates.mjs";
 import { loadCompanySettings } from "../../../shared/settings/company-settings.js";
 
 const currentBerlinYear = () => Number(new Intl.DateTimeFormat("en", { timeZone: "Europe/Berlin", year: "numeric" }).format(new Date()));
@@ -32,10 +32,19 @@ const createDraft = (workTypes, saved) => ({
       otherDirectCosts: value.otherDirectCosts ?? 0,
       machineCosts: value.machineCosts ?? 0,
       machineHours: value.machineHours ?? 0,
-      machineUsagePercent: value.machineUsagePercent ?? 0
+      machineUsagePercent: value.machineUsagePercent ?? 0,
+      ...(value.machineAllocationMode ? { machineAllocationMode: value.machineAllocationMode } : {})
     };
   })
 });
+
+function activityValue(activity, key) {
+  if (activity.machineAllocationMode) {
+    const allocation = resolveMachineAllocation(activity);
+    if (Object.hasOwn(allocation, key)) return Math.round(allocation[key] * 100) / 100;
+  }
+  return activity[key];
+}
 
 export default function ManagementFinanceSetup() {
   const [year, setYear] = useState(currentBerlinYear);
@@ -71,7 +80,16 @@ export default function ManagementFinanceSetup() {
 
   const result = useMemo(() => calculateHourlyRates(draft || {}), [draft]);
   const updateProfile = (userId, key, value) => setProfiles(current => ({ ...current, [userId]: { ...current[userId], [key]: value } }));
-  const updateActivity = (id, key, value) => setDraft(current => ({ ...current, activities: current.activities.map(item => item.id === id ? { ...item, [key]: Number(value) } : item) }));
+  const updateActivity = (id, key, value) => setDraft(current => ({
+    ...current,
+    activities: current.activities.map(item => {
+      if (item.id !== id) return item;
+      const updated = { ...item, [key]: Number(value) };
+      if (item.machineAllocationMode && key === "machineHours") updated.machineAllocationMode = "hours";
+      if (item.machineAllocationMode && key === "machineUsagePercent") updated.machineAllocationMode = "percent";
+      return updated;
+    })
+  }));
 
   const saveProfiles = async () => {
     setBusy(true);
@@ -116,7 +134,9 @@ export default function ManagementFinanceSetup() {
   if (loading) return <div className="p-8 text-sm text-gray-400">Management-Grundlagen werden geladen …</div>;
   if (!workspace || !draft || !companySettings) return <div className="p-8 text-sm text-red-300">{message?.text || "Managementdaten sind nicht verfügbar."}</div>;
 
-  const ready = draft.activities.length > 0 && draft.activities.every(activity => Number(activity.productiveHours) > 0) && result.rates.every(rate => rate.hourlyRate > 0);
+  const ready = result.activities.length > 0 && result.activities.every(activity => activity.productiveHours > 0
+    && (!activity.machineAllocationMode || activity.machineHours <= activity.productiveHours))
+    && result.rates.every(rate => rate.hourlyRate > 0);
 
   return <div className="h-full overflow-y-auto p-5 sm:p-7">
     <div className="mx-auto max-w-7xl space-y-6">
@@ -130,7 +150,7 @@ export default function ManagementFinanceSetup() {
       <section className="rounded-2xl border border-gray-700 bg-gray-800 p-5"><span className="text-xs font-semibold uppercase tracking-wider text-blue-400">2 · Gemeinkosten</span><h2 className="mt-1 font-semibold">Jährliche Unternehmenskosten</h2><div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{draft.overheadCosts.map(item => <label key={item.id} className="rounded-xl bg-gray-900 p-3 text-sm text-gray-400"><span className="mb-2 block">{item.label}</span><div className="flex items-center gap-2"><input type="number" min="0" step="100" value={item.amount} onChange={event => setDraft(current => ({ ...current, overheadCosts: current.overheadCosts.map(cost => cost.id === item.id ? { ...cost, amount: Number(event.target.value) } : cost) }))} className={`${inputClass} text-right`} /><span>€/Jahr</span></div></label>)}</div><p className="mt-4 text-sm text-blue-300">Gemeinkosten gesamt: <strong>{money.format(result.totalOverheadCosts)}</strong></p></section>
 
       <section className="rounded-2xl border border-gray-700 bg-gray-800 p-5"><div className="flex flex-wrap items-start justify-between gap-4"><div><span className="text-xs font-semibold uppercase tracking-wider text-blue-400">3 · Leistungsbereiche</span><h2 className="mt-1 font-semibold">Produktive Kapazität und direkte Kosten</h2></div><button type="button" onClick={distributeSalaries} className="rounded-lg border border-blue-800 px-4 py-2 text-sm text-blue-300 hover:bg-blue-950">Gehälter nach Stunden verteilen</button></div>
-        <div className="mt-5 overflow-x-auto rounded-xl border border-gray-700"><table className="min-w-[1120px] w-full text-sm"><thead className="bg-gray-900 text-left text-xs uppercase tracking-wider text-gray-500"><tr><th className="px-3 py-3">Tätigkeit</th><th className="px-3 py-3">Produktive h</th><th className="px-3 py-3">Personalkosten</th><th className="px-3 py-3">Direkte Kosten</th><th className="px-3 py-3">Maschinenkosten</th><th className="px-3 py-3">Maschinen-h</th><th className="px-3 py-3">Maschinenanteil %</th></tr></thead><tbody className="divide-y divide-gray-700">{draft.activities.map(activity => <tr key={activity.id}><td className="px-3 py-3 font-medium">{activity.name}</td>{["productiveHours", "personnelCosts", "otherDirectCosts", "machineCosts", "machineHours", "machineUsagePercent"].map(key => <td key={key} className="px-2 py-2"><input aria-label={`${activity.name} ${key}`} type="number" min="0" max={key === "machineUsagePercent" ? 100 : undefined} step="0.01" value={activity[key]} onChange={event => updateActivity(activity.id, key, event.target.value)} className={`${inputClass} text-right`} /></td>)}</tr>)}</tbody></table></div>
+        <div className="mt-5 overflow-x-auto rounded-xl border border-gray-700"><table className="min-w-[1120px] w-full text-sm"><thead className="bg-gray-900 text-left text-xs uppercase tracking-wider text-gray-500"><tr><th className="px-3 py-3">Tätigkeit</th><th className="px-3 py-3">Produktive h</th><th className="px-3 py-3">Personalkosten</th><th className="px-3 py-3">Direkte Kosten</th><th className="px-3 py-3">Maschinenkosten</th><th className="px-3 py-3">Maschinen-h</th><th className="px-3 py-3">Maschinenanteil %</th></tr></thead><tbody className="divide-y divide-gray-700">{draft.activities.map(activity => <tr key={activity.id}><td className="px-3 py-3 font-medium">{activity.name}</td>{["productiveHours", "personnelCosts", "otherDirectCosts", "machineCosts", "machineHours", "machineUsagePercent"].map(key => <td key={key} className="px-2 py-2"><input aria-label={`${activity.name} ${key}`} type="number" min="0" max={key === "machineUsagePercent" ? 100 : undefined} step="0.01" value={activityValue(activity, key)} onChange={event => updateActivity(activity.id, key, event.target.value)} className={`${inputClass} text-right`} /></td>)}</tr>)}</tbody></table></div>
       </section>
 
       <section className="rounded-2xl border border-gray-700 bg-gray-800 p-5"><div className="flex flex-wrap items-end justify-between gap-4"><div><span className="text-xs font-semibold uppercase tracking-wider text-blue-400">4 · Ergebnis</span><h2 className="mt-1 font-semibold">Stundensätze übernehmen</h2></div><label className="text-sm text-gray-400">Gewinn-/Sicherheitsaufschlag<div className="mt-1 flex items-center gap-2"><input type="number" min="0" step="0.1" value={draft.profitPercent} onChange={event => setDraft(current => ({ ...current, profitPercent: Number(event.target.value) }))} className={`${inputClass} w-28 text-right`} /><span>%</span></div></label></div>

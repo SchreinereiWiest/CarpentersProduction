@@ -132,6 +132,7 @@ export const presentWorkAssignment = (assignment, user) => {
     href,
     status: assignment.status,
     isPrivate: assignment.isPrivate,
+    isOffice: assignment.isOffice,
     dueDate: assignment.dueDate,
     version: assignment.version,
     completedAt: assignment.completedAt,

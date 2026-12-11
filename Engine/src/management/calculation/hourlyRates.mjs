@@ -6,6 +6,20 @@ const number = value => {
 const percent = value => Math.min(100, number(value));
 const money = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
+/** Leitet beim Bearbeiten eines Feldes den korrespondierenden Maschinenwert ab. */
+export function resolveMachineAllocation(activity) {
+  const productive = number(activity.productiveHours);
+  const hours = number(activity.machineHours);
+  const share = percent(activity.machineUsagePercent);
+  if (activity.machineAllocationMode === "hours") {
+    return { machineHours: hours, machineUsagePercent: productive ? hours / productive * 100 : 0 };
+  }
+  if (activity.machineAllocationMode === "percent") {
+    return { machineHours: productive * (share / 100), machineUsagePercent: share };
+  }
+  return { machineHours: hours, machineUsagePercent: share };
+}
+
 /**
  * Lineare Vollkostenrechnung fuer Leistungsbereiche.
  *
@@ -29,8 +43,8 @@ export function calculateHourlyRates(input = {}) {
       personnelCosts: number(item?.personnelCosts),
       otherDirectCosts: number(item?.otherDirectCosts),
       machineCosts: number(item?.machineCosts),
-      machineHours: number(item?.machineHours),
-      machineUsagePercent: percent(item?.machineUsagePercent)
+      ...resolveMachineAllocation(item ?? {}),
+      ...(["hours", "percent"].includes(item?.machineAllocationMode) ? { machineAllocationMode: item.machineAllocationMode } : {})
     }))
     .filter(item => item.id);
   const profitPercent = number(input.profitPercent);
@@ -48,7 +62,8 @@ export function calculateHourlyRates(input = {}) {
     const machineHourlyRate = activity.machineHours > 0
       ? activity.machineCosts / activity.machineHours
       : 0;
-    const hourlyRate = baseHourlyRate + machineHourlyRate * activity.machineUsagePercent / 100;
+    const machineCostPerProductiveHour = machineHourlyRate * activity.machineUsagePercent / 100;
+    const hourlyRate = baseHourlyRate + machineCostPerProductiveHour;
 
     return {
       id: activity.id,
@@ -61,6 +76,7 @@ export function calculateHourlyRates(input = {}) {
       allocationPercent: money(allocationShare * 100),
       baseHourlyRate: money(baseHourlyRate),
       machineHourlyRate: money(machineHourlyRate),
+      machineCostPerProductiveHour: money(machineCostPerProductiveHour),
       machineUsagePercent: activity.machineUsagePercent,
       hourlyRate: money(hourlyRate),
       sellingRate: money(hourlyRate * (1 + profitPercent / 100))

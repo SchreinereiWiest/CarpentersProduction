@@ -40,12 +40,13 @@ async function validateAssignees(req, value, isPrivate, kind) {
   return ids;
 }
 
-async function sourceData(db, req, kind, sourceId, projectId) {
+async function sourceData(db, req, kind, sourceId, projectId, isOffice) {
   if (kind === KIND.TASK) {
     if (!projectId) return { kind, sourceId: null, projectId: null, href: "" };
     if (!hasFeature(req, "work-preparation")) invalid("Projektzuweisungen sind nicht verfügbar.", 403);
     const project = await db.project.findFirst({ where: { id: idValue(projectId), ...projectWhere(req) }, select: { id: true } });
     if (!project) invalid("Projekt nicht gefunden.", 404);
+    if (isOffice) return { kind, sourceId: null, projectId: project.id, href: "" };
     return { kind: KIND.PROJECT, sourceId: project.id, projectId: project.id, href: `/Projects/${project.id}` };
   }
   if (!isManagement(req.user)) invalid("Für diese Zuweisung ist eine Verwaltungsrolle erforderlich.", 403);
@@ -109,6 +110,7 @@ export const listAssignments = run(async (req, res) => {
   if (view === "team") where.AND.push({ isPrivate: false });
   if (status === "active") where.AND.push({ status: { in: ["open", "in_progress", "blocked"] } });
   if (WORK_ASSIGNMENT_STATUSES.includes(status)) where.AND.push({ status });
+  if (req.query.area === "office") where.AND.push({ isOffice: true });
   if (sourceId) where.AND.push({ sourceId: idValue(sourceId), ...(typeof kind === "string" ? { kind } : {}) });
   const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
   if (search) where.AND.push({ title: { contains: search, mode: "insensitive" } });
@@ -125,17 +127,19 @@ export const listAssignments = run(async (req, res) => {
 export const createAssignment = run(async (req, res) => {
   const body = req.body ?? {};
   const kind = body.kind ?? KIND.TASK;
+  const isOffice = kind === KIND.TASK && body.isOffice === true;
+  if (isOffice && (!isManagement(req.user) || !hasFeature(req, "business-management"))) invalid("Das Büro ist nicht verfügbar.", 403);
   const isPrivate = kind === KIND.TASK && body.isPrivate === true;
   const assignees = await validateAssignees(req, body.assigneeIds, isPrivate, kind);
   const title = textValue(body.title, "Titel", true, 200);
   const info = textValue(body.info, "Beschreibung", false, 8000);
   const dueDate = dueDateValue(body.dueDate);
   const result = await prisma.$transaction(async db => {
-    const source = await sourceData(db, req, kind, body.sourceId, body.projectId);
+    const source = await sourceData(db, req, kind, body.sourceId, body.projectId, isOffice);
     if (kind !== KIND.TASK && await db.workAssignment.findFirst({
       where: { kind, sourceId: source.sourceId, status: { not: "cancelled" } }, select: { id: true }
     })) invalid("Für diesen Beleg gibt es bereits einen Auftrag.", 409);
-    const task = await createWorkAssignment(db, { ...source, title, info, dueDate, isPrivate, createdById: req.user.id }, assignees);
+    const task = await createWorkAssignment(db, { ...source, title, info, dueDate, isPrivate, isOffice, createdById: req.user.id }, assignees);
     await updateDocumentPrimary(db, task, assignees);
     return task;
   }, writeOptions);

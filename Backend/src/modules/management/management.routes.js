@@ -2,6 +2,7 @@ import express from 'express';
 import { authenticate, authorizeRoles, requireFeature } from '../../middleware/auth.middleware.js';
 import { getManagementOverview, getManagementReferences } from './controllers/overview.controller.js';
 import { saveManagementConfig, approveManagementSetup } from './controllers/configuration.controller.js';
+import officeRoutes from './office/office.routes.js';
 import { run } from './services/http.js';
 import {
   createAssignmentCalendarPeriod,
@@ -12,6 +13,7 @@ import {
   deleteGoalCheckpoint,
   deleteProjectSchedule,
   getManagementWorkspace,
+  getRateTimeSummary,
   saveAssignment,
   saveEmployeeProfile,
   saveProjectSchedule,
@@ -24,6 +26,7 @@ import {
 // Die Oberfläche verwendet ausschließlich Jahres-Snapshot, Referenzen, Entwurf und Freigabe.
 const router = express.Router();
 router.use(authenticate, requireFeature('business-management'), authorizeRoles('admin', 'manager'));
+router.use('/office', officeRoutes);
 router.get('/', run(getManagementOverview));
 router.get('/references', run(getManagementReferences));
 router.put('/settings', run(saveManagementConfig));
@@ -42,5 +45,6 @@ router.put('/goals/:id', run(updateGoal));
 router.delete('/goals/:id', run(deleteGoal));
 router.post('/goals/:id/checkpoints', run(createGoalCheckpoint));
 router.delete('/goals/:id/checkpoints/:checkpointId', run(deleteGoalCheckpoint));
+router.get('/rates/time-summary', run(getRateTimeSummary));
 router.put('/rates', run(saveRateCalculation));
 export default router;
