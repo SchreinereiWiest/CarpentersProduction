@@ -427,6 +427,16 @@ export const syncPendingProjectFiles = projectId => {
     return activeSync;
 };
 
+export async function syncProjectForProduction(projectId) {
+    await syncPendingProjectFiles(projectId);
+    const outstanding = await listProjectFiles({
+        projectId, statuses: ["pending", "error", "conflict", "local"]
+    });
+    if (outstanding.length) {
+        throw new Error("Offene Projektänderungen müssen vor der Fertigungsprüfung oder Freigabe synchronisiert werden.");
+    }
+}
+
 export const refreshCachedProjectFiles = async ({
     force = false,
     includeInactive = false,

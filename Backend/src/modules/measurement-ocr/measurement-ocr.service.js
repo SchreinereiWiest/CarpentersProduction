@@ -9,7 +9,7 @@ import prisma from "../../infrastructure/database/prisma.js";
 import { pushValkeyJob } from "../../infrastructure/queue/valkey.js";
 import { s3Upload } from "../../infrastructure/storage/s3.js";
 import { getTenantId } from "../../infrastructure/database/tenant-context.js";
-import { enqueueStorageDeletions } from "../../infrastructure/storage/storage-deletion.service.js";
+import { collectUnusedProjectObjects, lockProjectFiles } from "../projects/project-file-versions.js";
 import { publishFileChange } from "../files/file-change-events.service.js";
 import { assertProjectDocument } from "../../../../Engine/src/contracts/project/project-documents.js";
 
@@ -148,6 +148,7 @@ export async function applyMeasurementScan(scanId, actorUserId) {
   }));
 
   await prisma.$transaction(async (transaction) => {
+    await lockProjectFiles(transaction, scan.projectId);
     const claim = await transaction.file.updateMany({
       where: { id: generatedFile.id, serverVersion: generatedFile.serverVersion },
       data: {
@@ -161,14 +162,16 @@ export async function applyMeasurementScan(scanId, actorUserId) {
       error.statusCode = 409;
       throw error;
     }
-    await transaction.s3Object.update({
-      where: { id: generatedFile.storageObject.id },
-      data: { objectKey }
+    const storageObject = await transaction.s3Object.create({
+      data: {
+        provider: generatedFile.storageObject.provider,
+        bucketName: generatedFile.storageObject.bucketName,
+        endpoint: generatedFile.storageObject.endpoint,
+        objectKey
+      }
     });
-    await enqueueStorageDeletions(transaction, [{
-      bucketName: generatedFile.storageObject.bucketName,
-      objectKey: generatedFile.storageObject.objectKey
-    }]);
+    await transaction.file.update({ where: { id: generatedFile.id }, data: { storageObjectId: storageObject.id } });
+    await collectUnusedProjectObjects(transaction, [generatedFile.storageObject.id]);
     await transaction.measurementScan.update({
       where: { id: scan.id },
       data: { status: "applied", appliedAt: new Date(), error: null }

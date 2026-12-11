@@ -1,3 +1,4 @@
+import axios from "axios";
 import {
     useEffect,
     useMemo,
@@ -55,7 +56,7 @@ import SideBar
     from "../../../../shared/components/sideBar.jsx";
 import MobileWorkspaceGuard
     from "../../../../shared/components/MobileWorkspaceGuard.jsx";
-import {getProjectFile, uploadProjectFile} from "../../../../shared/cache/project-cache.js";
+import {syncProjectForProduction, getProjectFile, uploadProjectFile} from "../../../../shared/cache/project-cache.js";
 import {getGlobalFile} from "../../../../shared/cache/global-cache.js";
 import {downloadFile, uploadJSONFile} from "../../../../shared/api/file-api.js";
 
@@ -604,13 +605,20 @@ export default function CncEditor() {
         }
     };
 
-    const exportMachineProgram = () => {
+    const exportMachineProgram = async () => {
 
         if (!allParts.length || !activePostprocessor || !activePostprocessorDescriptor?.capabilities?.machineCode) {
             return;
         }
 
         try {
+
+            await syncProjectForProduction(projectId);
+            const { data: approved } = await axios.get(`/api/projects/${projectId}/preflight/release`, { skipOfflineCache: true });
+            if (JSON.stringify(approved.partList) !== JSON.stringify(partList) || JSON.stringify(approved.cabinets) !== JSON.stringify(cabinets)) {
+                setExportNotice({ type: "error", message: "Der Editor zeigt einen älteren Projektstand. Bitte die Seite neu laden." });
+                return;
+            }
 
             const exportParts = allParts.flatMap(expandCncMachiningVariants);
             const generated = exportParts.flatMap(part => getPartMachineCodeFaces(part, activePostprocessorDescriptor)
@@ -674,7 +682,7 @@ export default function CncEditor() {
 
             setExportNotice({
                 type: "error",
-                message: "Der Export über den aktiven Postprozessor ist fehlgeschlagen."
+                message: error.response?.data?.message ?? error.message ?? "Die Freigabe konnte nicht bestätigt oder der Export nicht erstellt werden."
             });
 
         }

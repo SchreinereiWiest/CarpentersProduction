@@ -20,6 +20,7 @@ export const connectFileChangeEvents = () => {
         void (async () => {
             try {
                 const change = JSON.parse(event.data);
+                window.dispatchEvent(new CustomEvent("project-file-changed", { detail: change }));
                 const affected = await markCachedFileStale(change);
                 if (!affected) return;
 

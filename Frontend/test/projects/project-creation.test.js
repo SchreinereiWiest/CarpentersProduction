@@ -301,7 +301,7 @@ describe('Projektanlage im Frontend', () => {
       `/api/projects/update/${result.projectId}`,
       expect.objectContaining({
         customerId: 'customer-1',
-        status: 'active',
+        status: 'inactive',
       }),
     );
     await expect(getLocalProject(result.projectId)).resolves.toBeNull();

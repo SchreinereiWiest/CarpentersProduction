@@ -1,5 +1,5 @@
 import express from "express";
-import prisma from "../../infrastructure/database/prisma.js";
+import preflightRoutes from "./preflight/routes.js";
 
 import { newProject, getAllProjectsID, getProject, getGeneratedProjectData, createGeneratedProjectData, getAllProjects, getOfflineProjects, updateProject, deleteProject } from "./project.controller.js";
 import { authenticate, authorizeRoles, requireFeature } from "../../middleware/auth.middleware.js";
@@ -14,6 +14,7 @@ import crypto from "crypto";
 
 const router = express.Router();
 router.use(authenticate, requireFeature("work-preparation"));
+router.use(preflightRoutes);
 
 const archiveUpload = multer({
     storage: multer.diskStorage({

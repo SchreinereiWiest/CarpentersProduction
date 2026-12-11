@@ -26,6 +26,8 @@ const TENANT_DELEGATES = new Set([
     "customer",
     "customerAddress",
     "project",
+    "projectPreflightRun",
+    "projectPreflightFile",
     "communication",
     "appointment",
     "s3Object",

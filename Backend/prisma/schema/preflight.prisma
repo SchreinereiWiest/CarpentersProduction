@@ -1,0 +1,39 @@
+model ProjectPreflightRun {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  projectId        String   @map("project_id") @db.Uuid
+  project          Project  @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  createdAt        DateTime @default(now()) @map("created_at")
+  createdById      String   @map("created_by") @db.Uuid
+  engineVersion    String   @map("engine_version")
+  revision         String
+  profile          Json
+  projectSnapshot  Json     @map("project_snapshot")
+  materialKeys     Json     @map("material_keys")
+  findings         Json
+  summary          Json
+  acknowledgedAt   DateTime? @map("acknowledged_at")
+  acknowledgedById String?  @map("acknowledged_by") @db.Uuid
+  acknowledgement  String?
+  files             ProjectPreflightFile[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, projectId, createdAt])
+  @@map("project_preflight_runs")
+}
+
+model ProjectPreflightFile {
+  tenantId        String @map("tenant_id") @db.Uuid
+  runId           String @map("run_id") @db.Uuid
+  fileId          String @map("file_id") @db.Uuid
+  storageObjectId String @map("storage_object_id") @db.Uuid
+  metadata        Json
+  lastFileVersion Int @map("last_file_version")
+
+  run           ProjectPreflightRun @relation(fields: [tenantId, runId], references: [tenantId, id], onDelete: Cascade)
+  storageObject S3Object             @relation(fields: [tenantId, storageObjectId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, runId, fileId])
+  @@index([tenantId, storageObjectId])
+  @@map("project_preflight_files")
+}

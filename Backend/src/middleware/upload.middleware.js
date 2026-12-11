@@ -7,10 +7,12 @@ import crypto from "crypto";
 import prisma from "../infrastructure/database/prisma.js";
 
 import { s3Upload } from "../infrastructure/storage/s3.js"
-import { enqueueStorageDeletions, processStorageDeletions } from "../infrastructure/storage/storage-deletion.service.js";
+import { processStorageDeletions } from "../infrastructure/storage/storage-deletion.service.js";
 import { getTenantId } from "../infrastructure/database/tenant-context.js";
 import { publishFileChange } from "../modules/files/file-change-events.service.js";
 import { enqueueLocalDocumentQrInspection } from "../modules/paperless/paperless-qr.service.js";
+
+import { collectUnusedProjectObjects, lockProjectFiles, rememberDeletedFileVersion } from "../modules/projects/project-file-versions.js";
 
 export async function createUpload(req, res) {
 
@@ -146,6 +148,7 @@ export async function createUpload(req, res) {
          */
 
         const fileEntry = await prisma.$transaction(async transaction => {
+            if (entity === "project") await lockProjectFiles(transaction, entityId);
             const createdFile = await transaction.file.create({
                 data: {
                     projectId: entity === "project" ? entityId : null,
@@ -370,24 +373,14 @@ export async function deleteFile(req, res) {
         }
 
 
-        const storageObject = fileEntry.storageObject;
-
-        const objectToDelete = await prisma.$transaction(async transaction => {
+        const { storageObject } = fileEntry;
+        const objectsToDelete = await prisma.$transaction(async transaction => {
+            if (fileEntry.projectId) await lockProjectFiles(transaction, fileEntry.projectId);
+            const current = await transaction.file.findUnique({ where: { id: fileId } });
+            if (!current) return [];
+            if (current.projectId) await rememberDeletedFileVersion(transaction, current);
             await transaction.file.delete({ where: { id: fileId } });
-
-            const orphanedObject = await transaction.s3Object.findFirst({
-                where: {
-                    id: storageObject.id,
-                    files: { none: {} },
-                    projectStorage: { none: {} }
-                },
-                select: { id: true, bucketName: true, objectKey: true }
-            });
-
-            if (orphanedObject) {
-                await enqueueStorageDeletions(transaction, [orphanedObject]);
-                await transaction.s3Object.delete({ where: { id: orphanedObject.id } });
-            }
+            const orphanedObjects = await collectUnusedProjectObjects(transaction, [current.storageObjectId]);
 
             await transaction.auditLog.create({
                 data: {
@@ -401,11 +394,11 @@ export async function deleteFile(req, res) {
                 }
             });
 
-            return orphanedObject;
+            return orphanedObjects;
         });
 
-        if (objectToDelete) {
-            void processStorageDeletions([objectToDelete]).catch(error => {
+        if (objectsToDelete.length) {
+            void processStorageDeletions(objectsToDelete).catch(error => {
                 console.error("Immediate storage deletion failed:", error);
             });
         }
@@ -436,7 +429,7 @@ export async function deleteFile(req, res) {
             fileId: fileId,
 
             objectKey: storageObject.objectKey,
-            storageDeletionScheduled: Boolean(objectToDelete)
+            storageDeletionScheduled: objectsToDelete.length > 0
 
         });
 

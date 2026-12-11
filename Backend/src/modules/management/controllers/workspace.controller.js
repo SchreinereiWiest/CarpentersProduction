@@ -9,6 +9,9 @@ import { invalid, number, textValue, uuid, yearValue } from "../services/validat
 import { presentWorkAssignment, removeProjectAssignment, upsertWorkAssignment, WORK_ASSIGNMENT_KIND, workAssignmentAccess, workAssignmentPeopleInclude } from "../../assignments/work-assignment.service.js";
 import { initializeProjectStartDate, PROJECT_START_STAGES } from "../../projects/project.logic.js";
 
+import { assertProductionRelease } from "../../projects/preflight/service.js";
+import { lockProjectFiles } from "../../projects/project-file-versions.js";
+
 const goalInclude = { checkpoints: { orderBy: [{ date: "asc" }, { createdAt: "asc" }] } };
 
 const employeeName = user => [user.firstName, user.lastName].filter(Boolean).join(" ") || user.login;
@@ -357,7 +360,12 @@ export async function saveProjectStage(req, res) {
   const stageId = textValue(req.body?.stageId, "Management-Status", true, 100);
   const position = Math.max(0, Math.min(100000, Math.round(Number(req.body?.position) || 0)));
   const result = await write(req, "project-stage.save", async db => {
+    await lockProjectFiles(db, projectId);
     await assertProject(db, projectId);
+    if (PROJECT_START_STAGES.has(stageId)) {
+      const current = await db.managementProjectStage.findFirst({ where: { projectId }, select: { stageId: true } });
+      if (current?.stageId !== stageId) await assertProductionRelease(db, projectId);
+    }
     const stage = await db.managementProjectStage.upsert({
       where: { tenantId_projectId: { tenantId: getTenantId(), projectId } },
       create: { projectId, stageId, position },

@@ -66,6 +66,7 @@ import {
     isProjectAttachmentFile,
     loadAttachmentLinks
 } from "../attachments/attachmentLinks.js";
+import { flattenLeafFronts } from "@Engine/cabinet/sektions/front/frontGaps.js";
 export default function CabinetEditor() {
 
     // conmstant Section alle Editor daten
@@ -1186,13 +1187,19 @@ export default function CabinetEditor() {
                     )));
 
                     setCabinets(loadedCabinets);
-                    const requestedCabinetId = new URLSearchParams(location.search).get("cabinet");
+                    const query = new URLSearchParams(location.search);
+                    const requestedCabinetId = query.get("cabinet");
                     const requestedCabinet = loadedCabinets.find(
                         cabinet => String(cabinet.id) === requestedCabinetId
                     );
                     const selectedCabinet = requestedCabinet ?? loadedCabinets[0];
                     setActiveCabinetId(selectedCabinet.id);
                     setSelectedCabinetIds([]);
+                    const requestedFront = flattenLeafFronts(selectedCabinet.fronts ?? []).find(front => String(front.id) === query.get("front"));
+                    if (requestedFront) {
+                        setViewMode("front");
+                        setSelectedElement({ ...requestedFront, type: "front", cabinetId: selectedCabinet.id });
+                    }
                     setFrontSplitSpec(selectedCabinet.frontLayout?.spec ?? "1:1");
                     setFrontSplitDirection(
                         selectedCabinet.frontLayout?.direction === "horizontal"

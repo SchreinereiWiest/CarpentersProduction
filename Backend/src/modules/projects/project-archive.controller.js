@@ -302,6 +302,7 @@ async function createImportedProject(manifest, req, state) {
     state.project = await prisma.project.create({
         data: {
             ...rawProject,
+            status: rawProject.status === "active" ? "inactive" : rawProject.status,
             customerId: customer.id,
             createdById: users.has(rawProject.createdById) ? rawProject.createdById : req.user?.id || null
         }

@@ -1,3 +1,4 @@
+import { collectUnusedProjectObjects, unusedProjectObject } from "../projects/project-file-versions.js";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -139,7 +140,7 @@ export async function getStorageOverview(req, res) {
         }),
         prisma.file.aggregate({ _count: { _all: true }, _sum: { fileSize: true } }),
         prisma.projectStorage.count(),
-        prisma.s3Object.count({ where: { files: { none: {} }, projectStorage: { none: {} } } }),
+        prisma.s3Object.count({ where: unusedProjectObject }),
         prisma.storageDeletionJob.count({ where: { status: { in: ["pending", "processing", "failed"] } } }),
         listGarageObjects()
     ]);
@@ -205,6 +206,9 @@ export async function deleteStorageObject(req, res) {
         include: { files: { select: { id: true } }, projectStorage: { select: { id: true } } }
     });
     if (!object) return res.status(404).json({ message: "Storage object not found" });
+    if (await prisma.projectPreflightFile.count({ where: { storageObjectId: object.id } })) {
+        return res.status(409).json({ message: "Die Datei gehört zu einem Prüfprotokoll. Bitte den Snapshot im Projekt löschen." });
+    }
 
     const deletion = { id: object.id, bucketName: object.bucketName, objectKey: object.objectKey };
     await prisma.$transaction(async transaction => {
@@ -268,6 +272,12 @@ export async function deleteStorageFolder(req, res) {
         }),
         listGarageObjects()
     ]);
+
+    if (registeredObjects.length && await prisma.projectPreflightFile.count({
+        where: { storageObjectId: { in: registeredObjects.map(object => object.id) } }
+    })) {
+        return res.status(409).json({ message: "Der Ordner enthält Dateien aus Prüfprotokollen. Bitte die Snapshots im Projekt löschen." });
+    }
 
     const registeredKeys = new Set(registeredObjects.map(object => object.objectKey));
     const untrackedObjects = garageObjects.filter(object => object.Key?.startsWith(objectPrefix)
@@ -357,15 +367,14 @@ export async function deleteStorageFolder(req, res) {
 
 export async function cleanupOrphanedObjects(req, res) {
     const [objects, garageObjects] = await Promise.all([prisma.s3Object.findMany({
-        where: { files: { none: {} }, projectStorage: { none: {} } },
+        where: unusedProjectObject,
         select: { id: true, bucketName: true, objectKey: true }
     }), listGarageObjects()]);
     const untracked = await garageOrphans(garageObjects);
 
     if (objects.length) {
-        await prisma.$transaction(async transaction => {
-            await enqueueStorageDeletions(transaction, objects);
-            await transaction.s3Object.deleteMany({ where: { id: { in: objects.map(item => item.id) } } });
+        const removed = await prisma.$transaction(async transaction => {
+            const unused = await collectUnusedProjectObjects(transaction, objects.map(item => item.id));
             await transaction.auditLog.create({
                 data: {
                     actorUserId: req.user.id,

@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import prisma from "../../infrastructure/database/prisma.js";
 import {s3Upload} from "../../infrastructure/storage/s3.js"
 import {
     PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import { publishFileChange } from "../files/file-change-events.service.js";
-import { enqueueStorageDeletions, processStorageDeletions } from "../../infrastructure/storage/storage-deletion.service.js";
+import { processStorageDeletions } from "../../infrastructure/storage/storage-deletion.service.js";
 import { getTenantId } from "../../infrastructure/database/tenant-context.js";
 import {
     assertProjectDocument,
@@ -17,6 +18,9 @@ import {
     isCalculationSource
 } from "../../../../Engine/src/contracts/project/calculation-source.js";
 import { initializeProjectStartDate, newProjectData, projectUpdateData } from "./project.logic.js";
+
+import { assertProductionRelease } from "./preflight/service.js";
+import { collectUnusedProjectObjects, lockProjectFiles } from "./project-file-versions.js";
 
 const managementStage = { select: { stageId: true } };
 
@@ -45,9 +49,10 @@ export const updateProject = async (req, res) => {
     try {
 
         const project = await prisma.$transaction(async transaction => {
-            const current = await transaction.project.findUnique({
-                where: { id: req.params.id },
-                select: { id: true, status: true, startDate: true }
+            await lockProjectFiles(transaction, req.params.id);
+            const current = await transaction.project.findFirst({
+                where: { id: req.params.id, deletedAt: null },
+                select: { id: true, status: true, startDate: true, title: true, description: true, internalNotes: true, customerId: true }
             });
             if (!current) {
                 const error = new Error("Project not found");
@@ -56,19 +61,21 @@ export const updateProject = async (req, res) => {
             }
 
             const data = projectUpdateData(current, req.body);
-            if (data.startDate) {
-                const { startDate, ...projectData } = data;
-                await initializeProjectStartDate(transaction, current.id, startDate);
-                return transaction.project.update({
-                    where: { id: current.id },
-                    data: projectData
-                });
-            }
-
-            return transaction.project.update({
+            const { startDate, ...projectData } = data;
+            const changed = ["title", "description", "internalNotes", "customerId"]
+                .some(field => data[field] !== undefined && data[field] !== current[field]);
+            const updated = await transaction.project.update({
                 where: { id: current.id },
-                data
+                data: { ...projectData, ...(changed && { preflightEpoch: { increment: 1 } }) }
             });
+            if (current.status !== "active" && updated.status === "active") {
+                await assertProductionRelease(transaction, current.id);
+            }
+            if (startDate) {
+                await initializeProjectStartDate(transaction, current.id, startDate);
+                updated.startDate = startDate;
+            }
+            return updated;
         });
 
         return res.status(200).json(project);
@@ -76,7 +83,8 @@ export const updateProject = async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(error.statusCode || 500).json({
-            error: error.statusCode ? error.message : "Internal server error"
+            error: error.code === "PREFLIGHT_REQUIRED" ? error.code : error.statusCode ? error.message : "Internal server error",
+            ...(error.code === "PREFLIGHT_REQUIRED" && { message: error.message })
         });
     }
 
@@ -127,43 +135,16 @@ export const deleteProject = async (req, res) => {
          * --------------------------------------------------
          */
 
-        const storageObjectIds = [...new Set([
-            ...project.files.map(file => file.storageObjectId),
-            ...project.storage.map(item => item.storageObjectId)
-        ])];
-
-        /*
-         * --------------------------------------------------
-         * 4. Datenbankdaten und Audit-Log atomar schreiben
-         * --------------------------------------------------
-         */
-
         const objectsToDelete = await prisma.$transaction(async transaction => {
-
-            await transaction.project.delete({
-                where: {
-                    id: projectId
-                }
-            });
-
-            const orphanedObjects = storageObjectIds.length
-                ? await transaction.s3Object.findMany({
-                    where: {
-                        id: { in: storageObjectIds },
-                        files: { none: {} },
-                        projectStorage: { none: {} }
-                    },
-                    select: { id: true, bucketName: true, objectKey: true }
-                })
-                : [];
-
-            await enqueueStorageDeletions(transaction, orphanedObjects);
-
-            if (orphanedObjects.length) {
-                await transaction.s3Object.deleteMany({
-                    where: { id: { in: orphanedObjects.map(object => object.id) } }
-                });
-            }
+            await lockProjectFiles(transaction, projectId);
+            const [files, storage, snapshots] = await Promise.all([
+                transaction.file.findMany({ where: { projectId }, select: { storageObjectId: true } }),
+                transaction.projectStorage.findMany({ where: { projectId }, select: { storageObjectId: true } }),
+                transaction.projectPreflightFile.findMany({ where: { run: { projectId } }, select: { storageObjectId: true } })
+            ]);
+            await transaction.project.delete({ where: { id: projectId } });
+            const orphanedObjects = await collectUnusedProjectObjects(transaction,
+                [...files, ...storage, ...snapshots].map(item => item.storageObjectId));
 
             await transaction.auditLog.create({
                 data: {
@@ -497,16 +478,13 @@ export async function createGeneratedProjectData(req,res){
         }
 
         const version = 1;
-        const objectKey = `${prefix}/versions/${version}-${idempotencyKey || Date.now()}-${fileName}`;
+        const objectKey = `${prefix}/versions/${version}-${randomUUID()}-${fileName}`;
         try {
             const response = await prisma.$transaction(async transaction => {
                 // Auch die erstmalige Erstellung wird pro Projekt/Dateiname
                 // serialisiert. Der Verlierer erkennt den inzwischen
                 // vorhandenen Datensatz, bevor er S3 berührt.
-                const lockKey = `${getTenantId()}:${id}:${fileName}`;
-                await transaction.$executeRaw`
-                    SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
-                `;
+                await lockProjectFiles(transaction, id);
 
                 if (idempotencyKey) {
                     const duplicate = await transaction.syncMutation.findFirst({
@@ -621,10 +599,11 @@ export async function createGeneratedProjectData(req,res){
     }
 
     const nextVersion = versionToMatch + 1;
-    const objectKey = `${prefix}/versions/${nextVersion}-${idempotencyKey || Date.now()}-${fileName}`;
+    const objectKey = `${prefix}/versions/${nextVersion}-${randomUUID()}-${fileName}`;
 
     try {
         const response = await prisma.$transaction(async transaction => {
+            await lockProjectFiles(transaction, id);
             // Das bedingte Update sperrt die Dateizeile. Ein zweiter Client mit
             // derselben Basisversion erhaelt count=0 und laedt keinen Inhalt hoch.
             const claim = await transaction.file.updateMany({
@@ -645,13 +624,7 @@ export async function createGeneratedProjectData(req,res){
                 ContentType: "application/json"
             }));
 
-            await enqueueStorageDeletions(transaction, [{
-                bucketName: existingFile.storageObject.bucketName,
-                objectKey: existingFile.storageObject.objectKey
-            }]);
-
-            await transaction.s3Object.update({
-                where: { id: existingFile.storageObject.id },
+            const storageObject = await transaction.s3Object.create({
                 data: {
                     provider: "garage",
                     bucketName: process.env.S3_BUCKET,
@@ -664,11 +637,14 @@ export async function createGeneratedProjectData(req,res){
                 where: { id: existingFile.id },
                 data: {
                     fileName,
+                    storageObjectId: storageObject.id,
                     mimeType: "application/json",
                     fileSize: body.length,
                     status: "complete"
                 }
             });
+
+            await collectUnusedProjectObjects(transaction, [existingFile.storageObject.id]);
 
             const result = {
                 fileId: fileEntry.id,

@@ -374,7 +374,8 @@ export async function saveGaragePdf(req, res) {
       where: {
         id: file.storageObjectId,
         files: { none: {} },
-        projectStorage: { none: {} }
+        projectStorage: { none: {} },
+        preflightFiles: { none: {} }
       },
       select: { id: true, bucketName: true, objectKey: true }
     });

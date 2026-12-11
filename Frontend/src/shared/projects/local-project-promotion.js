@@ -126,7 +126,7 @@ const finishServerProject = async (project, customerId) => {
         customerId,
         title: project.title,
         description: project.description,
-        status: project.status
+        status: project.status === "active" ? "inactive" : project.status
     });
     return data;
 };

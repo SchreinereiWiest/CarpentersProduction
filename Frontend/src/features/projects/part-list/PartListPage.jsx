@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import SideBar from '../../../shared/components/sideBar.jsx';
 import axios from 'axios';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useParams } from 'react-router';
 import { useEffect } from "react";
 import ProjectBar from '../../../shared/components/projectBar.jsx';
@@ -17,9 +17,10 @@ import {
     updateLocalProjectRecord
 } from "../../../shared/projects/project-records.js";
 
-function PartRow({ part, onEdit }) {
+function PartRow({ part, onEdit, highlighted }) {
     return (
-        <tr onDoubleClick={onEdit} className="cursor-pointer touch-manipulation border-b border-gray-700/70 transition hover:bg-gray-700/60">
+        <tr onDoubleClick={onEdit} aria-current={highlighted || undefined} id={highlighted ? "partlist-focused-part" : undefined}
+            className={`cursor-pointer touch-manipulation border-b border-gray-700/70 transition hover:bg-gray-700/60 ${highlighted ? "bg-blue-950 ring-1 ring-blue-400" : ""}`}>
             <td data-label="Bauteil" className="break-words px-3 py-2.5">
                 <button
                     type="button"
@@ -50,6 +51,8 @@ function PartRow({ part, onEdit }) {
 function ListMaterial() {
     const navigate = useNavigate();
     const { projectId } = useParams();
+    const [query] = useSearchParams();
+    const focusedPid = query.get("pid");
 
     const [project, setProject] = useState(null);
     const [notes, setNotes] = useState("");
@@ -226,6 +229,10 @@ function ListMaterial() {
     }, [projectId, UploadData]);
 
 
+useEffect(() => {
+    if (focusedPid && processedContent) document.getElementById("partlist-focused-part")?.scrollIntoView?.({ block: "center" });
+}, [focusedPid, processedContent]);
+
 const leftItems = processedContent?.filter(
         item => item.Children?.length > 0 || String(item.Plattentyp).toLowerCase() === "plate"
     );
@@ -285,10 +292,10 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
                                             </td>
                                         </tr>
                                         {item.Children.map(child => (
-                                            <PartRow key={child.PID} part={child} onEdit={() => setPartEditor({ root: item, part: child })} />
+                                            <PartRow key={child.PID} part={child} highlighted={String(child.PID) === focusedPid} onEdit={() => setPartEditor({ root: item, part: child })} />
                                         ))}
                                     </>
-                                ) : <PartRow part={item} onEdit={() => setPartEditor({ root: item, part: item })} />}
+                                ) : <PartRow part={item} highlighted={String(item.PID) === focusedPid} onEdit={() => setPartEditor({ root: item, part: item })} />}
                             </tbody>
                         ))}
                     </table>

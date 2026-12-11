@@ -47,6 +47,11 @@ const scalePartQuantity = (part, factor) => {
   return {
     ...part,
     Anzahl: Number(part.Anzahl) * factor,
+    ...(part._partInstances && {
+      _partInstances: part._partInstances.map(instance => ({
+        ...instance, quantity: instance.quantity * factor
+      }))
+    }),
     ...(Array.isArray(variants) && variants.length
       ? {
           CNC: {
@@ -111,6 +116,7 @@ const groupEquivalentParts = (
 
     if (existingPart) {
       existingPart.Anzahl += quantity;
+      existingPart._partInstances = [...(existingPart._partInstances ?? []), ...(part._partInstances ?? [])];
 
       if (assemblyType === "side") {
         const incomingVariants = Array.isArray(part.CNC?.machiningVariants)
@@ -517,13 +523,19 @@ const createGroupRoot = (name, children = [], hardware = []) => {
     for (const part of compiledChildren) {
       if (!part) continue;
       part._assemblyType = assemblyTypeByPartId.get(part.PID) ?? null;
+      if (part.Source) {
+        part._partInstances = [{
+          cabinetId: cabinet.id,
+          source: part.Source,
+          quantity: Number(part.Anzahl)
+        }];
+      }
 
       if (settings.grouping === "separate") {
         if (settings.separate.shelves && shelfIds.has(part.PID)) {
           shelfParts.push({
-            ...part,
-            Herkunftsobjekt: cabinet.name,
-            Anzahl: Number(part.Anzahl) * cabinetQuantity
+            ...scalePartQuantity(part, cabinetQuantity),
+            Herkunftsobjekt: cabinet.name
           });
           continue;
         }
@@ -533,18 +545,16 @@ const createGroupRoot = (name, children = [], hardware = []) => {
           middleWallIds.has(part.PID)
         ) {
           middleWallParts.push({
-            ...part,
-            Herkunftsobjekt: cabinet.name,
-            Anzahl: Number(part.Anzahl) * cabinetQuantity
+            ...scalePartQuantity(part, cabinetQuantity),
+            Herkunftsobjekt: cabinet.name
           });
           continue;
         }
 
         if (settings.separate.fronts && frontIds.has(part.PID)) {
           frontParts.push({
-            ...part,
-            Herkunftsobjekt: cabinet.name,
-            Anzahl: Number(part.Anzahl) * cabinetQuantity
+            ...scalePartQuantity(part, cabinetQuantity),
+            Herkunftsobjekt: cabinet.name
           });
           continue;
         }
@@ -554,9 +564,8 @@ const createGroupRoot = (name, children = [], hardware = []) => {
           legraboxPartIds.has(part.PID)
         ) {
           separateLegraboxParts.push({
-            ...part,
-            Herkunftsobjekt: cabinet.name,
-            Anzahl: Number(part.Anzahl) * cabinetQuantity
+            ...scalePartQuantity(part, cabinetQuantity),
+            Herkunftsobjekt: cabinet.name
           });
           continue;
         }

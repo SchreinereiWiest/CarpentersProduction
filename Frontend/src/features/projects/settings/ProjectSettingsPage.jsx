@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import axios from "axios";
 
 import SideBar from "../../../shared/components/sideBar.jsx";
@@ -16,6 +16,7 @@ import { storeLocalProjectAsset } from "../../../shared/cache/project-asset-cach
 import { invalidateProjectAsset } from "../../../shared/cache/project-indexed-db.js";
 import {
   syncPendingProjectFiles,
+  syncProjectForProduction,
   uploadProjectFile
 } from "../../../shared/cache/project-cache.js";
 import { uploadJSONFile } from "../../../shared/api/file-api.js";
@@ -30,7 +31,9 @@ export default function ProjectSettings() {
 
   const [projectDescription, setProjectDescription] = useState("");
 
-  const [projectState, setProjectState] = useState("active");
+  const [projectState, setProjectState] = useState("inactive");
+  const [savedProjectState, setSavedProjectState] = useState("inactive");
+  const [activationError, setActivationError] = useState("");
 
   const [selectedCustomer, setSelectedCustomer] = useState(null);
 
@@ -70,6 +73,7 @@ export default function ProjectSettings() {
         setProjectDescription(project.description ?? "");
 
         setProjectState(project.status ?? "inactive");
+        setSavedProjectState(project.status ?? "inactive");
 
         setProjectFiles(project.files ?? []);
 
@@ -115,6 +119,7 @@ export default function ProjectSettings() {
     }
 
     setSaving(true);
+    setActivationError("");
 
     try {
       if (localOnly) {
@@ -142,6 +147,8 @@ export default function ProjectSettings() {
             status: projectState
           });
           setProjectFiles(uploadedProject.files ?? []);
+          setProjectState(uploadedProject.status);
+          setSavedProjectState(uploadedProject.status);
           setLocalOnly(false);
         }
         return;
@@ -151,11 +158,13 @@ export default function ProjectSettings() {
          * Projektinformationen speichern
          */
 
-        await axios.put(`/api/projects/update/${projectId}`, {
+        const activating = projectState === "active" && savedProjectState !== "active";
+        const updatePath = `/api/projects/update/${projectId}`;
+        await axios.put(updatePath, {
           customerId: selectedCustomer?.id,
           title: projectName,
           description: projectDescription,
-          status: projectState
+          status: activating ? savedProjectState : projectState
         });
 
         /*
@@ -200,6 +209,11 @@ export default function ProjectSettings() {
          * Neue Dateien zurücksetzen
          */
         setNewFiles([]);
+        if (activating) {
+          await syncProjectForProduction(projectId);
+          await axios.put(updatePath, { customerId: selectedCustomer.id, status: "active" });
+        }
+        setSavedProjectState(projectState);
 
         /*
          * Projekt neu laden
@@ -211,7 +225,11 @@ export default function ProjectSettings() {
         setProjectFiles(project.files ?? []);
     } catch (error) {
       console.error("Projekt konnte nicht gespeichert werden:", error);
-      alert(error?.response?.data?.message ?? error.message ?? "Projekt konnte nicht gespeichert werden.");
+      if (error.response?.data?.error === "PREFLIGHT_REQUIRED") {
+        setActivationError(error.response.data.message);
+      } else {
+        alert(error?.response?.data?.message ?? error.message ?? "Projekt konnte nicht gespeichert werden.");
+      }
     } finally {
       setSaving(false);
     }
@@ -384,6 +402,9 @@ export default function ProjectSettings() {
         <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
           <ProjectBar selected={8} />
         </div>
+        {activationError && <p role="alert" className="mx-4 mt-4 rounded-lg border border-amber-700 bg-amber-950 p-3 text-sm text-amber-100">
+          {activationError} <Link className="ml-2 underline" to={`/Projects/Preflight/${projectId}`}>Prüfprotokoll öffnen</Link>
+        </p>}
 
         {/* Scrollable content */}
 

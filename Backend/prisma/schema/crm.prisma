@@ -117,6 +117,9 @@ model Project {
   timeEntries            TimeEntry[]
   managementTransactions ManagementTransaction[]
   calculationSnapshots   CalculationSnapshot[]
+  preflightProfile       Json? @map("preflight_profile")
+  preflightEpoch         Int   @default(0) @map("preflight_epoch")
+  preflightRuns          ProjectPreflightRun[]
   measurementPrintRuns   MeasurementPrintRun[]
   measurementScans       MeasurementScan[]
   calendarEvents         CalendarEvent[]

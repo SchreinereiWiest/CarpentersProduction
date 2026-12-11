@@ -66,6 +66,7 @@ model S3Object {
 
   files          File[]
   projectStorage ProjectStorage[]
+  preflightFiles ProjectPreflightFile[]
 
   uploadedAt DateTime @default(now()) @map("uploaded_at")
 
