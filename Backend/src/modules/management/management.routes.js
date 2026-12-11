@@ -13,6 +13,7 @@ import {
   deleteGoalCheckpoint,
   deleteProjectSchedule,
   getManagementWorkspace,
+  getRateTimeSummary,
   saveAssignment,
   saveEmployeeProfile,
   saveProjectSchedule,
@@ -44,5 +45,6 @@ router.put('/goals/:id', run(updateGoal));
 router.delete('/goals/:id', run(deleteGoal));
 router.post('/goals/:id/checkpoints', run(createGoalCheckpoint));
 router.delete('/goals/:id/checkpoints/:checkpointId', run(deleteGoalCheckpoint));
+router.get('/rates/time-summary', run(getRateTimeSummary));
 router.put('/rates', run(saveRateCalculation));
 export default router;

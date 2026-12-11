@@ -28,3 +28,17 @@ test("verteilt Gemeinkosten und berechnet Maschinen- sowie Verkaufssatz getrennt
   assert.equal(result.rates[0].sellingRate, 93.5);
   assert.equal(result.rates[1].allocatedOverhead, 10000);
 });
+
+test("leitet Maschinenstunden und Anteil voneinander ab und belastet den produktiven Stundensatz", () => {
+  const values = { productiveHours: 1000, personnelCosts: 10000, otherDirectCosts: 2000, machineCosts: 6000 };
+  const result = calculateHourlyRates({ activities: [
+    { ...values, id: "hours", machineAllocationMode: "hours", machineHours: 100, machineUsagePercent: 98 },
+    { ...values, id: "percent", machineAllocationMode: "percent", machineHours: 0, machineUsagePercent: 25 }
+  ] });
+
+  assert.equal(result.activities[0].machineUsagePercent, 10);
+  assert.equal(result.activities[1].machineHours, 250);
+  assert.deepEqual(result.rates.map(rate => rate.machineHourlyRate), [60, 24]);
+  assert.deepEqual(result.rates.map(rate => rate.machineCostPerProductiveHour), [6, 6]);
+  assert.deepEqual(result.rates.map(rate => rate.hourlyRate), [18, 18]);
+});

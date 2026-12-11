@@ -1,4 +1,4 @@
-import { calculateHourlyRates } from "../../../../../Engine/src/management/calculation/hourlyRates.mjs";
+import { calculateHourlyRates, resolveMachineAllocation } from "../../../../../Engine/src/management/calculation/hourlyRates.mjs";
 import { defaultConfig } from "../../../../../Engine/src/management/defaults/config.defaults.mjs";
 import prisma, { systemPrisma } from "../../../infrastructure/database/prisma.js";
 import { getTenantId } from "../../../infrastructure/database/tenant-context.js";
@@ -62,12 +62,45 @@ async function assertEmployee(userId) {
   return membership.user;
 }
 
+// Am Jahreswechsel gilt in Berlin MEZ.
+const berlinYearStart = year => new Date(`${year}-01-01T00:00:00+01:00`);
+
+function timeSummaryForYear(year) {
+  const yearStart = berlinYearStart(year);
+  const nextYearStart = berlinYearStart(year + 1);
+  return prisma.$transaction(async db => {
+    const summaries = [];
+    for (const hasProject of [true, false]) {
+      const timeRows = await db.timeEntry.groupBy({
+        by: ["userId", "workType", "customWorkType"],
+        where: {
+          projectId: hasProject ? { not: null } : null,
+          userId: { not: null }, duration: { gt: 0 },
+          OR: [
+            { startedAt: { gte: yearStart, lt: nextYearStart } },
+            { startedAt: null, createdAt: { gte: yearStart, lt: nextYearStart } }
+          ]
+        },
+        _sum: { duration: true }
+      });
+      summaries.push(...timeRows.map(({ userId, workType, customWorkType, _sum }) => ({
+        userId, workType, customWorkType, hasProject, minutes: _sum.duration || 0
+      })));
+    }
+    return summaries;
+  }, READ_OPTIONS);
+}
+
+export async function getRateTimeSummary(req, res) {
+  const year = requestYear(req);
+  res.json({ year, timeSummary: await timeSummaryForYear(year) });
+}
+
 /** Liefert den gesamten Management-Arbeitsbereich ohne alte Buchungsdaten. */
 export async function getManagementWorkspace(req, res) {
   const year = requestYear(req);
-  // Am Jahreswechsel gilt in Berlin MEZ.
-  const yearStart = new Date(`${year}-01-01T00:00:00+01:00`);
-  const nextYearStart = new Date(`${year + 1}-01-01T00:00:00+01:00`);
+  const yearStart = berlinYearStart(year);
+  const nextYearStart = berlinYearStart(year + 1);
   const [memberships, projects, assignments, workAssignments, projectStages, projectSchedules, employeeProfiles, timeSummary, vacationEvents, goals, goalYearRows, period] = await Promise.all([
     systemPrisma.tenantMembership.findMany({
       where: { tenantId: req.tenant.id, user: { deletedAt: null } },
@@ -100,26 +133,7 @@ export async function getManagementWorkspace(req, res) {
       orderBy: [{ plannedStart: "asc" }, { plannedEnd: "asc" }]
     }),
     prisma.managementEmployeeProfile.findMany({ where: { year } }),
-    prisma.$transaction(async db => {
-      const groups = await Promise.all([true, false].map(async hasProject => {
-        const timeRows = await db.timeEntry.groupBy({
-          by: ["userId", "workType", "customWorkType"],
-          where: {
-            projectId: hasProject ? { not: null } : null,
-            userId: { not: null }, duration: { gt: 0 },
-            OR: [
-              { startedAt: { gte: yearStart, lt: nextYearStart } },
-              { startedAt: null, createdAt: { gte: yearStart, lt: nextYearStart } }
-            ]
-          },
-          _sum: { duration: true }
-        });
-        return timeRows.map(({ userId, workType, customWorkType, _sum }) => ({
-          userId, workType, customWorkType, hasProject, minutes: _sum.duration || 0
-        }));
-      }));
-      return groups.flat();
-    }, READ_OPTIONS),
+    timeSummaryForYear(year),
     prisma.calendarEvent.findMany({
       where: { type: { in: ["vacation", "company-closed"] }, startAt: { lt: nextYearStart }, endAt: { gt: yearStart } },
       select: { id: true, ownerUserId: true, type: true, title: true, startAt: true, endAt: true, allDay: true },
@@ -456,16 +470,21 @@ const sanitizeRateInput = body => {
   if (!Array.isArray(body?.overheadCosts) || body.overheadCosts.length > 30) invalid("Unternehmenskosten sind ungültig.");
   const input = {
     profitPercent: number(body.profitPercent ?? 0, "Gewinnaufschlag", 0, 1000),
-    activities: body.activities.map(item => ({
-      id: textValue(item?.id, "Tätigkeit", true, 100),
-      name: textValue(item?.name, "Tätigkeit", true, 200),
-      productiveHours: number(item?.productiveHours ?? 0, "Produktive Stunden", 0, 1_000_000),
-      personnelCosts: number(item?.personnelCosts ?? 0, "Personalkosten", 0, 1_000_000_000),
-      otherDirectCosts: number(item?.otherDirectCosts ?? 0, "Direkte Kosten", 0, 1_000_000_000),
-      machineCosts: number(item?.machineCosts ?? 0, "Maschinenkosten", 0, 1_000_000_000),
-      machineHours: number(item?.machineHours ?? 0, "Maschinenstunden", 0, 1_000_000),
-      machineUsagePercent: number(item?.machineUsagePercent ?? 0, "Maschinennutzung", 0, 100)
-    })),
+    activities: body.activities.map(item => {
+      const mode = item?.machineAllocationMode;
+      if (mode != null && !["hours", "percent"].includes(mode)) invalid("Ungültige Eingabebasis der Maschinennutzung.");
+      return {
+        id: textValue(item?.id, "Tätigkeit", true, 100),
+        name: textValue(item?.name, "Tätigkeit", true, 200),
+        productiveHours: number(item?.productiveHours ?? 0, "Produktive Stunden", 0, 1_000_000),
+        personnelCosts: number(item?.personnelCosts ?? 0, "Personalkosten", 0, 1_000_000_000),
+        otherDirectCosts: number(item?.otherDirectCosts ?? 0, "Direkte Kosten", 0, 1_000_000_000),
+        machineCosts: number(item?.machineCosts ?? 0, "Maschinenkosten", 0, 1_000_000_000),
+        machineHours: mode === "percent" ? 0 : number(item?.machineHours === "" ? 0 : item?.machineHours ?? 0, "Maschinenstunden", 0, 1_000_000),
+        machineUsagePercent: mode === "hours" ? 0 : number(item?.machineUsagePercent === "" ? 0 : item?.machineUsagePercent ?? 0, "Maschinennutzung", 0, 100),
+        ...(mode ? { machineAllocationMode: mode } : {})
+      };
+    }),
     overheadCosts: body.overheadCosts.map(item => ({
       id: textValue(item?.id, "Kostenart", true, 100),
       label: textValue(item?.label, "Kostenart", true, 200),
@@ -476,10 +495,33 @@ const sanitizeRateInput = body => {
   if (new Set(input.overheadCosts.map(item => item.id)).size !== input.overheadCosts.length) invalid("Kostenarten dürfen nicht doppelt vorkommen.");
   for (const activity of input.activities) {
     if (activity.productiveHours <= 0) invalid(`${activity.name}: produktive Jahresstunden müssen größer als 0 sein.`);
-    if (activity.machineCosts > 0 && activity.machineHours <= 0) invalid(`${activity.name}: Für Maschinenkosten werden produktive Maschinenstunden benötigt.`);
+    const { machineHours } = resolveMachineAllocation(activity);
+    if (activity.machineAllocationMode && machineHours > activity.productiveHours) invalid(`${activity.name}: Maschinenstunden dürfen die produktiven Stunden nicht überschreiten.`);
+    if (activity.machineCosts > 0 && machineHours <= 0) invalid(`${activity.name}: Für Maschinenkosten werden produktive Maschinenstunden benötigt.`);
   }
   return input;
 };
+
+function sanitizeRateTimeAllocation(allocation, activities) {
+  if (!Array.isArray(allocation?.employees) || allocation.employees.length > 1000
+    || !Array.isArray(allocation.selectedIds) || allocation.selectedIds.length > activities.length) {
+    invalid("Die Stundenverteilung ist ungültig.");
+  }
+  const ids = new Set(activities.map(({ id }) => id));
+  const selectedIds = [...new Set(allocation.selectedIds)];
+  if (selectedIds.some(id => !ids.has(id))) invalid("Eine ausgewählte Kostenstelle ist nicht verfügbar.");
+  const employees = allocation.employees.map(employee => {
+    const userId = requiredUuid(employee?.userId, "Mitarbeiter");
+    const annualHours = number(employee.annualHours, "Produktive Jahresstunden", 0.01, 1_000_000);
+    const entries = [...ids].map(id => [id, number(employee.keys?.[id] ?? 0, "Verteilungsschlüssel", 0, 100)]);
+    if (entries.reduce((sum, [, share]) => sum + Math.round(share * 100), 0) !== 10_000) {
+      invalid("Die Verteilungsschlüssel je Mitarbeiter müssen 100 % ergeben.");
+    }
+    return { userId, annualHours, keys: Object.fromEntries(entries) };
+  });
+  if (new Set(employees.map(({ userId }) => userId)).size !== employees.length) invalid("Mitarbeiter dürfen sich in der Stundenverteilung nicht wiederholen.");
+  return { employees, selectedIds };
+}
 
 export async function saveRateCalculation(req, res) {
   const year = requestYear(req);
@@ -487,18 +529,20 @@ export async function saveRateCalculation(req, res) {
   if (!calculated.activities.length) invalid("Mindestens eine Tätigkeit ist erforderlich.");
   const missingRate = calculated.rates.find(rate => rate.hourlyRate <= 0);
   if (missingRate) invalid(`${missingRate.name}: Aus den Eingaben ergibt sich noch kein positiver Selbstkostensatz.`);
-  const rateCalculation = {
-    ...calculated,
-    savedAt: new Date().toISOString(),
-    savedBy: req.user.id
-  };
-  await write(req, "rates.save", async db => {
+  const allocation = req.body?.timeAllocation === undefined
+    ? undefined : sanitizeRateTimeAllocation(req.body.timeAllocation, calculated.activities);
+  const saved = await write(req, "rates.save", async db => {
     const existing = await db.managementPeriod.findFirst({ where: { year } });
+    const timeAllocation = allocation ?? existing?.config?.rateCalculation?.timeAllocation;
+    const rateCalculation = {
+      ...calculated, ...(timeAllocation ? { timeAllocation } : {}),
+      savedAt: new Date().toISOString(), savedBy: req.user.id
+    };
     const config = { ...(existing?.config || defaultConfig()), rateCalculation };
     return existing
       ? db.managementPeriod.update({ where: { id: existing.id }, data: { config, revision: { increment: 1 } } })
       : db.managementPeriod.create({ data: { year, config, revision: 1 } });
   });
-  res.json(rateCalculation);
+  res.json(saved.config.rateCalculation);
 }
 

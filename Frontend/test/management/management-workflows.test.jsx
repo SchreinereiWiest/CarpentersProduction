@@ -21,6 +21,7 @@ import ProjectTimeline from "../../src/features/management/operating/projectTime
 
 const year = new Date().getFullYear();
 let workspace;
+let previousTimeSummary;
 
 function open(path) {
   return render(<MemoryRouter initialEntries={[path]}><Routes>
@@ -35,6 +36,7 @@ function open(path) {
 }
 
 beforeEach(() => {
+  previousTimeSummary = [];
   workspace = {
     year,
     employees: [
@@ -56,6 +58,7 @@ beforeEach(() => {
     rateCalculation: null
   };
   mocks.get.mockImplementation(async url => {
+    if (url === "/api/management/rates/time-summary") return { data: { timeSummary: previousTimeSummary } };
     if (url === "/api/work-assignments/options") return { data: { assignees: workspace.employees.filter(item => item.isActive), projects: workspace.projects } };
     if (url === "/api/work-assignments") return { data: { assignments: [] } };
     return { data: structuredClone(workspace) };
@@ -232,13 +235,103 @@ describe("neuer Management-Arbeitsbereich", () => {
     open("/Management/Rates");
     expect(await screen.findByRole("heading", { name: new RegExp("Stunden- und Maschinenstundensätze") })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Daten abgreifen" }));
-    expect(screen.getByRole("dialog", { name: "Jahresdaten aus Zeiterfassung und Löhnen übernehmen" })).toBeInTheDocument();
-    expect(screen.getByText(`Erfassungszeitraum 01.01.${year} – 31.12.${year}`)).toBeInTheDocument();
-    expect(screen.getAllByText("12,5 h").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("60.000,00 €").length).toBeGreaterThan(0);
-    expect(screen.getByText("100 %")).toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog", { name: "Jahresdaten aus Zeiterfassung und Löhnen übernehmen" }));
+    expect(dialog.getByText(`Planungsjahr ${year} · Verteilungsvorschlag aus ${year - 1}`)).toBeInTheDocument();
+    const header = await dialog.findByRole("rowheader", { name: "Zuschnitt" });
+    const row = within(header.closest("tr"));
+    expect(row.getByLabelText("Verteilungsschlüssel · Zuschnitt · Anna Holz")).toHaveValue(100);
+    expect(row.getByText("12,5 h")).toBeInTheDocument();
+    expect(row.getByText("60.000,00 €")).toBeInTheDocument();
+    expect(row.getByText("100 %")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Jahressummen übernehmen" }));
-    expect(screen.getAllByDisplayValue("12.5").length).toBeGreaterThan(0);
-    expect(screen.getAllByDisplayValue("60000").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Produktive Stunden · Zuschnitt")).toHaveValue(12.5);
+    expect(screen.getByLabelText("Personalkosten · Zuschnitt")).toHaveValue(60000);
+  });
+
+  it("verteilt Jahresstunden und Lohn mit korrigierten Vorjahresschlüsseln und ergänzt fehlende Stunden manuell", async () => {
+    previousTimeSummary = [
+      { userId: "employee-1", workType: "cutting", minutes: 180 },
+      { userId: "employee-1", workType: "assembly", minutes: 60 },
+      { userId: "employee-1", workType: "assembly", customWorkType: "Privat", minutes: 600 },
+      { userId: "employee-1", workType: "assembly", hasProject: false, minutes: 60 }
+    ];
+    workspace.timeSummary = [
+      { userId: "employee-1", workType: "assembly", hasProject: true, minutes: 480 },
+      { userId: "employee-1", workType: "custom", customWorkType: "Projektplanung", hasProject: true, minutes: 60 },
+      { userId: "employee-1", workType: "cutting", hasProject: false, minutes: 180 }
+    ];
+    workspace.employeeProfiles = [
+      { userId: "employee-1", annualSalary: 800, year },
+      { userId: "employee-2", annualSalary: 400, year }
+    ];
+    open("/Management/Rates");
+    fireEvent.click(await screen.findByRole("button", { name: "Daten abgreifen" }));
+    const annaCutting = await screen.findByLabelText("Verteilungsschlüssel · Zuschnitt · Anna Holz");
+    const annaAssembly = screen.getByLabelText("Verteilungsschlüssel · Zusammenbau · Anna Holz");
+    const maxAssembly = screen.getByLabelText("Verteilungsschlüssel · Zusammenbau · Max Bank");
+    expect(mocks.get).toHaveBeenCalledWith("/api/management/rates/time-summary", expect.objectContaining({ params: { year: year - 1 } }));
+    expect(annaCutting).toHaveValue(75);
+    expect(annaAssembly).toHaveValue(25);
+    const annaHours = screen.getByLabelText("Produktive Jahresstunden · Anna Holz");
+    expect(annaHours).toHaveValue(9);
+    expect(screen.getByText("Aus Mitarbeiterauslastung")).toBeInTheDocument();
+    fireEvent.change(annaHours, { target: { value: "8" } });
+    expect(maxAssembly).toHaveValue(null);
+
+    fireEvent.change(annaCutting, { target: { value: "50" } });
+    expect(screen.getByRole("button", { name: "Jahressummen übernehmen" })).toBeDisabled();
+    fireEvent.change(annaAssembly, { target: { value: "50" } });
+    fireEvent.change(maxAssembly, { target: { value: "100" } });
+    expect(screen.getByRole("button", { name: "Jahressummen übernehmen" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Produktive Jahresstunden · Max Bank"), { target: { value: "2" } });
+    const cutting = within(annaCutting.closest("tr"));
+    const assembly = within(annaAssembly.closest("tr"));
+    expect(cutting.getByText("40 %")).toBeInTheDocument();
+    expect(assembly.getByText("60 %")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Jahressummen übernehmen" }));
+    expect(screen.getByLabelText("Produktive Stunden · Zuschnitt")).toHaveValue(4);
+    expect(screen.getByLabelText("Produktive Stunden · Zusammenbau")).toHaveValue(6);
+    expect(screen.getByLabelText("Personalkosten · Zusammenbau")).toHaveValue(800);
+
+    fireEvent.click(screen.getByRole("button", { name: "Daten abgreifen" }));
+    expect(await screen.findByLabelText("Verteilungsschlüssel · Zuschnitt · Anna Holz")).toHaveValue(50);
+    expect(screen.getByLabelText("Verteilungsschlüssel · Zusammenbau · Max Bank")).toHaveValue(100);
+    expect(screen.getByLabelText("Produktive Jahresstunden · Anna Holz")).toHaveValue(8);
+  });
+
+  it("synchronisiert Maschinenstunden und Anteil in beide Richtungen und kalkuliert den Zuschlag", async () => {
+    workspace.rateCalculation = {
+      activities: DEFAULT_COMPANY_SETTINGS.workTypes.map(item => ({
+        id: item.id, name: item.label, productiveHours: 100, personnelCosts: 1000, otherDirectCosts: 500,
+        machineCosts: item.id === "cutting" ? 1500 : 0, machineHours: 0, machineUsagePercent: 0
+      }))
+    };
+    open("/Management/Rates");
+    const machineHours = await screen.findByLabelText("Maschinenstunden · Zuschnitt");
+    const machineShare = screen.getByLabelText("Maschinenanteil · Zuschnitt");
+    const productive = screen.getByLabelText("Produktive Stunden · Zuschnitt");
+    fireEvent.change(machineHours, { target: { value: "25" } });
+    expect(machineShare).toHaveValue(25);
+    fireEvent.change(productive, { target: { value: "150" } });
+    expect(machineHours).toHaveValue(25);
+    expect(machineShare).toHaveValue(16.67);
+    fireEvent.change(machineHours, { target: { value: "" } });
+    expect(machineShare).toHaveValue(0);
+    fireEvent.change(machineShare, { target: { value: "50" } });
+    expect(machineHours).toHaveValue(75);
+    fireEvent.change(productive, { target: { value: "200" } });
+    expect(machineHours).toHaveValue(100);
+    expect(machineShare).toHaveValue(50);
+    const rateRow = within(screen.getByText("15,00 € / Maschinen-h").closest("tr"));
+    expect(rateRow.getAllByText("7,50 €")).toHaveLength(2);
+    expect(rateRow.getByText("15,00 €")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sätze speichern und in Projekte übernehmen" }));
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(expect.objectContaining({
+      method: "put", url: "/api/management/rates",
+      data: expect.objectContaining({ activities: expect.arrayContaining([expect.objectContaining({
+        id: "cutting", machineAllocationMode: "percent", machineUsagePercent: "50"
+      })]) })
+    })));
   });
 });
