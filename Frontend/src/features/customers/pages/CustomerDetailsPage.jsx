@@ -1,171 +1,282 @@
-import { useEffect, useState } from "react";
-import axios from "axios";
-import { Link, useNavigate, useParams } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { useAuth } from "../../../app/providers/AuthContext.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
-import ProjectImportDialog from "../../projects/import/ProjectImportDialog.jsx";
 import PaperlessDocumentViewer from "../../../shared/components/PaperlessDocumentViewer.jsx";
+import { EmptyState, PageHeader, StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
+import { ConfirmDialog } from "../../../shared/components/ui/WorkspaceDialog.jsx";
+import { getS3FileUrl } from "../../../shared/cache/project-asset-cache.js";
+import { formatGermanDate } from "../../../shared/utils/date.js";
+import ProjectImportDialog from "../../projects/import/ProjectImportDialog.jsx";
 import CommercialDocumentModal from "../../commercial/CommercialDocumentModal.jsx";
 import { deleteCommission, loadCustomerCommercial } from "../../commercial/commercialApi.js";
 import { CommercialDocumentsSection, CommissionSection, CustomerProjectsList } from "../components/CustomerCommercialSections.jsx";
+import CustomerCommunication from "../crm/CustomerCommunication.jsx";
+import { loadCustomerCrm } from "../crm/customerCrmApi.js";
+import { customerDisplayName, customerStatusLabels, formatCurrency, formatDateTime } from "../crm/customerCrmUtils.js";
+
+const tabs = [
+  ["overview", "", "Übersicht"],
+  ["crm", "/crm", "Kommunikation & Termine"],
+  ["projects", "/projekte", "Projekte & Kommissionen"],
+  ["documents", "/dokumente", "Dokumente & Belege"]
+];
 
 const Detail = ({ label, children }) => (
-  <div>
-    <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
-    <dd className="mt-0.5 break-words text-sm text-slate-200">{children || "—"}</dd>
+  <div className="min-w-0">
+    <dt className="text-xs text-gray-400">{label}</dt>
+    <dd className="mt-1 break-words text-sm">{children ?? "—"}</dd>
   </div>
 );
 
-export default function CustomerDetailsPage() {
-  const { userid } = useParams();
-  const navigate = useNavigate();
-  const [customer, setCustomer] = useState(null);
-  const [projects, setProjects] = useState([]);
-  const [showImport, setShowImport] = useState(false);
-  const [viewingPaperless, setViewingPaperless] = useState(null);
-  const [commissions, setCommissions] = useState([]);
-  const [documents, setDocuments] = useState([]);
-  const [commissionSelectionMode, setCommissionSelectionMode] = useState(false);
-  const [selectedProjectIds, setSelectedProjectIds] = useState([]);
-  const [documentModalTarget, setDocumentModalTarget] = useState(null);
-  const [error, setError] = useState("");
+function ContactOverview({ customer, calendarEvents, editState }) {
+  const [referenceTime] = useState(Date.now);
+  const starts = [...(customer.appointments ?? []).filter(item => item.status === "planned"), ...calendarEvents]
+    .map(item => Date.parse(item.startAt)).filter(time => time >= referenceTime);
+  const contacts = (customer.communications ?? [])
+    .map(item => Date.parse(item.occurredAt || item.createdAt)).filter(Number.isFinite);
+  const projects = customer.projects ?? [];
+  const values = projects.map(item => item.finalValue ?? item.estimatedValue).filter(value => value != null);
 
-  const loadRelatedData = async () => {
-    const [projectsResult, commercialResult] = await Promise.allSettled([
-      axios.get(`/api/projects/getAll/${userid}`),
-      loadCustomerCommercial(userid)
-    ]);
-    if (projectsResult.status === "fulfilled") setProjects(projectsResult.value.data.projects ?? []);
-    if (commercialResult.status === "fulfilled") {
-      setCommissions(commercialResult.value.commissions);
-      setDocuments(commercialResult.value.documents);
-    }
-    const relatedErrors = [projectsResult, commercialResult].filter(result => result.status === "rejected");
-    if (commercialResult.status === "fulfilled") relatedErrors.push(...commercialResult.value.loadErrors);
-    setError(relatedErrors.length ? "Einzelne projekt- oder belegbezogene Daten konnten nicht geladen werden. Die Kontaktdaten bleiben verfügbar." : "");
-  };
+  return (
+    <div data-tour="contact-detail-data" className="space-y-4">
+      <dl className="grid gap-3 rounded-xl border border-gray-700 bg-gray-800 p-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))]">
+        <Detail label="Letzter Kontakt">{formatDateTime(contacts.length ? Math.max(...contacts) : null)}</Detail>
+        <Detail label="Nächster Termin">{formatDateTime(starts.length ? Math.min(...starts) : null)}</Detail>
+        <Detail label="Aktive Projekte">{projects.filter(project => project.status === "active").length}</Detail>
+        {values.length > 0 && <Detail label="Projektvolumen">{formatCurrency(values.reduce((sum, value) => sum + Number(value), 0))}</Detail>}
+      </dl>
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+        <section className="rounded-xl border border-gray-700 bg-gray-800 p-4">
+          <h2 className="mb-4 font-semibold">Stammdaten</h2>
+          <dl className="grid grid-cols-2 gap-3">
+            <Detail label="Firma">{customer.companyName}</Detail>
+            <Detail label="Kundennummer">{customer.customerNumber}</Detail>
+            <Detail label="Vorname">{customer.firstName}</Detail>
+            <Detail label="Nachname">{customer.lastName}</Detail>
+            <Detail label="Bevorzugter Kontaktweg">{customer.preferredContact}</Detail>
+            <Detail label="Quelle">{customer.source}</Detail>
+            <Detail label="Bewertung">{customer.customerRating ?? 0} / 5</Detail>
+            <Detail label="Kunde seit">{formatGermanDate(customer.createdAt)}</Detail>
+            <Detail label="Newsletter">{customer.newsletterOptIn ? "Angemeldet" : "Nicht angemeldet"}</Detail>
+            {customer.phoneMobile && customer.phoneLandline && <Detail label="Festnetz">
+              <a className="ui-link" href={`tel:${customer.phoneLandline}`}>{customer.phoneLandline}</a>
+            </Detail>}
+          </dl>
+          {customer.notes && <>
+            <h3 className="mt-4 text-sm font-semibold">Interne Kundennotiz</h3>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-300">{customer.notes}</p>
+          </>}
+        </section>
+        <section className="rounded-xl border border-gray-700 bg-gray-800 p-4">
+          <h2 className="mb-4 font-semibold">Adressen</h2>
+          {!customer.addresses?.length && <EmptyState>Keine Adresse hinterlegt.</EmptyState>}
+          <div className="space-y-3">
+            {customer.addresses?.map((address, index) => (
+              <address key={address.id} className="rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm not-italic">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-medium">Adresse {index + 1}</p>
+                  <Link className="ui-link" to={`/Kontakte/edit/${customer.id}?adresse=${encodeURIComponent(address.id)}`}
+                    state={editState} aria-label={`Adresse ${index + 1} bearbeiten`}>Bearbeiten</Link>
+                </div>
+                <p>{address.street} {address.houseNumber}</p>
+                <p>{address.postalCode} {address.city}</p>
+                {address.country && <p>{address.country}</p>}
+                {(address.floor || address.elevatorAvailable || address.parkingInfo) && <p className="mt-1 text-xs text-gray-400">
+                  {[address.floor && `Etage ${address.floor}`, address.elevatorAvailable && "Aufzug vorhanden", address.parkingInfo].filter(Boolean).join(" · ")}
+                </p>}
+              </address>
+            ))}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function CustomerFiles({ customer, openDocument, openFile }) {
+  return (
+    <section className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
+      <h2 className="font-semibold">Kundendateien & Paperless</h2>
+      {!customer.files?.length && !customer.paperlessDocuments?.length && <EmptyState>Keine direkten Kundendateien.</EmptyState>}
+      {customer.files?.map(file => {
+        const name = file.originalName || file.fileName;
+        const description = `${file.category || file.mimeType || "Datei"} · ${formatGermanDate(file.uploadedAt)}`;
+        const previewable = file.mimeType === "application/pdf" || file.mimeType?.startsWith("image/");
+        return (
+          <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-900 p-3">
+            <div className="min-w-0 break-words text-sm"><p>{name}</p><p className="text-xs text-gray-400">{description}</p></div>
+            {previewable && <button type="button" className="ui-button" onClick={() => openFile(file)} aria-label={`${name} öffnen`}>Öffnen</button>}
+          </div>
+        );
+      })}
+      {customer.paperlessDocuments?.map(document => (
+        <button key={document.id} type="button" onClick={() => openDocument(document)} className="flex w-full items-center gap-3 rounded-lg bg-gray-900 p-2 text-left hover:bg-gray-700">
+          <img src={`/api/paperless/documents/${document.id}/thumbnail?v=2`} alt="" loading="lazy" className="h-14 w-11 shrink-0 rounded object-contain" />
+          <span className="min-w-0 break-words text-sm">
+            <span className="ui-link block">{document.title}</span>
+            <span className="block text-xs text-gray-400">Paperless · {document.documentType || document.originalFileName || "Dokument"}{document.project ? ` · ${document.project.title}` : ""}</span>
+          </span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+export default function CustomerDetailsPage({ section = "overview" }) {
+  const { userid } = useParams();
+  return <ContactWorkspace key={userid} userid={userid} section={section} />;
+}
+
+function ContactWorkspace({ userid, section }) {
+  const navigate = useNavigate();
+  const { state, pathname } = useLocation();
+  const editState = { ...state, contactPath: pathname };
+  const { user } = useAuth();
+  const canOpenProjects = user?.features?.includes("work-preparation");
+  const canOpenCommission = canOpenProjects && user?.features?.includes("calculation");
+  const [crm, setCrm] = useState(null);
+  const [commercial, setCommercial] = useState(null);
+  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [viewer, setViewer] = useState(null);
+  const [selectedProjectIds, setSelectedProjectIds] = useState(null);
+  const [commissionToRemove, setCommissionToRemove] = useState(null);
+  const [removingCommission, setRemovingCommission] = useState(false);
+  const [documentModalTarget, setDocumentModalTarget] = useState(null);
+  const projectPanelRef = useRef(null);
+  const refreshVersion = useRef(0);
+  const base = `/Kontakte/info/${userid}`;
 
   useEffect(() => {
-    let active = true;
-    Promise.allSettled([
-      axios.get(`/api/customers/get/${userid}`),
-      axios.get(`/api/projects/getAll/${userid}`),
-      loadCustomerCommercial(userid)
-    ]).then(([customerResult, projectsResult, commercialResult]) => {
-      if (!active) return;
-      if (customerResult.status === "rejected") {
-        console.error("Kontakt konnte nicht geladen werden:", customerResult.reason);
-        setError("Die Kundendaten konnten nicht geladen werden.");
-        return;
-      }
-      setCustomer(customerResult.value.data.customer);
-      if (projectsResult.status === "fulfilled") setProjects(projectsResult.value.data.projects ?? []);
-      if (commercialResult.status === "fulfilled") {
-        setCommissions(commercialResult.value.commissions);
-        setDocuments(commercialResult.value.documents);
-      }
-      const relatedErrors = [projectsResult, commercialResult].filter(result => result.status === "rejected");
-      if (commercialResult.status === "fulfilled") relatedErrors.push(...commercialResult.value.loadErrors);
-      if (relatedErrors.length) {
-        console.error("Zusatzdaten des Kontakts konnten teilweise nicht geladen werden:", relatedErrors);
-        setError("Einzelne projekt- oder belegbezogene Daten konnten nicht geladen werden. Die Kontaktdaten bleiben verfügbar.");
-      }
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadCustomerCrm(userid, { signal }).then(data => {
+      if (!signal.aborted) setCrm(data);
+    }).catch(() => {
+      if (!signal.aborted) setError("Der Kontakt konnte nicht geladen werden.");
     });
-    return () => { active = false; };
+    loadCustomerCommercial(userid, { signal }).then(data => {
+      if (!signal.aborted) setCommercial(data);
+    });
+    return () => controller.abort();
   }, [userid]);
 
-  const customerName = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ") || "Kundendetails";
-  const startCommissionSelection = () => {
-    setSelectedProjectIds([]);
-    setCommissionSelectionMode(true);
-    requestAnimationFrame(() => document.querySelector('[data-tour="contact-detail-projects"]')?.scrollIntoView?.({ behavior: "smooth", block: "center" }));
+  const refresh = async () => {
+    const version = ++refreshVersion.current;
+    const updated = await loadCustomerCrm(userid);
+    if (version === refreshVersion.current) setCrm(updated);
   };
-  const stopCommissionSelection = () => {
-    setCommissionSelectionMode(false);
-    setSelectedProjectIds([]);
+  const refreshRelated = async () => {
+    const [crmResult, commercialResult] = await Promise.allSettled([refresh(), loadCustomerCommercial(userid)]);
+    if (commercialResult.status === "fulfilled") setCommercial(commercialResult.value);
+    setActionError(crmResult.status === "rejected" || commercialResult.status === "rejected"
+      ? "Die Änderung wurde gespeichert. Einzelne Kontaktdaten konnten nicht aktualisiert werden." : "");
   };
-  const toggleProjectSelection = projectId => setSelectedProjectIds(current => current.includes(projectId) ? current.filter(id => id !== projectId) : [...current, projectId]);
-  const removeCommission = async commission => {
-    if (!window.confirm(`Kommission „${commission.title}“ auflösen? Die Projekte bleiben bestehen.`)) return;
-    await deleteCommission(commission.id);
-    await loadRelatedData();
-  };
+
+  async function removeCommission() {
+    setRemovingCommission(true);
+    setActionError("");
+    try {
+      await deleteCommission(commissionToRemove.id);
+      await refreshRelated();
+    } catch (problem) {
+      setActionError(problem.response?.data?.message || "Die Kommission konnte nicht aufgelöst werden.");
+    } finally {
+      setCommissionToRemove(null);
+      setRemovingCommission(false);
+    }
+  }
+
+  async function openFile(file) {
+    setActionError("");
+    try {
+      const contentUrl = await getS3FileUrl(file);
+      setViewer({ document: { ...file, source: "carpenters", title: file.originalName || file.fileName }, contentUrl });
+    } catch {
+      setActionError("Die Kundendatei konnte nicht geöffnet werden.");
+    }
+  }
+
+  const customer = crm?.customer;
+  const projects = customer?.projects ?? [];
+  const commissions = commercial?.commissions ?? [];
+  const documents = commercial?.documents ?? [];
+  const phone = customer?.phoneMobile || customer?.phoneLandline;
+  const name = customerDisplayName(customer);
+  const person = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
 
   return (
     <div className="flex h-dvh overflow-hidden bg-gray-900 text-white">
       <SideBar selected={5} />
-      <main className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
-        <div className="mx-auto max-w-[1500px]">
-          <header className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <Link to="/Kontakte" className="text-sm text-sky-400 hover:text-sky-300">← Alle Kunden</Link>
-              <h1 className="mt-1 text-2xl font-bold sm:text-3xl">{customerName}</h1>
-              <p className="mt-1 text-sm text-slate-400">{customer?.companyName || "Privatkunde"}</p>
-            </div>
-            <div data-tour="contact-detail-actions" className="flex flex-wrap gap-2">
-              <Link data-tour-contact-crm-route={`/Kontakte/info/${userid}/crm`} to={`/Kontakte/info/${userid}/crm`} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500">CRM-Ansicht</Link>
-              <Link to={`/Kontakte/edit/${userid}`} className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800">Bearbeiten</Link>
-              <button type="button" onClick={() => setShowImport(true)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800">Projekt importieren</button>
-              <Link to={`/Kontakte/NewProject/${userid}`} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500">+ Projekt</Link>
-            </div>
-          </header>
-
-          {error && <div role="alert" className="mt-4 rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-300">{error}</div>}
-
-          <div className="mt-5 flex flex-col items-start gap-5 lg:flex-row">
-            <aside data-tour="contact-detail-data" className="w-full shrink-0 space-y-4 lg:w-80 xl:w-96">
-              <section className="rounded-xl border border-slate-800 bg-gray-800 p-4">
-                <div className="flex items-center justify-between"><h2 className="font-semibold">Kontakt</h2><span className="rounded-full bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-300">{customer?.customerStatus || "active"}</span></div>
-                <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
-                  <Detail label="E-Mail">{customer?.email ? <a href={`mailto:${customer.email}`} className="text-sky-400">{customer.email}</a> : null}</Detail>
-                  <Detail label="Kontaktweg">{customer?.preferredContact}</Detail>
-                  <Detail label="Mobil">{customer?.phoneMobile ? <a href={`tel:${customer.phoneMobile}`} className="text-sky-400">{customer.phoneMobile}</a> : null}</Detail>
-                  <Detail label="Festnetz">{customer?.phoneLandline ? <a href={`tel:${customer.phoneLandline}`} className="text-sky-400">{customer.phoneLandline}</a> : null}</Detail>
-                  <Detail label="Quelle">{customer?.source}</Detail>
-                  <Detail label="Bewertung">{customer ? `${customer.customerRating ?? 0} / 5` : null}</Detail>
-                  <Detail label="Newsletter">{customer ? (customer.newsletterOptIn ? "Ja" : "Nein") : null}</Detail>
-                </dl>
-              </section>
-
-              <section className="rounded-xl border border-slate-800 bg-gray-800 p-4">
-                <h2 className="font-semibold">Adressen</h2>
-                <div className="mt-3 space-y-4">
-                  {(customer?.addresses ?? []).length === 0 && <p className="text-sm text-slate-500">Keine Adresse hinterlegt.</p>}
-                  {(customer?.addresses ?? []).map(address => (
-                    <address key={address.id} className="not-italic text-sm text-slate-300">
-                      <p>{address.street} {address.houseNumber}</p>
-                      <p>{address.postalCode} {address.city}</p>
-                      <p>{address.country}</p>
-                      {(address.floor || address.parkingInfo) && <p className="mt-1 text-xs text-slate-500">{address.floor && `Etage ${address.floor}`}{address.floor && address.parkingInfo ? " · " : ""}{address.parkingInfo}</p>}
-                    </address>
-                  ))}
-                </div>
-              </section>
-
-              {(customer?.paperlessDocuments ?? []).length > 0 && <section className="rounded-xl border border-violet-900/60 bg-gray-800 p-4"><div className="flex items-center justify-between"><h2 className="font-semibold text-violet-200">Paperless-Dokumente</h2><span className="text-xs text-slate-500">{customer.paperlessDocuments.length}</span></div><div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">{customer.paperlessDocuments.map(document => <button key={document.id} type="button" onClick={() => setViewingPaperless(document)} className="flex w-full items-center gap-3 rounded-lg bg-gray-900 p-2 text-left hover:bg-slate-700"><img src={`/api/paperless/documents/${document.id}/thumbnail?v=2`} alt="" loading="lazy" className="h-14 w-11 shrink-0 rounded bg-slate-950 object-contain"/><span className="min-w-0"><span className="block truncate text-sm text-sky-300">{document.title}</span><span className="block truncate text-xs text-slate-500">{document.documentType || document.originalFileName || "Paperless-Dokument"}</span></span></button>)}</div></section>}
-            </aside>
-
-            <CustomerProjectsList projects={projects} commissions={commissions} selectionMode={commissionSelectionMode} selectedProjectIds={selectedProjectIds} onToggleProject={toggleProjectSelection} onOpenDocument={setDocumentModalTarget} onRemoveCommission={removeCommission} />
-          </div>
-
-          <div className="mt-5 grid gap-5 xl:grid-cols-2">
-            <CommissionSection customerId={userid} projects={projects} commissions={commissions} selectionMode={commissionSelectionMode} selectedProjectIds={selectedProjectIds} onStart={startCommissionSelection} onCancel={stopCommissionSelection} onFinished={async () => { await loadRelatedData(); stopCommissionSelection(); }} />
-            <CommercialDocumentsSection documents={documents} onAddDocument={() => setDocumentModalTarget({ type: "free", label: "Freier Kundenbeleg" })} />
-          </div>
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 sm:px-6 lg:px-8">
+          <PageHeader title={customer ? name : "Kontakt"} backTo={state?.contactsList ?? "/Kontakte"} backLabel="Kontakte"
+            status={customer && <StatusIndicator tone={customer.customerStatus === "active" ? "success" : "neutral"}>
+              {customerStatusLabels[customer.customerStatus] ?? customer.customerStatus ?? "—"}
+            </StatusIndicator>}
+            description={customer && <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              {customer.companyName && person && <span>{person}</span>}
+              {phone && <a className="ui-link" href={`tel:${phone}`}>{phone}</a>}
+              {customer.email && <a className="ui-link break-all" href={`mailto:${customer.email}`}>{customer.email}</a>}
+            </div>}
+            actions={customer && <Link className="ui-button" to={`/Kontakte/edit/${userid}`} state={editState}>Stammdaten bearbeiten</Link>}
+          />
+          <nav aria-label="Kontaktbereiche" data-tour="contact-detail-actions" className="flex flex-wrap gap-1 border-b border-gray-700 pb-2">
+            {tabs.map(([id, path, label]) => (
+              <Link key={id} className="ui-nav-link rounded-md px-3 py-2 text-sm font-medium"
+                aria-current={section === id ? "page" : undefined} to={base + path} state={state}
+                data-tour-contact-crm-route={id === "crm" ? base + path : undefined}
+                data-tour={`contact-tab-${id}`}>{label}</Link>
+            ))}
+          </nav>
+          {error && <p role="alert" className="ui-alert text-sm">{error}</p>}
+          {actionError && <p role="alert" className="ui-alert text-sm">{actionError}</p>}
+          {!customer && !error && <p role="status" className="text-sm text-gray-400">Kontakt wird geladen …</p>}
+          {customer && section === "overview" && <ContactOverview customer={customer} editState={editState} calendarEvents={crm.calendarEvents ?? []} />}
+          {customer && section === "crm" && <CustomerCommunication customer={customer} calendarEvents={crm.calendarEvents ?? []}
+            paperlessBaseUrl={crm.integrations?.paperlessBaseUrl} refresh={refresh} />}
+          {customer && (section === "projects" || section === "documents") && !commercial &&
+            <p role="status" className="text-sm text-gray-400">Kommissionen und Belege werden geladen …</p>}
+          {customer && (section === "projects" || section === "documents") && !!commercial?.loadErrors?.length &&
+            <p role="alert" className="ui-alert ui-alert--warning text-sm">Einzelne Kommissionen oder Belege konnten nicht geladen werden.</p>}
+          {customer && section === "projects" && <div ref={projectPanelRef} className="space-y-4">
+            {canOpenProjects && <div className="flex flex-wrap gap-2">
+              <Link className="ui-button ui-button--primary" to={`/Kontakte/NewProject/${userid}`}>Projekt anlegen</Link>
+              <button type="button" className="ui-button" onClick={() => setShowImport(true)}>Projekt importieren</button>
+            </div>}
+            <CustomerProjectsList projects={projects} commissions={commissions} canOpenProjects={canOpenProjects}
+              canOpenCommission={canOpenCommission} selectionMode={selectedProjectIds !== null}
+              selectedProjectIds={selectedProjectIds ?? []} onToggleProject={id => setSelectedProjectIds(current =>
+                current.includes(id) ? current.filter(item => item !== id) : [...current, id])}
+              onOpenDocument={setDocumentModalTarget} documentsLoading={!commercial} onRemoveCommission={setCommissionToRemove} />
+            <CommissionSection customerId={userid} projects={projects} commissions={commissions}
+              selectionMode={selectedProjectIds !== null} selectedProjectIds={selectedProjectIds ?? []}
+              onStart={() => {
+                setSelectedProjectIds([]);
+                projectPanelRef.current?.querySelector('[data-tour="contact-detail-projects"]')?.scrollIntoView?.({ block: "nearest" });
+              }} onCancel={() => setSelectedProjectIds(null)}
+              onFinished={async () => { await refreshRelated(); setSelectedProjectIds(null); }} />
+          </div>}
+          {customer && section === "documents" && <div className="space-y-4">
+            <CustomerFiles customer={customer} openFile={openFile} openDocument={document => setViewer({ document })} />
+            {commercial && <CommercialDocumentsSection documents={documents}
+              onAddDocument={() => setDocumentModalTarget({ type: "free", label: "Freier Kundenbeleg" })} />}
+          </div>}
         </div>
       </main>
-
-      <ProjectImportDialog
-        open={showImport}
-        fixedCustomer={customer}
-        onClose={() => setShowImport(false)}
-        onImported={async projectId => {
-          await loadRelatedData();
-          setShowImport(false);
-          navigate(`/Projects/${projectId}`);
-        }}
-      />
-      {viewingPaperless && <PaperlessDocumentViewer document={viewingPaperless} onClose={() => setViewingPaperless(null)} />}
-      {documentModalTarget && <CommercialDocumentModal customerId={userid} target={documentModalTarget} projects={projects} commissions={commissions} documents={documents} onClose={() => setDocumentModalTarget(null)} />}
+      {showImport && <ProjectImportDialog open fixedCustomer={customer} onClose={() => setShowImport(false)}
+        onImported={projectId => { setShowImport(false); navigate(`/Projects/${projectId}`); }} />}
+      {viewer && <PaperlessDocumentViewer {...viewer}
+        sourceLabel={viewer.contentUrl ? "direkt aus Carpenters Garage" : undefined}
+        onSaved={viewer.contentUrl ? refresh : undefined} onClose={() => setViewer(null)} />}
+      {documentModalTarget && <CommercialDocumentModal customerId={userid} target={documentModalTarget}
+        projects={projects} commissions={commissions} documents={documents} onClose={() => setDocumentModalTarget(null)} />}
+      {commissionToRemove && <ConfirmDialog title="Kommission auflösen?" confirmLabel="Auflösen"
+        busy={removingCommission} onCancel={() => setCommissionToRemove(null)} onConfirm={removeCommission}>
+        Die Kommission „{commissionToRemove.title}“ wird aufgelöst. Die Projekte bleiben bestehen.
+      </ConfirmDialog>}
     </div>
   );
 }

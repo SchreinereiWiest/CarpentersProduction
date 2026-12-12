@@ -5,7 +5,7 @@ const firstProjectRoute = () => {
 
 const firstContactRoute = () => {
   const path = window.location.pathname;
-  if (/^\/Kontakte\/info\/[^/]+/.test(path)) return path.replace(/\/crm$/, "");
+  if (/^\/Kontakte\/info\/[^/]+/.test(path)) return path.match(/^\/Kontakte\/info\/[^/]+/)[0];
   if (/^\/Kontakte\/[^/]+$/.test(path) && !["new"].includes(path.split("/").pop())) return path;
   return document.querySelector("[data-tour-contact-route]")?.dataset.tourContactRoute || null;
 };
@@ -43,8 +43,8 @@ const systemSteps = [
   { id: "documents-local", activate: '[data-tour="documents-tab-local"]', target: '[data-tour="documents-local"]', title: "Carpenters-Dateien", text: "Aufmaß-Scans, Firmenordner und Garage-Dateien bleiben auch ohne Paperless erreichbar.", requiredFeature: "business-management", requiredRole: "admin" },
   { id: "contacts-search", route: "/Kontakte", target: '[data-tour="contacts-search"]', title: "Kontakte schnell finden", text: "Suche nach Namen oder Firma und lege neue Kunden direkt aus der Übersicht an.", requiredFeature: "crm", requiredRole: "admin" },
   { id: "contacts-list", route: "/Kontakte", target: '[data-tour="contacts-list"]', title: "Kundenstamm und CRM", text: "Ein Klick öffnet Stammdaten, Projekte, Dokumente und den vollständigen Kontaktverlauf.", requiredFeature: "crm", requiredRole: "admin" },
-  { id: "contact-details", route: firstContactRoute, target: '[data-tour="contact-detail-actions"]', skipTo: ["shop-tabs", "employees-calendar"], title: "Kundendetails und Aktionen", text: "Beim ersten vorhandenen Kontakt erreichst du CRM, Bearbeitung, Projektimport und ein neues Kundenprojekt.", requiredFeature: "crm", requiredRole: "admin" },
-  { id: "contact-data", target: '[data-tour="contact-detail-data"]', title: "Stammdaten und Dokumente", text: "Kontaktwege, Adressen und verknüpfte Paperless-Dokumente stehen gemeinsam bereit.", requiredFeature: "crm", requiredRole: "admin" },
+  { id: "contact-details", route: firstContactRoute, target: '[data-tour="contact-detail-actions"]', skipTo: ["shop-tabs", "employees-calendar"], title: "Kundendetails und Aktionen", text: "Wechsle vom Kontaktkopf direkt zu Kommunikation, Projekten oder Belegen.", requiredFeature: "crm", requiredRole: "admin" },
+  { id: "contact-data", target: '[data-tour="contact-detail-data"]', title: "Stammdaten und Adressen", text: "Kontaktwege, Adressen, letzter Kontakt und nächster Termin stehen in der Übersicht.", requiredFeature: "crm", requiredRole: "admin" },
   { id: "contact-crm", route: contactCrmRoute, target: '[data-tour="contact-crm-actions"]', title: "CRM-Aktionen", text: "Erfasse Kommunikation und Termine oder bearbeite die Stammdaten.", requiredFeature: "crm", requiredRole: "admin" },
   { id: "contact-history", target: '[data-tour="contact-crm-history"]', title: "Kontaktverlauf", text: "Telefonate, E-Mails, Schriftverkehr und Notizen erscheinen chronologisch.", requiredFeature: "crm", requiredRole: "admin" },
   { id: "shop-tabs", route: "/Purchasing", target: '[data-tour="shop-tabs"]', title: "Der zentrale Einkauf", text: "Freigaben, interner Shop, Lieferantenkatalog, Bestellhistorie, Listen und Archiv sind hier zusammengeführt.", requiredFeature: "shop" },
@@ -328,9 +328,9 @@ export const GUIDED_TOURS = [
     requiredRole: "admin",
     match: pathname => /^\/Kontakte\/(?:info\/)?[^/]+$/.test(pathname) && pathname !== "/Kontakte/new",
     steps: [
-      { id: "actions", target: '[data-tour="contact-detail-actions"]', title: "Kundenaktionen", text: "Öffne CRM, bearbeite Stammdaten oder starte beziehungsweise importiere ein Projekt." },
-      { id: "data", target: '[data-tour="contact-detail-data"]', title: "Stammdaten", text: "Kontaktdaten, Adressen und verknüpfte Dokumente werden zusammen angezeigt." },
-      { id: "projects", target: '[data-tour="contact-detail-projects"]', title: "Kundenprojekte", text: "Alle dem Kunden zugeordneten Projekte sind von hier direkt erreichbar." }
+      { id: "actions", target: '[data-tour="contact-detail-actions"]', title: "Kundenaktionen", text: "Wechsle zwischen Kontaktübersicht, Kommunikation, Projekten und Belegen." },
+      { id: "data", target: '[data-tour="contact-detail-data"]', title: "Stammdaten", text: "Hier findest du Stammdaten, Adressen und eine Zusammenfassung der letzten und nächsten Vorgänge." },
+      { id: "projects", target: '[data-tour="contact-tab-projects"]', title: "Kundenprojekte", text: "Alle dem Kunden zugeordneten Projekte sind von hier direkt erreichbar." }
     ]
   },
   {
@@ -344,7 +344,7 @@ export const GUIDED_TOURS = [
       { id: "actions", target: '[data-tour="contact-crm-actions"]', title: "CRM-Aktionen", text: "Erfasse Kontakte, Notizen und Termine oder wechsle zur Stammdatenpflege." },
       { id: "history", target: '[data-tour="contact-crm-history"]', title: "Kontaktverlauf", text: "Telefonie, E-Mail, Schriftverkehr und manuelle Notizen erscheinen chronologisch." },
       { id: "appointments", target: '[data-tour="contact-crm-appointments"]', title: "Termine und Kalender", text: "Kundentermine und projektbezogene Kalendereinträge bleiben gemeinsam sichtbar." },
-      { id: "projects", target: '[data-tour="contact-crm-projects"]', title: "Projekte und Kundendaten", text: "CRM, Projekte, Kontaktdaten, Adressen und Dateien sind ohne Kontextwechsel erreichbar." }
+      { id: "documents", target: '[data-tour="contact-tab-documents"]', title: "Dokumente & Belege", text: "Hier findest du Kundendateien, verknüpfte Paperless-Dokumente und kaufmännische Belege." }
     ]
   },
   {

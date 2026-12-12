@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import OfflineStatusCenter from "../../src/shared/components/offline/OfflineStatusCenter.jsx";
-import { setCachedProjectFile } from "../../src/shared/cache/project-indexed-db.js";
+import { invalidateProjectFile, setCachedProjectFile } from "../../src/shared/cache/project-indexed-db.js";
 import { redownloadCachedS3Files } from "../../src/shared/cache/cache-refresh.js";
 import {
     beginNetworkRequest,
@@ -65,6 +65,19 @@ describe("OfflineStatusCenter", () => {
 
         expect(await screen.findByText("Merge project:000-first-conflict:cabinet.json")).toBeInTheDocument();
         expect(redownloadCachedS3Files).not.toHaveBeenCalled();
+    });
+
+    it("zeigt im synchronisierten Zustand nur den anklickbaren Punkt", async () => {
+        await invalidateProjectFile({ projectId: "000-first-conflict", file: "cabinet.json" });
+        await invalidateProjectFile({ projectId: "001-second-conflict", file: "list.json" });
+        render(<MemoryRouter><OfflineStatusCenter /></MemoryRouter>);
+
+        const button = screen.getByRole("button", { name: "Vorhandene Cache-Dateien neu herunterladen" });
+        expect(button).toHaveAccessibleDescription("Synchronisiert");
+        expect(button).not.toHaveTextContent("Synchronisiert");
+        expect(button.querySelector(".bg-green-400")).toBeInTheDocument();
+        fireEvent.click(button);
+        expect(redownloadCachedS3Files).toHaveBeenCalledOnce();
     });
 
     it("zeigt aktive Uploads und Downloads im Modal ohne signierte URL-Parameter", async () => {

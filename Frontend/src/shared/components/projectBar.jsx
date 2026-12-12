@@ -100,8 +100,8 @@ export default function ProjectBar({ selected = 0, projectId: providedProjectId,
                 const link = <Link key={index} ref={active ? activeRef : undefined} onClick={handleNavigation}
                   to={`/Projects/${path ? `${path}/` : ""}${projectId}`}
                   aria-current={active ? "page" : undefined} aria-label={label} title={label} data-tour={tour}
-                  className="ui-nav-link inline-flex size-11 shrink-0 items-center justify-center rounded-md">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="size-5" aria-hidden="true">{icon}</svg>
+                  className="ui-nav-link inline-flex size-13 shrink-0 items-center justify-center rounded-md">
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="size-6" aria-hidden="true">{icon}</svg>
                 </Link>;
                 return feature
                   ? <ProtectedElement key={index} requiredRole="user" requiredFeature={feature}>{link}</ProtectedElement>
