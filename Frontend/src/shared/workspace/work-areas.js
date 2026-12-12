@@ -5,20 +5,20 @@ const managementAccess = { role: "admin", feature: "business-management" };
 
 export const WORK_AREAS = [
   {
-    id: "preparation", label: "Arbeitsvorbereitung", icon: "preparation", to: "/Arbeitsvorbereitung",
-    items: [
-      { id: "projects", label: "Projekte", icon: "projects", to: "/Projects?bereich=av", ...projectAccess },
-      { id: "storage", label: "Lager", icon: "storage", to: "/Storage", ...projectAccess },
-      { id: "purchasing", label: "Einkauf", icon: "purchasing", to: "/Purchasing", feature: "shop" }
-    ]
-  },
-  {
     id: "office", label: "Büro", icon: "office", to: "/Buero",
     items: [
       { id: "management", label: "Management", icon: "management", to: "/Management", ...managementAccess },
       { id: "delegation", label: "Aufgaben & Zuweisungen", icon: "assignments", to: "/Buero/Auftraege", role: "admin" },
       { id: "documents", label: "Dokumente", icon: "documents", to: "/Documents", aliases: ["/Belege"], ...managementAccess },
       { id: "contacts", label: "Kontakte", icon: "contacts", to: "/Kontakte", aliases: ["/Kommissionen"], role: "admin", feature: "crm" }
+    ]
+  },
+  {
+    id: "preparation", label: "Arbeitsvorbereitung", icon: "preparation", to: "/Arbeitsvorbereitung",
+    items: [
+      { id: "projects", label: "Projekte", icon: "projects", to: "/Projects?bereich=av", ...projectAccess },
+      { id: "storage", label: "Lager", icon: "storage", to: "/Storage", ...projectAccess },
+      { id: "purchasing", label: "Einkauf", icon: "purchasing", to: "/Purchasing", feature: "shop" }
     ]
   },
   {
@@ -65,6 +65,6 @@ export function resolveWorkArea(areas, route, previous) {
   const candidates = areas.filter(area => area.items.some(item => matchesSidebarItem(route, item)));
   const preferred = projectContext === "fertigung" ? "production" : projectContext === "av" ? "preparation" : previous;
   return candidates.find(area => area.id === preferred)?.id ?? candidates[0]?.id ??
-    areas.find(area => area.id === previous)?.id ?? areas[0]?.id;
+    areas.find(area => area.id === previous)?.id ?? areas.find(area => area.id === "preparation")?.id ?? areas[0]?.id;
 }
 

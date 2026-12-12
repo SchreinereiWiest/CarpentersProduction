@@ -46,14 +46,17 @@ export default function PreparationHome() {
         {result?.error && <p role="alert" className="ui-alert">{result.error}</p>}
         {result?.projects && !recent.length && <EmptyState>Keine aktuellen Projekte vorhanden.</EmptyState>}
         {recent.length > 0 && <ul className="divide-y divide-gray-700">
-          {recent.map(project => <li key={project.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div className="min-w-0">
-              <Link className="ui-link font-medium" to={`/Projects/${project.id}`}>{project.title}</Link>
-              <p className="text-sm text-gray-400">
-                {[project.projectNumber, projectCustomerName(project.customer), project.updatedAt && formatGermanDate(project.updatedAt)].filter(Boolean).join(" · ")}
-              </p>
-            </div>
-            <StatusIndicator>{projectWorkflowStage(project, stages)?.label ?? "Ohne Arbeitsphase"}</StatusIndicator>
+          {recent.map(project => <li key={project.id}>
+            <Link to={`/Projects/${project.id}`} aria-label={project.title}
+              className="group flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-3 hover:bg-[var(--theme-surface-muted)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ui-accent)]">
+              <div className="min-w-0 break-words">
+                <span className="ui-accent-text font-medium group-hover:underline">{project.title}</span>
+                <p className="text-sm text-gray-400">
+                  {[project.projectNumber, projectCustomerName(project.customer), project.updatedAt && formatGermanDate(project.updatedAt)].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+              <StatusIndicator>{projectWorkflowStage(project, stages)?.label ?? "Ohne Arbeitsphase"}</StatusIndicator>
+            </Link>
           </li>)}
         </ul>}
       </section>}

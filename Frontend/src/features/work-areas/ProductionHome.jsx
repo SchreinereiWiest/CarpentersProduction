@@ -85,15 +85,16 @@ export default function ProductionHome() {
         {result?.error && <p role="alert" className="ui-alert">{result.error}</p>}
         {result?.projects && !projects.length && <EmptyState>Keine aktiven Projekte oder Projekte in Fertigungsphasen vorhanden.</EmptyState>}
         {projects.length > 0 && <ul className="divide-y divide-gray-700">
-          {projects.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div className="min-w-0">
-              <Link to={`/Projects/${item.id}`} className="ui-link font-medium">{item.title}</Link>
+          {projects.map(item => <li key={item.id} className="relative flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-3 has-[a:hover]:bg-[var(--theme-surface-muted)]">
+            <div className="min-w-0 break-words">
+              <Link to={`/Projects/${item.id}`}
+                className="ui-accent-text font-medium hover:underline after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--ui-accent)]">{item.title}</Link>
               <p className="text-sm text-gray-400">
                 {[item.projectNumber, projectCustomerName(item.customer), item.installationDate && `Montage ${formatGermanDate(item.installationDate)}`].filter(Boolean).join(" · ")}
               </p>
               <p className="text-xs text-gray-400">{projectWorkflowStage(item, stages)?.label ?? "Ohne Arbeitsphase"} · {projectStateLabels[item.status] ?? item.status}</p>
             </div>
-            <button type="button" className="ui-button" aria-pressed={projectId === item.id}
+            <button type="button" className="ui-button relative z-10" aria-pressed={projectId === item.id}
               onClick={() => choose("projekt", item.id)}>Werkzeuge<span className="sr-only"> für {item.title}</span></button>
           </li>)}
         </ul>}

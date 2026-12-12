@@ -15,8 +15,8 @@ Einstellungen
 Nachher
 Sidebar
   Home
-  Arbeitsvorbereitung → Projekte · Lager · Einkauf
   Büro               → Management · Aufgaben & Zuweisungen · Dokumente · Kontakte
+  Arbeitsvorbereitung → Projekte · Lager · Einkauf
   Fertigung          → Projekte
   Kalender · Mitarbeiter · Meine Aufträge
   Einstellungen · Benutzer · Einklappen · Vollbild

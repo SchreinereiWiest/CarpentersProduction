@@ -30,6 +30,14 @@ describe("Arbeitsbereichs-Sidebar", () => {
     mocks.user = { id: "ada", role: "admin", features: ["work-preparation", "business-management", "crm", "shop"] };
   });
 
+  it("zeigt Büro vor Arbeitsvorbereitung und Fertigung", () => {
+    open("/");
+    const nav = within(screen.getByRole("navigation", { name: "Sidebar" }));
+    const areas = nav.getAllByRole("link").filter(item => item.hasAttribute("aria-expanded"));
+    expect(areas).toEqual([link("Büro"), link("Arbeitsvorbereitung"), link("Fertigung")]);
+    expect(link("Arbeitsvorbereitung")).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("öffnet nur einen Bereich und lässt ihn auf globalen Seiten aufgeklappt", () => {
     open("/Storage");
     expect(link("Arbeitsvorbereitung")).toHaveAttribute("aria-expanded", "true");
