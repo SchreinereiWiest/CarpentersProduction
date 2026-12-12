@@ -1,3 +1,6 @@
+import { ConfirmDialog } from "../../../shared/components/ui/WorkspaceDialog.jsx";
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { normalizePersonalCache } from "@Engine/preferences/client.mjs";
@@ -41,9 +44,12 @@ export default function CacheSettingsPanel() {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [clearing, setClearing] = useState(false);
+    const [confirmClear, setConfirmClear] = useState(false);
     const [downloading, setDownloading] = useState(false);
     const [progress, setProgress] = useState(null);
     const [message, setMessage] = useState(null);
+
+    const { dirty, saved, markSaved } = useSettingsDraft([config], { pending: saving });
 
     const refreshSummary = async () => setSummary(await getOfflineStorageSummary());
 
@@ -61,14 +67,16 @@ export default function CacheSettingsPanel() {
             getOfflineStorageSummary()
         ]).then(([settingsResult, projectsResult, summaryResult]) => {
             if (settingsResult.status === "fulfilled" && settingsResult.value) {
-                setConfig(previous => ({
-                    ...previous,
+                const loaded = {
+                    ...DEFAULT_CONFIG,
                     ...settingsResult.value,
                     schemaVersion: 3,
                     cacheRetentionDays: normalizeCacheRetentionDays(
                         settingsResult.value.cacheRetentionDays
                     )
-                }));
+                };
+                setConfig(loaded);
+                markSaved([loaded]);
                 void setCacheRetentionDays(settingsResult.value.cacheRetentionDays);
             }
             if (projectsResult.status === "fulfilled") {
@@ -110,7 +118,9 @@ export default function CacheSettingsPanel() {
             } else {
                 await axios.put("/api/user/me/preferences", { cache: data });
             }
-            setConfig(previous => ({ ...previous, cacheRetentionDays: data.cacheRetentionDays }));
+            const updated = { ...config, cacheRetentionDays: data.cacheRetentionDays };
+            setConfig(current => current === config ? updated : current);
+            markSaved([updated]);
             const cleanup = await runCacheCleanup({
                 force: true,
                 retentionDays: data.cacheRetentionDays
@@ -173,6 +183,7 @@ export default function CacheSettingsPanel() {
             setMessage({ type: "error", text: "Die lokalen Daten konnten nicht gelöscht werden." });
         } finally {
             setClearing(false);
+            setConfirmClear(false);
         }
     };
 
@@ -187,6 +198,12 @@ export default function CacheSettingsPanel() {
                     <h1 className="text-xl font-semibold">Lokaler Speicher</h1>
                     <p className="mt-1 text-sm text-gray-500">Projekte und Anwendungsdaten lokal auf diesem Gerät verwalten.</p>
                 </header>
+
+                <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => { setConfig(saved[0]); setMessage(null); }} />
+                {confirmClear && <ConfirmDialog title="Offline-Daten löschen?" confirmLabel="Löschen" busy={clearing}
+                    onCancel={() => setConfirmClear(false)} onConfirm={handleClear}>
+                    Lokale Projekte, zwischengespeicherte Daten und ausstehende Änderungen auf diesem Gerät werden gelöscht.
+                </ConfirmDialog>}
 
                 {message && (
                     <div className={`rounded-lg border px-4 py-3 text-sm ${message.type === "success" ? "border-green-800 bg-green-950/40 text-green-300" : "border-red-800 bg-red-950/40 text-red-300"}`}>
@@ -276,7 +293,7 @@ export default function CacheSettingsPanel() {
                     <h2 className="text-sm font-semibold text-red-400">Lokale Daten verwalten</h2>
                     <p className="mt-2 text-xs text-gray-400">Löscht heruntergeladene Projekte und API-Datensätze. Globale Einstellungen bleiben erhalten.</p>
                     <div className="mt-4 flex justify-end">
-                        <button type="button" onClick={handleClear} disabled={clearing} className="rounded border border-red-800 px-4 py-2 text-sm text-red-400 hover:bg-red-950 disabled:opacity-50">
+                        <button type="button" onClick={() => setConfirmClear(true)} disabled={clearing} className="rounded border border-red-800 px-4 py-2 text-sm text-red-400 hover:bg-red-950 disabled:opacity-50">
                             {clearing ? "Wird gelöscht …" : "Offline-Daten löschen"}
                         </button>
                     </div>

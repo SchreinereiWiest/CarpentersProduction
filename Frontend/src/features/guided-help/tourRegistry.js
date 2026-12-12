@@ -20,7 +20,7 @@ const contactCrmRoute = () => {
 
 const systemSteps = [
   { id: "navigation", route: "/", target: '[data-tour="global-sidebar"]', placement: "right", title: "Die zentrale Navigation", text: "Von hier erreichst du alle freigeschalteten Arbeitsbereiche. Die Navigation bleibt in jeder Ansicht an derselben Stelle." },
-  { id: "management-nav", route: "/Management", target: '[data-tour="management-nav"]', title: "Management steuern", text: "Wechsle zwischen Auslastung, Projektboard, Zeitplanung, Jahreszielen und Stundensätzen.", requiredFeature: "business-management", requiredRole: "admin" },
+  { id: "management-nav", route: "/Management", target: '[data-tour="management-nav"]', title: "Management steuern", text: "Wechsle zwischen Büroarbeiten, Projektplanung, Jahreszielen, Stundensätzen und Personalauslastung.", requiredFeature: "business-management", requiredRole: "admin" },
   { id: "management-work", route: "/Management", target: '[data-tour="management-assignment"]', title: "Aufträge und Personal verbinden", text: "Ordne Projekte Mitarbeitenden zu und übergib geplante Zeiträume direkt an den Kalender.", requiredFeature: "business-management", requiredRole: "admin" },
   { id: "management-board", route: "/Management/Board", target: '[data-tour="management-board"]', title: "Projektstatus organisieren", text: "Das Board bildet deinen betrieblichen Ablauf ab. Projekte können per Drag-and-drop oder mit den Pfeilen verschoben werden.", requiredFeature: "business-management", requiredRole: "admin" },
   { id: "management-timeline", route: "/Management/Timeline", target: '[data-tour="management-timeline"]', title: "Projektzeiträume planen", text: "Plane Arbeitsschritte als Zeitbalken und übertrage bestätigte Projektzeiträume in den Kalender.", requiredFeature: "business-management", requiredRole: "admin" },
@@ -407,6 +407,11 @@ export function tourById(id) {
 }
 
 const routeDescriptions = [
+  [/^\/Arbeitsvorbereitung\/?$/i, "Arbeitsvorbereitung", "Planungsprojekte, Lager und Einkauf."],
+  [/^\/Buero\/Auftraege\/?$/i, "Aufgaben & Zuweisungen", "Gemeinsame Aufträge filtern, bearbeiten und zuweisen."],
+  [/^\/Buero\/?$/i, "Büro", "Teamaufträge, Belege und Büroarbeiten im Überblick."],
+  [/^\/Fertigung\/?$/i, "Fertigung", "Aktuelle Projekte mit Prüfstand und direkten Fertigungswerkzeugen."],
+  [/^\/Aufgaben\/?$/i, "Meine Aufträge", "Die persönliche Auftragsliste aus allen Arbeitsbereichen."],
   [/^\/$/, "Startseite", "Persönlicher Überblick mit aktuellen Aufgaben, Projekten und Schnellzugriffen."],
   [/^\/Management$/, "Management · Auslastung", "Zuweisungen, Mitarbeitende und betriebliche Kennzahlen im Überblick."],
   [/^\/Management\/Board$/, "Management · Projektboard", "Projekte entlang des betrieblichen Arbeitsablaufs organisieren."],

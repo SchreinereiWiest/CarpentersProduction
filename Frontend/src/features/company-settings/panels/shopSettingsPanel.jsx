@@ -1,3 +1,7 @@
+import { Link } from "react-router";
+import { settingsPath } from "../settingsRegistry.js";
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useState } from "react";
 import {
     loadProcurementCatalog,
@@ -25,13 +29,19 @@ const PROCUREMENT_TYPES = [
     { value: "av-firefox-extension", label: "AV Product Fetch (Firefox)" }
 ];
 
-export default function ShopSettingsPanel() {
+export default function ShopSettingsPanel({ section } = {}) {
     const [config, setConfig] = useState(() => normalizeShopSettings(null));
     const [articles, setArticles] = useState([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState(null);
     const [datanormFiles, setDatanormFiles] = useState({});
+
+    const showMaster = section !== "imports";
+    const showImports = section !== "master";
+    const { dirty, saved, markSaved } = useSettingsDraft([config], {
+        pending: saving, extraDirty: Object.values(datanormFiles).some(files => files.length > 0)
+    });
 
     useEffect(() => {
         let active = true;
@@ -41,7 +51,9 @@ export default function ShopSettingsPanel() {
             loadProcurementCatalog()
         ]).then(([settings, catalog]) => {
             if (!active) return;
-            setConfig(normalizeShopSettings(settings));
+            const loaded = normalizeShopSettings(settings);
+            setConfig(loaded);
+            markSaved([loaded]);
             setArticles(normalizeCatalog(catalog).articles);
         }).catch(error => {
             console.error("Shop-Einstellungen konnten nicht geladen werden", error);
@@ -179,6 +191,7 @@ export default function ShopSettingsPanel() {
             }
             const refreshed = normalizeShopSettings(await loadShopSettings());
             setConfig(refreshed);
+            markSaved([refreshed]);
             setDatanormFiles({});
             setMessage({
                 type: "success",
@@ -203,7 +216,7 @@ export default function ShopSettingsPanel() {
             <div className="max-w-5xl space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <h1 className="text-xl font-semibold">Shop</h1>
+                        <h1 className="text-xl font-semibold">{showMaster ? "Einkaufsstammdaten" : "Shop-Importe & Anbindungen"}</h1>
                         <p className="mt-1 max-w-2xl text-sm text-gray-500">
                             Einkaufsvorgaben und Lieferanten verwalten sowie Legrabox-Ausführungen mit Artikeln aus dem internen Shop verknüpfen.
                         </p>
@@ -230,6 +243,12 @@ export default function ShopSettingsPanel() {
                     </div>
                 )}
 
+                <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => {
+                    setConfig(saved[0]); setDatanormFiles({}); setMessage(null);
+                }} />
+                {section && <Link className="ui-link text-sm" to={settingsPath(showMaster ? "shop-imports" : "shop")}>
+                    {showMaster ? "Shop-Anbindungen öffnen" : "Lieferantenstammdaten öffnen"}
+                </Link>}
                 <section className="overflow-hidden rounded-xl border border-gray-700 bg-gray-800">
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-700 px-5 py-4">
                         <div>
@@ -238,9 +257,9 @@ export default function ShopSettingsPanel() {
                                 Diese Lieferanten stehen bei Shop-Artikeln sowie Platten- und Kantenmaterial zur Auswahl. Die interne ID bleibt für spätere E-Procurement-Anbindungen stabil.
                             </p>
                         </div>
-                        <button type="button" onClick={addSupplier} className="rounded-lg border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">
+                        {showMaster && <button type="button" onClick={addSupplier} className="rounded-lg border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">
                             + Lieferant
-                        </button>
+                        </button>}
                     </div>
 
                     {config.suppliers.length === 0 ? (
@@ -253,6 +272,7 @@ export default function ShopSettingsPanel() {
                                         <label>
                                         <span className="mb-1.5 block text-xs uppercase tracking-wide text-gray-500">Name</span>
                                         <input
+                                            readOnly={!showMaster}
                                             value={supplier.name}
                                             onChange={event => updateSupplier(supplier.id, "name", event.target.value)}
                                             placeholder="z. B. Häfele"
@@ -262,13 +282,14 @@ export default function ShopSettingsPanel() {
                                         <label>
                                         <span className="mb-1.5 block text-xs uppercase tracking-wide text-gray-500">Interne Lieferantenkennung</span>
                                         <input
+                                            readOnly={!showMaster}
                                             value={supplier.externalId}
                                             onChange={event => updateSupplier(supplier.id, "externalId", event.target.value)}
                                             placeholder="Optional, keine Zugangsdaten"
                                             className="w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-blue-500"
                                         />
                                         </label>
-                                        <label>
+                                        {showImports && <label>
                                         <span className="mb-1.5 block text-xs uppercase tracking-wide text-gray-500">Shop-Fetch-Plugin</span>
                                         <select
                                             value={supplier.procurementType || ""}
@@ -277,8 +298,8 @@ export default function ShopSettingsPanel() {
                                         >
                                             {PROCUREMENT_TYPES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                                         </select>
-                                        </label>
-                                        <button
+                                        </label>}
+                                        {showMaster && <button
                                         type="button"
                                         onClick={() => removeSupplier(supplier.id)}
                                         className="self-end rounded-lg p-2.5 text-gray-500 hover:bg-gray-700 hover:text-red-400"
@@ -286,10 +307,10 @@ export default function ShopSettingsPanel() {
                                         title="Lieferant entfernen"
                                         >
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className="size-5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M6 7h12m-9 0V5h6v2m-7 0 1 13h6l1-13" /></svg>
-                                        </button>
+                                        </button>}
                                     </div>
 
-                                    {supplier.procurementType === "datanorm" && (
+                                    {showImports && supplier.procurementType === "datanorm" && (
                                         <div className="rounded-lg border border-gray-700 bg-gray-900/60 p-4">
                                             <div className="flex flex-wrap items-start justify-between gap-3">
                                                 <div>
@@ -312,7 +333,7 @@ export default function ShopSettingsPanel() {
                                         </div>
                                     )}
 
-                                    {supplier.procurementType === "av-firefox-extension" && (
+                                    {showImports && supplier.procurementType === "av-firefox-extension" && (
                                         <div className="rounded-lg border border-gray-700 bg-gray-900/60 p-4">
                                             <p className="text-sm font-semibold text-gray-200">AV Product Fetch</p>
                                             <p className="mt-1 max-w-3xl text-xs leading-5 text-gray-500">Die Erweiterung aus <code>Plugins/av-firefox-extension</code> öffnet diesen Händler im normalen Firefox-Profil. Login, Cookies und Sicherheitsprüfungen bleiben im Browser und werden nie an CarpentersProduction übertragen.</p>
@@ -335,6 +356,7 @@ export default function ShopSettingsPanel() {
                     )}
                 </section>
 
+                {showMaster && <>
                 <section className="overflow-hidden rounded-xl border border-gray-700 bg-gray-800">
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-700 px-5 py-4">
                         <div>
@@ -421,6 +443,7 @@ export default function ShopSettingsPanel() {
                         </table>
                     </div>
                 </section>
+                </>}
             </div>
         </div>
     );

@@ -301,8 +301,7 @@ textarea {
 }
 
 .app-sidebar :is(a, button),
-.project-bar a,
-.settings-bar button {
+.project-bar a {
     border: 1px solid transparent;
 }
 
@@ -316,16 +315,14 @@ textarea {
 .app-sidebar .text-gray-400 { color: #aab4ae; }
 .app-sidebar .hover\:bg-gray-700:hover { background: var(--theme-navigation-hover); }
 
-.project-bar,
-.settings-bar {
+.project-bar {
     border-bottom: 1px solid var(--theme-border);
     background: color-mix(in srgb, var(--theme-surface) 92%, transparent);
     box-shadow: 0 8px 26px var(--theme-shadow-soft);
     backdrop-filter: blur(18px) saturate(120%);
 }
 
-.project-bar .bg-gray-900,
-.settings-bar .bg-gray-900 {
+.project-bar .bg-gray-900 {
     border-color: color-mix(in srgb, var(--theme-accent) 35%, var(--theme-border));
     background: var(--theme-accent-soft);
     color: var(--theme-accent-hover);
@@ -412,7 +409,7 @@ textarea {
 :root[data-theme="light"] .app-sidebar .text-white { color: var(--theme-navigation-text); }
 :root[data-theme="light"] .app-sidebar .bg-gray-900 { color: #111214; }
 :root[data-theme="light"] .app-sidebar .text-gray-400 { color: #aab4ae; }
-:root[data-theme="light"] :is(.project-bar, .settings-bar) .bg-gray-900 { color: var(--theme-accent-strong); }
+:root[data-theme="light"] .project-bar .bg-gray-900 { color: var(--theme-accent-strong); }
 
 /* Login: dieselbe visuelle Sprache schon vor dem Laden der App-Shell. */
 .auth-page {

@@ -36,7 +36,7 @@ const tourUrl = (route, mode) => {
 };
 
 function HelpMenu({ tours, onClose, onStart }) {
-  return <div className="fixed bottom-20 right-4 z-[10002] w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-600 bg-slate-900 text-white shadow-2xl" role="dialog" aria-modal="false" aria-labelledby="guided-help-menu-title">
+  return <div className="fixed bottom-[calc(var(--mobile-navigation-height,0px)+5rem)] right-4 z-[10002] w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-600 bg-slate-900 text-white shadow-2xl sm:bottom-20" role="dialog" aria-modal="false" aria-labelledby="guided-help-menu-title">
     <div className="flex items-start justify-between gap-4 border-b border-slate-700 p-4">
       <div><h2 id="guided-help-menu-title" className="font-semibold">Hilfe für diese Ansicht</h2><p className="mt-1 text-xs text-slate-400">Funktionen direkt an der richtigen Stelle erklären. Mit F1 startest du sofort die aktuelle Ansicht.</p></div>
       <button type="button" onClick={onClose} aria-label="Hilfemenü schließen" className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white">✕</button>
@@ -435,7 +435,7 @@ export default function GuidedHelpProvider({ children }) {
   return <GuidedHelpContext.Provider value={value}>
     {children}
     {!hiddenRoute && !active && <>
-      <button type="button" onClick={() => setMenuOpen(open => !open)} aria-expanded={menuOpen} aria-haspopup="dialog" className="fixed bottom-4 right-4 z-[10001] grid size-8 place-items-center rounded-full border border-blue-400/40 bg-blue-600/80 text-lg font-bold text-white opacity-40 shadow-lg shadow-slate-950/40 backdrop-blur-sm transition hover:bg-blue-500/90 hover:opacity-100" title="Hilfe für diese Ansicht (F1)">?</button>
+      <button type="button" onClick={() => setMenuOpen(open => !open)} aria-expanded={menuOpen} aria-haspopup="dialog" className="fixed bottom-[calc(var(--mobile-navigation-height,0px)+1rem)] right-4 z-[10001] grid size-8 place-items-center rounded-full border border-blue-400/40 bg-blue-600/80 text-lg font-bold text-white opacity-40 shadow-lg shadow-slate-950/40 backdrop-blur-sm transition hover:bg-blue-500/90 hover:opacity-100 sm:bottom-4" title="Hilfe für diese Ansicht (F1)">?</button>
       {menuOpen && <HelpMenu tours={contextualTours} onClose={() => setMenuOpen(false)} onStart={tourId => startTour(tourId)} />}
     </>}
     {pausedTour && <button type="button" onClick={resumePausedTour} className="fixed bottom-20 right-4 z-[10003] rounded-full border border-amber-500/70 bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xl hover:bg-amber-600">↩ Rundgang fortsetzen</button>}

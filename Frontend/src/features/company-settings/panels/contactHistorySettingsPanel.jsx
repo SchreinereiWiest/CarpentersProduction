@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useState } from "react";
 import axios from "axios";
 
@@ -41,7 +43,11 @@ const Message = ({ value }) => value ? (
     </div>
 ) : null;
 
-export default function ContactHistorySettingsPanel() {
+const mailFields = ["enabled", "host", "port", "username", "accountEmail", "initialSyncDays", "syncIntervalMinutes"];
+const phoneFields = ["enabled", "defaultCountryCode"];
+const selectValues = (record, fields) => fields.map(field => record[field]);
+
+export default function ContactHistorySettingsPanel({ section } = {}) {
     const [settings, setSettings] = useState(emptySettings);
     const [password, setPassword] = useState("");
     const [loading, setLoading] = useState(true);
@@ -52,21 +58,37 @@ export default function ContactHistorySettingsPanel() {
     const [freePbxBusy, setFreePbxBusy] = useState(false);
     const [freePbxMessage, setFreePbxMessage] = useState(null);
 
+    const { dirty, saved, markSaved } = useSettingsDraft(
+        [...selectValues(settings, mailFields), ...selectValues(freePbx, phoneFields)],
+        { pending: busy || freePbxBusy, extraDirty: Boolean(password) }
+    );
+
+    const applyMailResponse = data => {
+        const updated = { ...emptySettings, ...data };
+        setSettings(updated);
+        markSaved(previous => [...selectValues(updated, mailFields), ...previous.slice(mailFields.length)]);
+    };
+
     useEffect(() => {
         let active = true;
         Promise.all([
-            axios.get("/api/contact-history/settings"),
-            axios.get("/api/contact-history/freepbx/settings")
+            section === "telephony" ? null : axios.get("/api/contact-history/settings"),
+            section === "mail" ? null : axios.get("/api/contact-history/freepbx/settings")
         ])
             .then(([emailResponse, freePbxResponse]) => {
                 if (!active) return;
-                setSettings({ ...emptySettings, ...emailResponse.data });
-                setFreePbx({ ...emptyFreePbxSettings, ...freePbxResponse.data });
+                if (emailResponse) applyMailResponse(emailResponse.data);
+                if (freePbxResponse) applyFreePbxResponse(freePbxResponse.data);
             })
-            .catch(error => active && setMessage({ type: "error", text: error.response?.data?.message || "Die Kontaktverlauf-Einstellungen konnten nicht geladen werden." }))
+            .catch(error => {
+                if (!active) return;
+                const text = error.response?.data?.message || "Die Kontaktverlauf-Einstellungen konnten nicht geladen werden.";
+                setMessage({ type: "error", text });
+                setFreePbxMessage({ type: "error", text });
+            })
             .finally(() => active && setLoading(false));
         return () => { active = false; };
-    }, []);
+    }, [section]);
 
     const update = (key, value) => setSettings(previous => ({ ...previous, [key]: value }));
 
@@ -84,7 +106,7 @@ export default function ContactHistorySettingsPanel() {
                 syncIntervalMinutes: Number(settings.syncIntervalMinutes),
                 password: password.trim() || undefined
             });
-            setSettings({ ...emptySettings, ...data });
+            applyMailResponse(data);
             setPassword("");
             setMessage({ type: "success", text: "Kontaktverlauf-Einstellungen gespeichert. Bitte die Verbindung anschließend testen." });
         } catch (error) {
@@ -126,7 +148,7 @@ export default function ContactHistorySettingsPanel() {
         setBusy(true);
         try {
             const { data } = await axios.delete("/api/contact-history/settings/password");
-            setSettings({ ...emptySettings, ...data });
+            applyMailResponse(data);
             setPassword("");
             setMessage({ type: "success", text: "Das App-Passwort wurde entfernt und der automatische Abruf deaktiviert." });
         } catch (error) {
@@ -139,7 +161,9 @@ export default function ContactHistorySettingsPanel() {
     const updateFreePbx = (key, value) => setFreePbx(previous => ({ ...previous, [key]: value }));
 
     const applyFreePbxResponse = data => {
-        setFreePbx({ ...emptyFreePbxSettings, ...data, webhookSecret: undefined });
+        const updated = { ...emptyFreePbxSettings, ...data, webhookSecret: undefined };
+        setFreePbx(updated);
+        markSaved(previous => [...previous.slice(0, mailFields.length), ...selectValues(updated, phoneFields)]);
         if (data.webhookSecret) setFreePbxSecret(data.webhookSecret);
     };
 
@@ -211,9 +235,14 @@ export default function ContactHistorySettingsPanel() {
     return (
         <div className="responsive-settings-panel h-full overflow-y-auto p-6">
             <div className="max-w-5xl space-y-6">
+                <SettingsDraftStatus dirty={dirty} saving={busy || freePbxBusy} onDiscard={() => {
+                    setSettings(current => ({ ...current, ...Object.fromEntries(mailFields.map((field, index) => [field, saved[index]])) }));
+                    setFreePbx(current => ({ ...current, ...Object.fromEntries(phoneFields.map((field, index) => [field, saved[mailFields.length + index]])) }));
+                    setPassword(""); setMessage(null); setFreePbxMessage(null);
+                }} />
+                {section !== "telephony" && <>
                 <header className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <div className="text-xs font-semibold uppercase tracking-wider text-blue-400">Advanced · Kontaktverlauf</div>
                         <h1 className="mt-1 text-xl font-semibold">Automatischer E-Mail-Kontaktverlauf</h1>
                         <p className="mt-1 max-w-3xl text-sm text-gray-500">Posteingang und Gesendet-Ordner werden lesend geprüft. Absender und Empfänger werden mit bekannten Kunden-E-Mail-Adressen abgeglichen und als vollständiger Gesprächsverlauf im CRM dokumentiert.</p>
                     </div>
@@ -264,6 +293,9 @@ export default function ContactHistorySettingsPanel() {
                     </div>
                 </section>
 
+                </>}
+
+                {section !== "mail" && <>
                 <div className="border-t border-gray-700 pt-7">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
@@ -335,6 +367,7 @@ export default function ContactHistorySettingsPanel() {
                         {freePbx.secretConfigured && <button type="button" disabled={freePbxBusy} onClick={disconnectFreePbx} className="rounded-lg border border-red-900 px-4 py-2 text-sm text-red-300 hover:bg-red-950/60 disabled:opacity-50">FreePBX trennen</button>}
                     </div>
                 </section>
+                </>}
             </div>
         </div>
     );

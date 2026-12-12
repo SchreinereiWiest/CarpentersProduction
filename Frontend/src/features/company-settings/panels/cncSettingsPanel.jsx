@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import {
     useState,
     useEffect
@@ -73,9 +75,10 @@ const createLegacyPostprocessorInstance = () => {
     } : null;
 };
 
-export default function CncSettingsPanel() {
+export default function CncSettingsPanel({ section } = {}) {
 
-    const [activeTab, setActiveTab] = useState("machining");
+    const [localTab, setActiveTab] = useState("machining");
+    const activeTab = section ?? localTab;
 
     const [
         config,
@@ -109,6 +112,10 @@ export default function CncSettingsPanel() {
     const [activePostprocessorId, setActivePostprocessorId] = useState("builtin-legacy-viewer");
     const [selectedPluginId, setSelectedPluginId] = useState(AVAILABLE_POSTPROCESSORS[0]?.id ?? "");
     const [eticket, setEticket] = useState(() => normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS));
+
+    const [saveMessage, setSaveMessage] = useState(null);
+    const [loadingSettings, setLoadingSettings] = useState(true);
+    const { dirty, saved, markSaved } = useSettingsDraft([config, postprocessors, activePostprocessorId, eticket], { pending: saving });
 
     const activePostprocessor = postprocessors.find(item => item.id === activePostprocessorId) ?? postprocessors[0] ?? null;
     const activePostprocessorDescriptor = AVAILABLE_POSTPROCESSORS.find(item => item.id === activePostprocessor?.pluginId) ?? null;
@@ -228,7 +235,9 @@ export default function CncSettingsPanel() {
     const saveSettings =
         async () => {
 
+            if (saving || loadingSettings) return false;
             setSaving(true);
+            setSaveMessage(null);
 
 
             try {
@@ -248,12 +257,6 @@ export default function CncSettingsPanel() {
                 };
 
 
-                console.log(
-                    "CNC Settings:",
-                    data
-                );
-
-
                 await uploadGlobalFile({
                                 
                     file: "settings-cnc.json",
@@ -263,6 +266,8 @@ export default function CncSettingsPanel() {
                     uploadFunction: {upload: uploadJSONFile, path:"/api/settings/cnc"}
                 });
 
+                markSaved([config, postprocessors, activePostprocessorId, eticket]);
+                setSaveMessage({ text: "CNC-Einstellungen gespeichert." });
                 setSaving(false);
                 return true;
 
@@ -277,6 +282,7 @@ export default function CncSettingsPanel() {
                     "Response:",
                     error.response?.data
                 );
+                setSaveMessage({ error: true, text: "CNC-Einstellungen konnten nicht gespeichert werden." });
                 setSaving(false);
                 return false;
             }
@@ -356,12 +362,12 @@ export default function CncSettingsPanel() {
                                 })
                                 : [createLegacyPostprocessorInstance()].filter(Boolean);
                             setPostprocessors(savedPostprocessors);
-                            setActivePostprocessorId(
-                                savedPostprocessors.some(item => item.id === data.activePostprocessorId)
-                                    ? data.activePostprocessorId
-                                    : savedPostprocessors[0]?.id ?? null
-                            );
-                            setEticket(normalizeEticketSettings(data.eticket));
+                            const savedActiveId = savedPostprocessors.some(item => item.id === data.activePostprocessorId)
+                                ? data.activePostprocessorId : savedPostprocessors[0]?.id ?? null;
+                            const savedEticket = normalizeEticketSettings(data.eticket);
+                            setActivePostprocessorId(savedActiveId);
+                            setEticket(savedEticket);
+                            markSaved([mergedConfig, savedPostprocessors, savedActiveId, savedEticket]);
         
                             return;
                
@@ -374,6 +380,9 @@ export default function CncSettingsPanel() {
                             error
                         );
             
+                        setSaveMessage({ error: true, text: "CNC-Einstellungen konnten nicht geladen werden." });
+                    } finally {
+                        setLoadingSettings(false);
                     }
             
                 };
@@ -516,7 +525,7 @@ export default function CncSettingsPanel() {
                             saveSettings
                         }
                         disabled={
-                            saving
+                            saving || loadingSettings
                         }
                         className="
                             rounded
@@ -539,7 +548,15 @@ export default function CncSettingsPanel() {
 
             </div>
 
-            <nav aria-label="CNC-Einstellungsbereiche" className="shrink-0 border-b border-gray-700 bg-gray-900">
+            <div className="shrink-0 px-4">
+                <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => {
+                    setConfig(saved[0]); setPostprocessors(saved[1]); setActivePostprocessorId(saved[2]); setEticket(saved[3]); setSaveMessage(null);
+                }} />
+                {loadingSettings && <p role="status" className="text-sm text-gray-400">CNC-Einstellungen werden geladen …</p>}
+                {saveMessage && <p role={saveMessage.error ? "alert" : "status"} className="text-sm">{saveMessage.text}</p>}
+            </div>
+
+            {!section && <nav aria-label="CNC-Einstellungsbereiche" className="shrink-0 border-b border-gray-700 bg-gray-900">
                 <div className="flex h-12 items-end gap-1 overflow-x-auto px-4">
                     {[["machining", "Bearbeitungsparameter"], ["postprocessors", "Postprozessor"], ["eticket", "Etiketten"]].map(([id, label]) => (
                         <button
@@ -556,7 +573,7 @@ export default function CncSettingsPanel() {
                         </button>
                     ))}
                 </div>
-            </nav>
+            </nav>}
 
 
             {/* =================================================

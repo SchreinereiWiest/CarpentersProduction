@@ -2,10 +2,10 @@ import { EmptyState, PageHeader, StatusIndicator } from "../../shared/components
 import { projectStateLabels, projectWorkflowStage } from "./project-workflow.js";
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import SideBar from '../../shared/components/sideBar.jsx'
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../app/providers/AuthContext.js';
+import { canAccessRequiredRole } from '../../app/routing/roleAuthorization.js';
 import ProjectImportDialog from './import/ProjectImportDialog.jsx';
-import WorkAssignmentsPanel from '../assignments/WorkAssignmentsPanel.jsx';
 import { getProjectRecords } from '../../shared/projects/project-records.js';
 import { formatGermanDate } from '../../shared/utils/date.js';
 import useCompanySettings from '../../shared/hooks/useCompanySettings.js';
@@ -13,6 +13,7 @@ import {
     ensureGuidedTourDemoProject,
     isGuidedTourDemoProject
 } from '../guided-help/guidedTourDemoProject.js';
+import { isProductionProject, planningStageIds } from "../work-areas/workAreaProjects.js";
 
 const sortProjects = {
     title: (a, b) => a.title.localeCompare(b.title, "de"),
@@ -20,13 +21,24 @@ const sortProjects = {
 };
 const filterClass = "min-h-10 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)]";
 
-function ProjectOverview() {
-
-    const navigate = useNavigate();
-    const location = useLocation();
+export default function ProjectOverviewPage() {
     const { user } = useAuth();
+    const { search, hash } = useLocation();
+    const params = new URLSearchParams(search);
+    const assignmentId = params.get("auftrag");
+
+    if (assignmentId || hash === "#auftraege" || !user?.features?.includes("work-preparation")) {
+        const pathname = canAccessRequiredRole(user?.role, "admin") ? "/Buero/Auftraege" : "/Aufgaben";
+        const assignmentSearch = assignmentId ? `?auftrag=${encodeURIComponent(assignmentId)}` : "";
+        return <Navigate to={{ pathname, search: assignmentSearch }} replace />;
+    }
+
+    return <ProjectOverview user={user} phase={params.get("phase")} onboardingTour={params.get("guidedTour") === "onboarding"} />;
+}
+
+function ProjectOverview({ user, phase, onboardingTour }) {
+    const navigate = useNavigate();
     const { settings } = useCompanySettings();
-    const canViewProjects = user?.features?.includes("work-preparation") === true;
 
     const [projects, setProjects] = useState([]);
     const [showImport, setShowImport] = useState(false);
@@ -34,7 +46,6 @@ function ProjectOverview() {
     const [loadingProjects, setLoadingProjects] = useState(true);
     const [search, setSearch] = useState("");
     const [sort, setSort] = useState("title");
-    const onboardingTour = new URLSearchParams(location.search).get("guidedTour") === "onboarding";
     const projectsEndpoint = user?.role === "user"
         ? "/api/projects/getActive"
         : "/api/projects/getAll";
@@ -56,7 +67,6 @@ function ProjectOverview() {
     };
 
     useEffect(() => {
-        if (!canViewProjects) return;
         let active = true;
         getProjectRecords(projectsEndpoint).then(prepareProjects).then(projects => {
             if (active) {
@@ -80,13 +90,15 @@ function ProjectOverview() {
         return () => {
             active = false;
         };
-    }, [canViewProjects, projectsEndpoint, onboardingTour, prepareProjects]);
+    }, [projectsEndpoint, onboardingTour, prepareProjects]);
 
     const groupedProjects = useMemo(() => {
         const commissions = new Map();
         const standalone = [];
         const query = search.trim().toLocaleLowerCase("de");
-        const visibleProjects = projects.filter(project => [
+        const visibleProjects = projects.filter(project => (phase !== "planung" || (project.status !== "archive" &&
+            planningStageIds.includes(project.managementStage?.stageId))) &&
+            (phase !== "fertigung" || isProductionProject(project)) && [
             project.title, project.projectNumber, project.customer?.companyName,
             [project.customer?.firstName, project.customer?.lastName].filter(Boolean).join(" "),
             project.commission?.title, project.commission?.commissionNumber
@@ -102,7 +114,7 @@ function ProjectOverview() {
             commissions.get(project.commission.id).projects.push(project);
         }
         return { commissions: [...commissions.values()], standalone };
-    }, [projects, search, sort]);
+    }, [phase, projects, search, sort]);
 
     const visibleCount = groupedProjects.standalone.length +
         groupedProjects.commissions.reduce((count, commission) => count + commission.projects.length, 0);
@@ -131,11 +143,12 @@ function ProjectOverview() {
 
         <SideBar selected={2} className="flex-1" />
 
-        <main className="h-full min-w-0 flex-1 overflow-y-auto pt-4 sm:pt-5 xl:pt-10">
+        <main className="h-full min-w-0 flex-1 overflow-y-auto pt-4 pb-6 sm:pt-5 xl:pt-10">
 
-            {canViewProjects && <>
             <div className="mx-4 sm:mx-8">
-                <PageHeader title="Projekte" actions={<div data-tour="projects-actions" className="flex flex-wrap gap-2">
+                <PageHeader title="Projekte" description={["planung", "fertigung"].includes(phase) && <Link className="ui-link" to={`/Projects?bereich=${phase === "fertigung" ? "fertigung" : "av"}`}>
+                    {phase === "fertigung" ? "Fertigungsansicht" : "Planungsphasen"} · Alle Projekte anzeigen
+                </Link>} actions={<div data-tour="projects-actions" className="flex flex-wrap gap-2">
                     <Link to="/Projects/Create" state={{ mode: "create" }} className="ui-button ui-button--primary">Projekt anlegen</Link>
                     <button type="button" className="ui-button" onClick={() => setShowImport(true)}>Projekt importieren</button>
                 </div>} />
@@ -192,13 +205,9 @@ function ProjectOverview() {
                             </tbody>
                         </table>}
                     </div>
-            </>}
-            <div className="mx-4 my-6 sm:mx-8">
-                <WorkAssignmentsPanel key={user?.role} initialView={user?.role === "admin" ? "team" : "relevant"} initialStatus="" />
-            </div>
         </main>
 
-        {canViewProjects && <ProjectImportDialog
+        <ProjectImportDialog
             open={showImport}
             canCreateCustomer={["admin", "manager"].includes(user?.role) && user?.features?.includes("crm") === true}
             onClose={() => setShowImport(false)}
@@ -207,11 +216,9 @@ function ProjectOverview() {
                 setShowImport(false);
                 navigate(`/Projects/${projectId}`);
             }}
-        />}
+        />
 
     </div>
     </>
     );
 }
-
-export default ProjectOverview

@@ -21,6 +21,7 @@ vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: () => <div 
 vi.mock("../../src/features/projects/import/ProjectImportDialog.jsx", () => ({ default: () => null }));
 
 import ProjectOverviewPage from "../../src/features/projects/ProjectOverviewPage.jsx";
+import { AssignmentManagementPage, PersonalAssignmentsPage } from "../../src/features/assignments/AssignmentPages.jsx";
 
 describe("Projektübersicht", () => {
   beforeEach(() => {
@@ -36,6 +37,7 @@ describe("Projektübersicht", () => {
       temporaryPurpose: "guided-tour"
     });
     mocks.isDemoProject.mockClear();
+    mocks.get.mockReset();
     mocks.get.mockResolvedValue({ data: { assignments: [], hasMore: false } });
     mocks.getProjects.mockResolvedValue([
       {
@@ -70,9 +72,8 @@ describe("Projektübersicht", () => {
     expect(within(projectRow).getAllByRole("cell").slice(-2).map(cell => cell.textContent)).toEqual([
       "Fertigung", "Aktiv"
     ]);
-    const taskHeading = await screen.findByRole("heading", { name: "Aufträge" });
-    expect(projectRow.compareDocumentPosition(taskHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(mocks.get).toHaveBeenCalledWith("/api/work-assignments", expect.objectContaining({ params: expect.objectContaining({ view: "team", status: "" }) }));
+    expect(screen.queryByRole("heading", { name: "Aufträge" })).not.toBeInTheDocument();
+    expect(mocks.get.mock.calls.some(([url]) => url.startsWith("/api/work-assignments"))).toBe(false);
     const search = screen.getByRole("searchbox", { name: "Projekte suchen" });
     fireEvent.change(search, { target: { value: "Schreibtisch" } });
     expect(screen.getByText("Keine passenden Projekte gefunden.")).toBeInTheDocument();
@@ -107,7 +108,7 @@ describe("Projektübersicht", () => {
     expect(mocks.ensureDemoProject).toHaveBeenCalledTimes(1);
   });
 
-  it("öffnet verlinkte Aufträge und unterscheidet Kommentare, Übergaben und Statuswechsel farblich", async () => {
+  it("öffnet alte Projekt-Auftragslinks in der Auftragsverwaltung und zeigt den Verlauf", async () => {
     mocks.get.mockImplementation(async url => {
       if (url === "/api/work-assignments/options") return { data: { assignees: [], projects: [] } };
       if (url === "/api/work-assignments/task-1") return { data: { assignment: {
@@ -122,10 +123,15 @@ describe("Projektübersicht", () => {
     });
 
     render(<MemoryRouter initialEntries={["/Projects?auftrag=task-1#auftraege"]}>
-      <Routes><Route path="/Projects" element={<ProjectOverviewPage />} /></Routes>
+      <Routes>
+        <Route path="/Projects" element={<ProjectOverviewPage />} />
+        <Route path="/Buero/Auftraege" element={<AssignmentManagementPage />} />
+      </Routes>
     </MemoryRouter>);
 
     const dialog = within(await screen.findByRole("dialog", { name: "Montage vorbereiten" }));
+    expect(screen.getByRole("heading", { name: "Aufgaben & Zuweisungen" })).toBeInTheDocument();
+    expect(mocks.getProjects).not.toHaveBeenCalled();
     const comment = dialog.getByText("Zufahrt über den Hinterhof.").closest("article");
     const handoff = dialog.getByText("Schlüssel liegt im Büro.").closest("article");
     const status = dialog.getByText("Offen → In Arbeit").closest("article");
@@ -138,13 +144,20 @@ describe("Projektübersicht", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("zeigt Aufträge auch ohne Lizenz für Projekte und lädt dabei keine Projektdaten", async () => {
+  it.each(["/Projects#auftraege", "/Projects"])("öffnet %s ohne Projektlizenz unter Meine Aufträge", async path => {
     mocks.user = { role: "user", features: [] };
-    render(<MemoryRouter initialEntries={["/Projects#auftraege"]}>
-      <Routes><Route path="/Projects" element={<ProjectOverviewPage />} /></Routes>
+    render(<MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/Projects" element={<ProjectOverviewPage />} />
+        <Route path="/Aufgaben" element={<PersonalAssignmentsPage />} />
+      </Routes>
     </MemoryRouter>);
 
+    expect(await screen.findByRole("heading", { name: "Meine Aufträge" })).toBeInTheDocument();
     expect(await screen.findByText("Keine passenden Aufträge.")).toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledWith("/api/work-assignments", expect.objectContaining({
+      params: expect.objectContaining({ view: "mine" })
+    }));
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(mocks.getProjects).not.toHaveBeenCalled();
   });

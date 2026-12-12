@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import SideBar from "../../shared/components/sideBar.jsx";
@@ -329,7 +330,16 @@ function PurchasedHistory({ groups, suppliers, loading }) {
 export default function Purchasing() {
     const { user } = useAuth();
     const canEdit = ["manager", "admin"].includes(user?.role);
-    const [activeTab, setActiveTab] = useState("released");
+    const [params, setParams] = useSearchParams();
+    const availableTabs = ["released", "shop", "catalog", "purchased", "lists", "archive",
+        ...(user?.features?.includes("work-preparation") ? ["storage"] : [])];
+    const tab = params.get("tab");
+    const activeTab = availableTabs.includes(tab) ? tab : "released";
+    const setActiveTab = id => setParams(current => {
+        if (id === "released") current.delete("tab");
+        else current.set("tab", id);
+        return current;
+    });
     const [projects, setProjects] = useState([]);
     const [releasedGroups, setReleasedGroups] = useState([]);
     const [purchasedGroups, setPurchasedGroups] = useState([]);

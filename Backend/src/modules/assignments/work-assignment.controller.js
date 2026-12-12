@@ -1,3 +1,4 @@
+import { dateInBerlin } from "../../../../Engine/src/management/utils/dates.mjs";
 import prisma, { systemPrisma } from "../../infrastructure/database/prisma.js";
 import { projectAccessWhere } from "../../middleware/resourceAuthorization.middleware.js";
 import { invalid, textValue } from "../management/services/validation/values.js";
@@ -102,26 +103,49 @@ export const assignmentOptions = run(async (req, res) => {
   });
 });
 
-export const listAssignments = run(async (req, res) => {
-  const { view, status, kind, sourceId } = req.query;
-  const where = { AND: [workAssignmentAccess(req.user), { status: { not: "cancelled" } }] };
-  if (view === "mine") where.AND.push({ participants: { some: { userId: req.user.id } } });
-  if (view === "created") where.AND.push({ createdById: req.user.id });
+export function assignmentListWhere(user, query, referenceDate = new Date()) {
+  const { view, status, kind, sourceId } = query;
+  const where = { AND: [workAssignmentAccess(user), { status: { not: "cancelled" } }] };
+  if (view === "mine") where.AND.push({ participants: { some: { userId: user.id } } });
+  if (view === "created") where.AND.push({ createdById: user.id });
   if (view === "team") where.AND.push({ isPrivate: false });
   if (status === "active") where.AND.push({ status: { in: ["open", "in_progress", "blocked"] } });
   if (WORK_ASSIGNMENT_STATUSES.includes(status)) where.AND.push({ status });
-  if (req.query.area === "office") where.AND.push({ isOffice: true });
+  if (query.area === "office") where.AND.push({ isOffice: true });
+  if (query.area === "general") where.AND.push({ isOffice: false });
   if (sourceId) where.AND.push({ sourceId: idValue(sourceId), ...(typeof kind === "string" ? { kind } : {}) });
-  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
+  else if (Object.values(KIND).includes(kind)) where.AND.push({ kind });
+  if (query.assignee === "unassigned") where.AND.push({ participants: { none: {} } });
+  else if (query.assignee) where.AND.push({ participants: { some: { userId: idValue(query.assignee) } } });
+  if (query.projectId) where.AND.push({ project: { is: { id: idValue(query.projectId), deletedAt: null, ...projectAccessWhere(user) } } });
+  const today = dueDateValue(dateInBerlin(referenceDate));
+  if (query.due === "overdue") where.AND.push({ dueDate: { lt: today }, status: { in: ["open", "in_progress", "blocked"] } });
+  if (query.due === "today") where.AND.push({ dueDate: today });
+  if (query.due === "none") where.AND.push({ dueDate: null });
+  const search = typeof query.search === "string" ? query.search.trim().slice(0, 120) : "";
   if (search) where.AND.push({ title: { contains: search, mode: "insensitive" } });
+  return where;
+}
+
+export const listAssignments = run(async (req, res) => {
+  const where = assignmentListWhere(req.user, req.query);
   const offset = Math.max(0, Math.min(1_000_000, Math.floor(Number(req.query.offset) || 0)));
-  const pageSize = 50;
-  const rows = await prisma.workAssignment.findMany({
-    where, include: workAssignmentPeopleInclude,
-    orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }, { id: "asc" }],
-    skip: offset, take: pageSize + 1
+  const pageSize = Math.max(1, Math.min(50, Math.floor(Number(req.query.limit) || 50)));
+  const dueOrder = { dueDate: { sort: "asc", nulls: "last" } };
+  const updatedOrder = { updatedAt: "desc" };
+  const [rows, total] = await Promise.all([
+    prisma.workAssignment.findMany({
+      where, include: workAssignmentPeopleInclude,
+      orderBy: [...(req.query.sort === "recent" ? [updatedOrder] : [dueOrder, updatedOrder]), { id: "asc" }],
+      skip: offset, take: pageSize + 1
+    }),
+    req.query.includeTotal === "true" ? prisma.workAssignment.count({ where }) : undefined
+  ]);
+  res.json({
+    assignments: rows.slice(0, pageSize).map(item => presentWorkAssignment(item, req.user)),
+    hasMore: rows.length > pageSize,
+    ...(total === undefined ? {} : { total })
   });
-  res.json({ assignments: rows.slice(0, pageSize).map(item => presentWorkAssignment(item, req.user)), hasMore: rows.length > pageSize });
 });
 
 export const createAssignment = run(async (req, res) => {

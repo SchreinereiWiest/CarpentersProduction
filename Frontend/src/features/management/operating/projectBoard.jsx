@@ -30,7 +30,7 @@ export default function ManagementBoard() {
 
   if (!stages.length) return <div className="rounded-2xl border border-gray-700 bg-gray-800 p-8 text-center">
     <h1 className="text-xl font-semibold">Keine Statusspalten konfiguriert</h1>
-    <Link to="/CompanySettings?section=advanced&tab=management" className="mt-4 inline-block text-blue-300 underline">Management-Einstellungen öffnen</Link>
+    <Link to="/CompanySettings?setting=management" className="mt-4 inline-block text-blue-300 underline">Management-Einstellungen öffnen</Link>
   </div>;
 
   return <div data-tour="management-board" className="space-y-4">
@@ -39,7 +39,7 @@ export default function ManagementBoard() {
       onContinue={confirmMove} onCancel={() => setPreflightWarning(null)} busy={busy} />}
     <div className="flex flex-wrap items-start justify-between gap-4">
       <h1 className="text-2xl font-semibold">Projektstatus</h1>
-      <Link to="/CompanySettings?section=advanced&tab=management" className="rounded-lg border border-gray-700 px-4 py-2 text-sm hover:bg-gray-800">Spalten konfigurieren</Link>
+      <Link to="/CompanySettings?setting=management" className="rounded-lg border border-gray-700 px-4 py-2 text-sm hover:bg-gray-800">Spalten konfigurieren</Link>
     </div>
     <div className="flex min-h-[560px] gap-4 overflow-x-auto pb-4">
       {stages.map((stage, stageIndex) => <section

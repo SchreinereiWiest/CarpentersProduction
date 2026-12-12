@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useState } from "react";
 import axios from "axios";
 
@@ -86,12 +88,13 @@ function validateSettings(config) {
     return null;
 }
 
-export default function CompanySettingsPanel() {
+export default function CompanySettingsPanel({ section } = {}) {
     const [config, setConfig] = useState(DEFAULT_COMPANY_SETTINGS);
     const [newWorkType, setNewWorkType] = useState(emptyWorkType);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState(null);
+    const { dirty, saved, markSaved } = useSettingsDraft([config, newWorkType], { pending: saving });
     const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
 
     const uploadLogo = async file => {
@@ -131,7 +134,9 @@ export default function CompanySettingsPanel() {
     useEffect(() => {
         const load = async () => {
             try {
-                setConfig(await loadCompanySettings());
+                const loaded = await loadCompanySettings();
+                setConfig(loaded);
+                markSaved([loaded, emptyWorkType]);
             } catch (error) {
                 console.warn("Unternehmenseinstellungen konnten nicht geladen werden:", error);
                 setMessage({
@@ -257,6 +262,7 @@ export default function CompanySettingsPanel() {
             });
 
             setConfig(normalized);
+            markSaved([normalized, emptyWorkType]);
             const calendar = companyFreeDaysCalendarPayload(normalized, calendarYear);
             try {
                 await axios.post("/api/calendar/company-days/sync", calendar);
@@ -305,7 +311,11 @@ export default function CompanySettingsPanel() {
                     </div>
                 )}
 
-                <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
+                <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => {
+                    setConfig(saved[0]); setNewWorkType(saved[1]); setMessage(null);
+                }} />
+
+                {(!section || section === "branding") && <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
                     <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
                         <div>
                             <div className="text-xs uppercase tracking-wide text-gray-500">Projektmappe & Exposé</div>
@@ -348,9 +358,9 @@ export default function CompanySettingsPanel() {
                             {config.branding.logoFileName} · {config.branding.logoWidth} × {config.branding.logoHeight} px
                         </p>
                     )}
-                </section>
+                </section>}
 
-                <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
+                {(!section || section === "work") && <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
                     <div className="text-xs uppercase tracking-wide text-gray-500">Arbeitswoche und Tagespausen</div>
                     <p className="mt-2 text-sm text-gray-400">
                         Jeder Tag besitzt eigene Arbeits- und Pausenzeiten. Diese Blöcke steuern Zeiterfassung, Jahreskapazität und die stündliche Urlaubsabrechnung.
@@ -382,9 +392,9 @@ export default function CompanySettingsPanel() {
                             </div>
                         ))}
                     </div>
-                </section>
+                </section>}
 
-                <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
+                {(!section || section === "work") && <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
                     <div className="flex items-center justify-between gap-4">
                         <div>
                             <div className="text-xs uppercase tracking-wide text-gray-500">Wiederkehrende Sonderregeln</div>
@@ -411,9 +421,9 @@ export default function CompanySettingsPanel() {
                         <div><p className="text-sm font-medium text-blue-200">Betriebsfreie Tage im Kalender</p><p className="mt-1 text-xs text-blue-300/70">Bei jedem Speichern werden automatisch erzeugte Einträge des gewählten Jahres ersetzt. Sie erscheinen im Firmenkalender als „Betriebsfrei“. Einmalige freie Tage können weiterhin direkt im Kalender angelegt werden.</p></div>
                         <div className="flex items-end gap-2"><label className="text-xs text-gray-400">Kalenderjahr<input type="number" min="2000" max="2200" value={calendarYear} onChange={event => setCalendarYear(Number(event.target.value))} className="mt-1 block w-28 rounded border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" /></label><button type="button" disabled={saving} onClick={save} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-50">Speichern und Kalender aktualisieren</button></div>
                     </div>
-                </section>
+                </section>}
 
-                <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
+                {(!section || section === "activities") && <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
                     <div className="text-xs uppercase tracking-wide text-gray-500">Tätigkeiten</div>
                     <p className="mt-2 text-sm text-gray-400">
                         Die Liste wird in Zeiterfassung und Mitarbeiterkalender verwendet. Bestehende Zeiteinträge behalten beim Löschen ihre gespeicherte ID.
@@ -460,7 +470,7 @@ export default function CompanySettingsPanel() {
                             </button>
                         </div>
                     </div>
-                </section>
+                </section>}
 
                 <div className="flex justify-end pb-6">
                     <button

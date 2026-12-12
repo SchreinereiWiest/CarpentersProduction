@@ -25,7 +25,7 @@ export function ManagementDocuments() {
       {status && !status?.connected && !status.failed && <div className="ui-alert ui-alert--warning text-sm">
         <h2 className="font-semibold">Paperless-ngx ist noch nicht verbunden</h2>
         <p className="mt-1">Die Carpenters-Ablage ist verfügbar. Die Paperless-Bibliothek erscheint nach der Einrichtung.</p>
-        <Link to="/CompanySettings?section=advanced&tab=documents" className="ui-button mt-3">Zu den Einstellungen</Link>
+        <Link to="/CompanySettings?setting=paperless" className="ui-button mt-3">Zu den Einstellungen</Link>
       </div>}
       <nav aria-label="Dokumentbereiche" data-tour="documents-tabs" className="flex flex-wrap gap-1 border-b border-slate-700 pb-2">
         {[

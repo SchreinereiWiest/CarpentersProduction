@@ -13,11 +13,17 @@ const ICONS = [
 ];
 export const SETUP_NAVIGATION = SETUP_STEPS.map(([path, label], index) => [`Setup/${path}`, label, ICONS[index]]);
 export const OPERATING_NAVIGATION = [
-  ['', 'Mitarbeiterauslastung', ICONS[3]],
-  ['Board', 'Projektstatus', ICONS[6]],
-  ['Timeline', 'Projektzeitraum', ICONS[4]],
-  ['Goals', 'Jahresziele', ICONS[7]],
-  ['Rates', 'Stundensätze', ICONS[5]],
-  ['Office', 'Büro', ICONS[2]],
+  ["Verwaltung", [
+    ["Office", "Büroarbeiten", ICONS[2]]
+  ]],
+  ["Projekte", [
+    ["Board", "Projektstatus", ICONS[6]],
+    ["Timeline", "Projektzeiträume", ICONS[4]]
+  ]],
+  ["Betrieb", [
+    ["Goals", "Jahresziele", ICONS[7]],
+    ["Rates", "Stundensätze", ICONS[5]],
+    ["", "Personalauslastung", ICONS[3]]
+  ]]
 ];
 export const YEAR_SELECT_DEFAULTS = { count: 12, pastYears: 6 };

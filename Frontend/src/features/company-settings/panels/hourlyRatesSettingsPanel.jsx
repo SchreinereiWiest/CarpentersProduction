@@ -1,3 +1,6 @@
+import { canLeaveEditor } from "../../../shared/workspace/editor-history.js";
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useEffect, useRef, useState } from "react";
@@ -12,20 +15,28 @@ export default function HourlyRatesSettingsPanel() {
   const [year, setYear] = useState(currentYear);
   const editor = useEditorHistory([]);
   const rates = editor.history.present;
+  const { reset } = editor;
   const editorRef = useRef(null);
   const savePending = useRef(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
 
+  const { dirty, saved, markSaved } = useSettingsDraft([rates], { pending: saving });
+
   useEffect(() => {
     let active = true;
     axios.get("/api/settings/hourly-rates", { params: { year } })
-      .then(({ data }) => { if (active) editor.reset(data.rates || []); })
+      .then(({ data }) => {
+        if (!active) return;
+        const loaded = data.rates || [];
+        reset(loaded);
+        markSaved([loaded]);
+      })
       .catch(() => { if (active) setMessage({ type: "error", text: "Stundensätze konnten nicht geladen werden." }); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [year]);
+  }, [year, reset, markSaved]);
 
   const changeRate = (id, field, value) => {
     editor.commit((current) => current.map((rate) => rate.id === id ? { ...rate, [field]: value } : rate));
@@ -38,7 +49,9 @@ export default function HourlyRatesSettingsPanel() {
     setMessage(null);
     try {
       const { data } = await axios.put("/api/settings/hourly-rates", { rates }, { params: { year } });
-      editor.sync(current => current === rates ? data.rates || [] : current);
+      const updated = data.rates || [];
+      editor.sync(current => current === rates ? updated : current);
+      markSaved([updated]);
       setMessage({ type: "success", text: "Stundensätze wurden gespeichert." });
     } catch (error) {
       setMessage({ type: "error", text: error.response?.data?.message || "Stundensätze konnten nicht gespeichert werden." });
@@ -62,6 +75,7 @@ export default function HourlyRatesSettingsPanel() {
   return (
     <div ref={editorRef} {...editor.captureProps} className="h-full overflow-y-auto p-6">
       <div className="max-w-4xl space-y-6">
+        <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => { reset(saved[0]); setMessage(null); }} />
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-xl font-semibold">Stundensätze</h1>
@@ -76,7 +90,7 @@ export default function HourlyRatesSettingsPanel() {
               onChange={(event) => {
                 setLoading(true);
                 setMessage(null);
-                setYear(Number(event.target.value));
+                if (canLeaveEditor()) setYear(Number(event.target.value));
               }}
               className="ml-3 w-24 rounded-lg border border-gray-600 bg-gray-950 px-3 py-2 text-white"
             />

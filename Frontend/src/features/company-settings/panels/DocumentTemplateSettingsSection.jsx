@@ -21,7 +21,7 @@ export default function DocumentTemplateSettingsSection() {
     savedEditor.layout !== editor.layout || savedEditor.name !== editor.name
     || savedEditor.documentType !== editor.documentType || savedEditor.setAsDefault !== editor.setAsDefault
   );
-  useUnsavedEditorWarning(dirty);
+  useUnsavedEditorWarning(dirty || busy, { guardHistory: true });
   const [message, setMessage] = useState(null);
 
   const load = async () => {

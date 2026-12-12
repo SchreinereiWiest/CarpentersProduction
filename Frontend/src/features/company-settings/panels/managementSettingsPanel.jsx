@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useEffect, useRef, useState } from "react";
@@ -24,14 +26,19 @@ function RowActions({ index, count, onMove, onDelete }) {
 export default function ManagementSettingsPanel() {
   const editor = useEditorHistory(null);
   const settings = editor.history.present;
+  const { reset } = editor;
   const editorRef = useRef(null);
   const savePending = useRef(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
+  const { dirty, saved, markSaved } = useSettingsDraft([settings], { pending: saving });
   useEffect(() => {
-    loadCompanySettings().then(editor.reset).catch(() => setMessage("Einstellungen konnten nicht geladen werden."));
-  }, []);
+    loadCompanySettings().then(value => {
+      reset(value);
+      markSaved([value]);
+    }).catch(() => setMessage("Einstellungen konnten nicht geladen werden."));
+  }, [reset, markSaved]);
 
   const management = settings?.management;
   const updateList = (key, updater) => editor.commit(current => ({
@@ -82,6 +89,7 @@ export default function ManagementSettingsPanel() {
         uploadFunction: { upload: uploadJSONFile, path: "/api/settings/company" }
       });
       editor.sync(current => current === settings ? normalized : current);
+      markSaved([normalized]);
       setMessage("Management-Einstellungen gespeichert.");
     } catch {
       setMessage("Management-Einstellungen konnten nicht gespeichert werden.");
@@ -106,6 +114,7 @@ export default function ManagementSettingsPanel() {
 
   return <div ref={editorRef} {...editor.captureProps} className="responsive-settings-panel h-full overflow-y-auto p-6">
     <div className="max-w-5xl space-y-6">
+      <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => { reset(saved[0]); setMessage(""); }} />
       <div>
         <h1 className="text-xl font-semibold">Management</h1>
         <p className="mt-1 text-sm text-gray-500">Statusspalten des Projektboards und Kennzahlen der Jahreszielplanung konfigurieren.</p>

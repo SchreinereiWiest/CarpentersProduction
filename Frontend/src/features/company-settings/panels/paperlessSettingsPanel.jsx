@@ -1,6 +1,7 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useState } from "react";
 import axios from "axios";
-import DocumentTemplateSettingsSection from "./DocumentTemplateSettingsSection.jsx";
 
 const emptySettings = {
     configured: false,
@@ -33,6 +34,8 @@ const CopyButton = ({ value, children = "Kopieren" }) => (
     </button>
 );
 
+const draftValues = settings => [settings.enabled, settings.baseUrl, settings.autoAssignQr, settings.folders];
+
 export default function PaperlessSettingsPanel() {
     const [settings, setSettings] = useState(emptySettings);
     const [apiToken, setApiToken] = useState("");
@@ -40,10 +43,18 @@ export default function PaperlessSettingsPanel() {
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState(null);
 
+    const { dirty, saved, markSaved } = useSettingsDraft(draftValues(settings), { pending: busy, extraDirty: Boolean(apiToken) });
+
+    const applySettings = data => {
+        const updated = { ...emptySettings, ...data };
+        setSettings(updated);
+        markSaved(draftValues(updated));
+    };
+
     useEffect(() => {
         let active = true;
         axios.get("/api/paperless/settings")
-            .then(({ data }) => active && setSettings({ ...emptySettings, ...data }))
+            .then(({ data }) => active && applySettings(data))
             .catch(error => active && setMessage({ type: "error", text: error.response?.data?.message || "Die Dokumenteinstellungen konnten nicht geladen werden." }))
             .finally(() => active && setLoading(false));
         return () => { active = false; };
@@ -63,7 +74,7 @@ export default function PaperlessSettingsPanel() {
                 folders: settings.folders.map(folder => ({ id: folder.id, name: folder.name })),
                 apiToken: apiToken.trim() || undefined
             });
-            setSettings({ ...emptySettings, ...data });
+            applySettings(data);
             setApiToken("");
             setMessage({
                 type: "success",
@@ -102,7 +113,7 @@ export default function PaperlessSettingsPanel() {
         setBusy(true);
         try {
             const { data } = await axios.post("/api/paperless/settings/webhook-secret");
-            setSettings({ ...emptySettings, ...data });
+            applySettings(data);
             setMessage({ type: "success", text: "Neues Webhook-Secret erzeugt. Bitte jetzt in Paperless übernehmen." });
         } catch (error) {
             setMessage({ type: "error", text: error.response?.data?.message || "Das Webhook-Secret konnte nicht erneuert werden." });
@@ -116,7 +127,7 @@ export default function PaperlessSettingsPanel() {
         setBusy(true);
         try {
             const { data } = await axios.delete("/api/paperless/settings/token");
-            setSettings({ ...emptySettings, ...data });
+            applySettings(data);
             setMessage({ type: "success", text: "Der API-Token wurde entfernt und die Integration deaktiviert." });
         } catch (error) {
             setMessage({ type: "error", text: error.response?.data?.message || "Der API-Token konnte nicht entfernt werden." });
@@ -133,9 +144,8 @@ export default function PaperlessSettingsPanel() {
             <div className="flex max-w-5xl flex-col gap-6">
                 <header className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <div className="text-xs font-semibold uppercase tracking-wider text-blue-400">Advanced · Dokumente</div>
-                        <h1 className="mt-1 text-xl font-semibold">Dokumente & Belege</h1>
-                        <p className="mt-1 max-w-2xl text-sm text-gray-500">Belegvorlagen mit Firmenlogo, statischen Texten und gestaltbaren Eingabefeldern sowie die externe Paperless-Dokumentablage verwalten.</p>
+                        <h1 className="mt-1 text-xl font-semibold">Paperless-Verbindung</h1>
+                        <p className="mt-1 max-w-2xl text-sm text-gray-500">Verbindung, Dokumentordner und automatische Zuordnung verwalten.</p>
                     </div>
                     <div className="flex gap-2">
                         {settings.configured && settings.tokenConfigured && <button type="button" disabled={busy} onClick={testConnection} className="rounded-lg border border-gray-600 px-4 py-2.5 text-sm hover:bg-gray-700 disabled:opacity-50">Verbindung testen</button>}
@@ -144,6 +154,10 @@ export default function PaperlessSettingsPanel() {
                 </header>
 
                 <Message value={message} />
+                <SettingsDraftStatus dirty={dirty} saving={busy} onDiscard={() => {
+                    setSettings(current => ({ ...current, enabled: saved[0], baseUrl: saved[1], autoAssignQr: saved[2], folders: saved[3], webhookSecret: undefined }));
+                    setApiToken(""); setMessage(null);
+                }} />
 
                 <section className="order-2 rounded-xl border border-gray-700 bg-gray-800 p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -177,7 +191,6 @@ export default function PaperlessSettingsPanel() {
                         {!settings.webhookSecret && settings.webhookConfigured && <p className="mt-3 text-xs text-amber-300">Das Secret kann aus Sicherheitsgründen nicht ausgelesen werden. Falls es in Paperless noch fehlt, „Secret erneuern“ verwenden.</p>}
                     </section>
                 )}
-                <div className="order-5"><DocumentTemplateSettingsSection /></div>
             </div>
         </div>
     );

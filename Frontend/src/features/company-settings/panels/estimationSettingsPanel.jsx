@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { summarizeManualCabinetDimensions } from "@Engine/calculation/snapshots.mjs";
@@ -335,6 +337,8 @@ export default function EstimationSettingsPanel() {
   const [deletingId, setDeletingId] = useState(null);
   const [message, setMessage] = useState(null);
 
+  const { dirty, saved, markSaved } = useSettingsDraft([companySettings, manualForm], { pending: saving || manualSaving });
+
   const load = async () => {
     setLoading(true);
     try {
@@ -343,6 +347,7 @@ export default function EstimationSettingsPanel() {
         axios.get("/api/settings/calculation-snapshots")
       ]);
       setCompanySettings(settings);
+      markSaved([settings, null]);
       setSnapshots(response.data.snapshots || []);
     } catch (error) {
       console.error("Stundenschätzungs-Einstellungen konnten nicht geladen werden", error);
@@ -360,6 +365,7 @@ export default function EstimationSettingsPanel() {
     ]).then(([settings, response]) => {
       if (!active) return;
       setCompanySettings(settings);
+      markSaved([settings, null]);
       setSnapshots(response.data.snapshots || []);
     }).catch(error => {
       console.error("Stundenschätzungs-Einstellungen konnten nicht geladen werden", error);
@@ -413,6 +419,7 @@ export default function EstimationSettingsPanel() {
         uploadFunction: { upload: uploadJSONFile, path: "/api/settings/company" }
       });
       setCompanySettings(normalized);
+      markSaved(([, manual]) => [normalized, manual]);
       setMessage({ type: "success", text: "Einstellungen der Stundenschätzung wurden gespeichert." });
     } catch (error) {
       console.error("Stundenschätzungs-Einstellungen konnten nicht gespeichert werden", error);
@@ -424,19 +431,24 @@ export default function EstimationSettingsPanel() {
 
   const openNewManual = () => {
     setEditingManualId(null);
-    setManualForm(emptyManualSnapshot(suggestedCostCenters));
+    const form = emptyManualSnapshot(suggestedCostCenters);
+    setManualForm(form);
+    markSaved(([settings]) => [settings, form]);
     setMessage(null);
   };
 
   const editManual = snapshot => {
     setEditingManualId(snapshot.id);
-    setManualForm(snapshotToManualForm(snapshot));
+    const form = snapshotToManualForm(snapshot);
+    setManualForm(form);
+    markSaved(([settings]) => [settings, form]);
     setMessage(null);
   };
 
   const closeManual = () => {
     setEditingManualId(null);
     setManualForm(null);
+    markSaved(([settings]) => [settings, null]);
   };
 
   const saveManual = async event => {
@@ -492,6 +504,10 @@ export default function EstimationSettingsPanel() {
         </div>
 
         {message && <div className={`rounded-lg border px-4 py-3 text-sm ${message.type === "success" ? "border-green-800 bg-green-950/40 text-green-300" : "border-red-800 bg-red-950/40 text-red-300"}`}>{message.text}</div>}
+
+        <SettingsDraftStatus dirty={dirty} saving={saving || manualSaving} onDiscard={() => {
+          setCompanySettings(saved[0]); setManualForm(saved[1]); setMessage(null);
+        }} />
 
         <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
           <h2 className="font-semibold">Suche und Treffermenge</h2>

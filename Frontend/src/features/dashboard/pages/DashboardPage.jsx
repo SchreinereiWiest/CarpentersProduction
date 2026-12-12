@@ -41,7 +41,7 @@ const assignmentKindLabel = kind => ({ project: "Projekt", commercial_document: 
 
 function AssignmentModule({ assignments, completed, onComplete, onDismiss, onOpen, onCreate, busyId }) {
     const empty = !assignments.length && !completed.length;
-    return <Module title="Meine Aufträge" eyebrow="Zuweisungen" action={<div className="flex flex-wrap items-center gap-3"><Link to="/Projects#auftraege" className="text-xs text-blue-300 hover:underline">Alle Aufträge</Link><button type="button" onClick={onCreate} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold hover:bg-blue-500">+ Auftrag</button></div>}>
+    return <Module title="Meine Aufträge" eyebrow="Zuweisungen" action={<div className="flex flex-wrap items-center gap-3"><Link to="/Aufgaben" className="text-xs text-blue-300 hover:underline">Meine Aufträge öffnen</Link><button type="button" onClick={onCreate} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold hover:bg-blue-500">+ Auftrag</button></div>}>
         {empty ? <EmptyState>Dir sind aktuell keine Aufträge oder Belege zugewiesen.</EmptyState> : <div className="space-y-3">
             {assignments.map(assignment => <article key={assignment.id} className="rounded-xl border border-slate-700 bg-slate-900/65 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3"><button type="button" onClick={() => onOpen(assignment.id)} className="min-w-0 text-left font-semibold text-blue-200 hover:underline">{assignment.title}</button><span className="rounded-full bg-blue-950 px-2 py-1 text-[10px] uppercase text-blue-300">{assignmentKindLabel(assignment.kind)} · {assignmentStatuses[assignment.status]}</span></div>
@@ -174,7 +174,7 @@ export default function DashboardPage() {
             <div className="mx-auto max-w-[1600px] p-5 sm:p-7 lg:p-9">
                 <header className="flex flex-wrap items-start justify-between gap-4">
                     <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-400">{roleLabels[user?.role] || "Startseite"}</p><h1 className="mt-2 text-3xl font-semibold tracking-tight">Arbeitsübersicht</h1><p className="mt-2 text-sm text-slate-400">Aufträge, Termine und offene Vorgänge an einem Ort.</p></div>
-                    <Link to="/CompanySettings?section=userInterface&uitab=home" className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm text-slate-300 hover:border-blue-700 hover:text-white">Startseite bearbeiten</Link>
+                    <Link to="/CompanySettings?setting=dashboard" className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm text-slate-300 hover:border-blue-700 hover:text-white">Startseite bearbeiten</Link>
                 </header>
 
                 {error && <p role="alert" className="mt-6 rounded-xl border border-red-900 bg-red-950/35 p-4 text-sm text-red-300">{error}</p>}

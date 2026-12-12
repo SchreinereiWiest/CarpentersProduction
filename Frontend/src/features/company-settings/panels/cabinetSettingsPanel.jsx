@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 
 
 import React, {
@@ -68,7 +70,7 @@ const DEFAULT_CABINET = {
 };
 
 
-export default function CabinetSettingsPanel() {
+export default function CabinetSettingsPanel({ section } = {}) {
 
     const [cabinet, setCabinet] =
         useState(DEFAULT_CABINET);
@@ -77,7 +79,8 @@ export default function CabinetSettingsPanel() {
 
     const [functionPresets, setFunctionPresets] = useState([]);
 
-    const [activeTab, setActiveTab] = useState("standard");
+    const [localTab, setActiveTab] = useState("standard");
+    const activeTab = section ?? localTab;
 
     const [editingPreset, setEditingPreset] = useState(null);
 
@@ -89,6 +92,9 @@ export default function CabinetSettingsPanel() {
 
     const [loadSettings, setLoadSettings] = useState(false);
 
+
+    const { dirty, saved, markSaved } = useSettingsDraft([cabinet, presets, functionPresets], { pending: saving });
+    const [saveMessage, setSaveMessage] = useState(null);
 
     const update =
         (changes) => {
@@ -147,6 +153,8 @@ export default function CabinetSettingsPanel() {
 
     const savePreset = async () => {
 
+        if (saving || loadSettings) return;
+        setSaveMessage(null);
         setSaving(true);
 
         try {
@@ -179,8 +187,13 @@ export default function CabinetSettingsPanel() {
             }
 
 
+        markSaved(previous => activeTab === "presets" ? [previous[0], presets, previous[2]]
+            : activeTab === "functions" ? [previous[0], previous[1], functionPresets] : [cabinet, presets, previous[2]]);
+        setSaveMessage({ text: "Einstellungen gespeichert." });
+
     } catch (error) {
 
+        setSaveMessage({ error: true, text: "Einstellungen konnten nicht gespeichert werden." });
         console.error(
             "Error uploading cabinet.json:",
             error
@@ -225,34 +238,20 @@ export default function CabinetSettingsPanel() {
                     ]);
     
     
-                    // Datei existiert bereits
                     const { presets: legacyPresets, ...cabinetSettings } = data ?? {};
-                    if (data) {
-                        setCabinet({
-                            ...DEFAULT_CABINET,
-                            ...cabinetSettings,
-                            insetFront: {
-                                ...DEFAULT_CABINET.insetFront,
-                                ...(cabinetSettings.insetFront ?? {})
-                            }
-                        });
-                    } else {
-                        setCabinet(DEFAULT_CABINET);
-                    }
-
-                    setPresets(
-                        Array.isArray(presetData)
-                            ? presetData
-                            : Array.isArray(presetData?.presets)
-                                ? presetData.presets
-                                : Array.isArray(legacyPresets)
-                                    ? legacyPresets
-                                    : []
-                    );
-
-                    setFunctionPresets(Array.isArray(functionPresetData) ? functionPresetData : []);
-    
-    
+                    const loadedCabinet = data ? {
+                        ...DEFAULT_CABINET,
+                        ...cabinetSettings,
+                        insetFront: { ...DEFAULT_CABINET.insetFront, ...cabinetSettings.insetFront }
+                    } : DEFAULT_CABINET;
+                    const loadedPresets = Array.isArray(presetData) ? presetData
+                        : Array.isArray(presetData?.presets) ? presetData.presets
+                        : Array.isArray(legacyPresets) ? legacyPresets : [];
+                    const loadedFunctions = Array.isArray(functionPresetData) ? functionPresetData : [];
+                    setCabinet(loadedCabinet);
+                    setPresets(loadedPresets);
+                    setFunctionPresets(loadedFunctions);
+                    markSaved([loadedCabinet, loadedPresets, loadedFunctions]);
                 } catch (error) {
     
                     console.error(
@@ -416,7 +415,12 @@ export default function CabinetSettingsPanel() {
                 </div>
 
 
-                <div className="flex gap-2 border-b border-gray-700 pb-3">
+                <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => {
+                    setCabinet(saved[0]); setPresets(saved[1]); setFunctionPresets(saved[2]); setEditingPreset(null); setSaveMessage(null);
+                }} />
+                {saveMessage && <p role={saveMessage.error ? "alert" : "status"} className="text-sm">{saveMessage.text}</p>}
+
+                {!section && <div className="flex gap-2 border-b border-gray-700 pb-3">
                     {[
                         ["standard", "Standardkorpus"],
                         ["presets", "Cabinet Presets"],
@@ -428,7 +432,7 @@ export default function CabinetSettingsPanel() {
                                 : tab === "functions" ? ` (${functionPresets.length})` : ""}
                         </button>
                     ))}
-                </div>
+                </div>}
 
                 {activeTab === "standard" ? (
                     <>

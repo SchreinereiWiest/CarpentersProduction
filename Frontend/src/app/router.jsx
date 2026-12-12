@@ -1,7 +1,12 @@
-import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import ProductionHome from "../features/work-areas/ProductionHome.jsx";
+import { Navigate, Route, Routes, useParams } from "react-router";
 
 import CacheRefreshBoundary from "../shared/components/offline/CacheRefreshBoundary.jsx";
 import OfflineStatusCenter from "../shared/components/offline/OfflineStatusCenter.jsx";
+import OfficeHome from "../features/work-areas/OfficeHome.jsx";
+import { AssignmentManagementPage, PersonalAssignmentsPage } from "../features/assignments/AssignmentPages.jsx";
+import PreparationHome from "../features/work-areas/PreparationHome.jsx";
+import WorkAreaAccess from "../features/work-areas/WorkAreaLayout.jsx";
 import DashboardPage from "../features/dashboard/pages/DashboardPage.jsx";
 import LoginPage from "../features/auth/pages/LoginPage.jsx";
 import ContactsPage from "../features/customers/pages/CustomersPage.jsx";
@@ -54,11 +59,6 @@ function LegacyCadRedirect() {
   return <Navigate to={`/Projects/Aufmas/${projectId}`} replace />;
 }
 
-function LegacyAssignmentsRedirect() {
-  const { search } = useLocation();
-  return <Navigate to={{ pathname: "/Projects", search, hash: "#auftraege" }} replace />;
-}
-
 const protectedPage = (element, requiredRole = "user", requiredFeatures = []) => (
   <ProtectedRoute requiredRole={requiredRole} requiredFeatures={requiredFeatures}>{element}</ProtectedRoute>
 );
@@ -75,7 +75,9 @@ export default function AppRouter() {
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/init" element={protectedPage(<OnboardingPage />, "admin")} />
           <Route path="/" element={protectedPage(<DashboardPage />, undefined)} />
-          <Route path="/Aufgaben" element={<LegacyAssignmentsRedirect />} />
+          <Route path="/Aufgaben" element={protectedPage(<PersonalAssignmentsPage />)} />
+          <Route path="/Buero" element={protectedPage(<OfficeHome />, "admin")} />
+          <Route path="/Buero/Auftraege" element={protectedPage(<AssignmentManagementPage />, "admin")} />
 
           <Route path="/Management" element={protectedPage(<ManagementLayout />, "admin", ["business-management"])}>
             <Route index element={<ManagementOverview />} />
@@ -97,6 +99,8 @@ export default function AppRouter() {
             <Route index element={<ManagementDocuments />} />
           </Route>
 
+          <Route path="/Arbeitsvorbereitung" element={protectedPage(<WorkAreaAccess areaId="preparation"><PreparationHome /></WorkAreaAccess>)} />
+          <Route path="/Fertigung" element={protectedPage(<ProductionHome />, "user", ["work-preparation"])} />
           <Route path="/Projects" element={protectedPage(<ProjectOverviewPage />)} />
           <Route path="/Calendar" element={protectedPage(<CalendarPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/:projectId" element={protectedPage(<ProjectHomePage />, "user", ["work-preparation"])} />

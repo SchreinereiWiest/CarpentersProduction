@@ -94,12 +94,23 @@ export function useEditorHistory(initialValue) {
 }
 
 const EDITOR_NAVIGATION = "carpenters-editor-navigation";
+const editorHistoryGuards = new Set();
+
+export function installEditorHistoryGuard() {
+    // Listen before the router so a canceled traversal cannot unmount the editor.
+    window.addEventListener("popstate", event => {
+        for (const guard of editorHistoryGuards) {
+            guard(event);
+            if (event.cancelBubble) break;
+        }
+    }, true);
+}
 
 export function canLeaveEditor(targetWindow = window) {
     return targetWindow.dispatchEvent(new Event(EDITOR_NAVIGATION, { cancelable: true }));
 }
 
-export function useUnsavedEditorWarning(dirty) {
+export function useUnsavedEditorWarning(dirty, { guardHistory = false } = {}) {
     useEffect(() => {
         if (!dirty) return;
         const warn = event => {
@@ -123,13 +134,33 @@ export function useUnsavedEditorWarning(dirty) {
                 event.stopPropagation();
             }
         };
+        let historyIndex = window.history.state?.idx;
+        let restoring = false;
+        const guardPop = event => {
+            const nextIndex = event.state?.idx;
+            if (restoring) {
+                restoring = false;
+                event.stopImmediatePropagation();
+                return;
+            }
+            if (!Number.isInteger(historyIndex) || !Number.isInteger(nextIndex) || nextIndex === historyIndex) return;
+            if (canLeaveEditor()) {
+                historyIndex = nextIndex;
+                return;
+            }
+            event.stopImmediatePropagation();
+            restoring = true;
+            window.history.go(historyIndex - nextIndex);
+        };
+        if (guardHistory) editorHistoryGuards.add(guardPop);
         window.addEventListener("beforeunload", warn);
         window.addEventListener(EDITOR_NAVIGATION, confirmNavigation);
         document.addEventListener("click", guardLink, true);
         return () => {
+            editorHistoryGuards.delete(guardPop);
             window.removeEventListener("beforeunload", warn);
             window.removeEventListener(EDITOR_NAVIGATION, confirmNavigation);
             document.removeEventListener("click", guardLink, true);
         };
-    }, [dirty]);
+    }, [dirty, guardHistory]);
 }

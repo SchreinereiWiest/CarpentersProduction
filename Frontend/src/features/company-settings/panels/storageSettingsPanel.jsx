@@ -214,7 +214,7 @@ export default function StorageSettingsPanel() {
             <header className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                     <div className="text-xs font-semibold uppercase tracking-wider text-blue-400">Administration</div>
-                    <h1 className="mt-1 text-2xl font-semibold">Storage</h1>
+                    <h1 className="mt-1 text-2xl font-semibold">Dateiverwaltung & Backups</h1>
                     <p className="mt-1 max-w-2xl text-sm text-gray-400">Dateien und Betriebsdaten dieses Unternehmens verwalten, bereinigen und vollständig sichern.</p>
                 </div>
                 <button type="button" onClick={() => void reload()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg border border-gray-600 bg-gray-800 px-4 py-2.5 text-sm hover:bg-gray-700 disabled:opacity-50"><Icon name="refresh" className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Aktualisieren</button>

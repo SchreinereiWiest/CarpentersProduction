@@ -1,3 +1,4 @@
+import { canLeaveEditor, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
 
 
 import React, {
@@ -61,6 +62,13 @@ export default function UserSettingsPanel() {
         password: "",
         role: "user"
     });
+
+    const dirty = Boolean(
+        (editing && selectedUser && Object.entries(userForm).some(([key, value]) => value !== (selectedUser[key] ?? (key === "role" ? "user" : ""))))
+        || (showAddUser && (newUser.firstName || newUser.lastName || newUser.login || newUser.email || newUser.password || newUser.role !== "user"))
+        || (showPasswordDialog && newPassword)
+    );
+    useUnsavedEditorWarning(dirty || savingPassword, { guardHistory: true });
 
 
     useEffect(() => {
@@ -461,11 +469,11 @@ export default function UserSettingsPanel() {
                             <button
                                 key={user.id}
                                 type="button"
-                                onClick={() =>
-                                    setSelectedUserId(
-                                        user.id
-                                    )
-                                }
+                                onClick={() => {
+                                    if (user.id === selectedUserId || !canLeaveEditor()) return;
+                                    setEditing(false);
+                                    setSelectedUserId(user.id);
+                                }}
                                 className={`
                                     w-full
                                     rounded-lg

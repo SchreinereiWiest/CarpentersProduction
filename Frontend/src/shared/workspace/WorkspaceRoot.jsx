@@ -21,20 +21,6 @@ function paneCount(layout) {
     return 1;
 }
 
-function sideBarSelection(path) {
-    if (path.startsWith("/Management")) return 1;
-    if (path.startsWith("/Projects")) return 2;
-    if (path.startsWith("/Documents")) return 3;
-    if (path.startsWith("/Calendar")) return 4;
-    if (path.startsWith("/Kontakte")) return 5;
-    if (path.startsWith("/Storage")) return 6;
-    if (path.startsWith("/Mitarbeiter")) return 7;
-    if (path.startsWith("/CompanySettings")) return 8;
-    if (path.startsWith("/User")) return 9;
-    if (path.startsWith("/Purchasing")) return 10;
-    return 0;
-}
-
 function paneSource(path) {
     const url = new URL(path, window.location.origin);
     url.searchParams.set("workspacePane", "1");
@@ -267,7 +253,7 @@ export default function WorkspaceRoot({ children }) {
         >
             <div className="flex h-dvh w-full overflow-hidden bg-gray-900 text-white">
                 <SideBar
-                    selected={sideBarSelection(activeRoute)}
+                    activeRoute={activeRoute}
                     onNavigate={openInActivePane}
                 />
                 <main className="flex min-w-0 flex-1 flex-col overflow-hidden">

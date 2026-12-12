@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEffect, useRef, useState } from "react";
@@ -32,7 +34,7 @@ const interfaceTabs = [
     ["workspace", "Fensterlayout"]
 ];
 
-export default function UserInterfaceSettingsPanel() {
+export default function UserInterfaceSettingsPanel({ section } = {}) {
     const { user } = useAuth();
     const { theme, setTheme } = useTheme();
     const [searchParams] = useSearchParams();
@@ -51,10 +53,16 @@ export default function UserInterfaceSettingsPanel() {
     const editorRef = useRef(null);
     const savePending = useRef(false);
     const [message, setMessage] = useState(null);
-    const [activeTab, setActiveTab] = useState(() => {
+    const [localTab, setActiveTab] = useState(() => {
         const requested = searchParams.get("uitab");
         return interfaceTabs.some(([id]) => id === requested) ? requested : isAdmin ? "general" : "home";
     });
+
+    const activeTab = section ?? localTab;
+
+    const { dirty, saved, markSaved } = useSettingsDraft(
+        [companySettings, homePreferences], { pending: saving }
+    );
 
     useEffect(() => {
         let active = true;
@@ -65,10 +73,9 @@ export default function UserInterfaceSettingsPanel() {
         ])
             .then(([settings, preferencesResponse]) => {
                 if (!active) return;
-                editor.reset({
-                    companySettings: settings,
-                    homePreferences: normalizeHomePreferences(preferencesResponse.data?.preferences?.home, user?.role)
-                });
+                const home = normalizeHomePreferences(preferencesResponse.data?.preferences?.home, user?.role);
+                editor.reset({ companySettings: settings, homePreferences: home });
+                markSaved([settings, home]);
             })
             .catch(error => {
                 console.warn("Einstellungen der Benutzeroberfläche konnten nicht geladen werden:", error);
@@ -163,6 +170,7 @@ export default function UserInterfaceSettingsPanel() {
                 await axios.put("/api/user/me/preferences", { home: normalizedHome });
                 editor.sync(current => current.homePreferences === homePreferences
                     ? { ...current, homePreferences: normalizedHome } : current);
+                markSaved(([settings]) => [settings, normalizedHome]);
             }
             if (activeTab !== "home") {
                 const normalized = normalizeCompanySettings(companySettings);
@@ -183,6 +191,7 @@ export default function UserInterfaceSettingsPanel() {
                 }
                 editor.sync(current => current.companySettings === companySettings
                     ? { ...current, companySettings: normalized } : current);
+                markSaved(([, home]) => [normalized, home]);
                 persistWorkspacePreferences(normalized.userInterface);
             }
             if (activeTab === "home" && isAdmin) {
@@ -197,6 +206,7 @@ export default function UserInterfaceSettingsPanel() {
                 });
                 editor.sync(current => current.companySettings === companySettings
                     ? { ...current, companySettings: normalized } : current);
+                markSaved(([, home]) => [normalized, home]);
             }
             setMessage({
                 type: "success",
@@ -217,7 +227,7 @@ export default function UserInterfaceSettingsPanel() {
     useEditorCommands({
         scopeRef: editorRef,
         page: true,
-        save: loading ? undefined : save,
+        save: loading || section === "general" ? undefined : save,
         isSaving: saving,
         undo: editor.undo,
         redo: editor.redo,
@@ -243,7 +253,7 @@ export default function UserInterfaceSettingsPanel() {
                             {isAdmin ? "Darstellung und Bedienhilfen zentral verwalten." : "Darstellung und Bedienhilfen persönlich für deinen Account verwalten."}
                         </p>
                     </div>
-                    <button
+                    {section !== "general" && <button
                         type="button"
                         data-keybinding-action="apply"
                         onClick={save}
@@ -251,8 +261,12 @@ export default function UserInterfaceSettingsPanel() {
                         className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {saving ? "Speichert …" : "Einstellungen speichern"}
-                    </button>
+                    </button>}
                 </header>
+
+                <SettingsDraftStatus dirty={dirty} saving={saving} onDiscard={() => {
+                    editor.reset({ companySettings: saved[0], homePreferences: saved[1] }); setMessage(null);
+                }} />
 
                 {message && (
                     <div className={`rounded-lg border px-4 py-3 text-sm ${
@@ -264,7 +278,7 @@ export default function UserInterfaceSettingsPanel() {
                     </div>
                 )}
 
-                <nav aria-label="Bereiche der Benutzeroberfläche" className="overflow-x-auto border-b border-gray-700">
+                {!section && <nav aria-label="Bereiche der Benutzeroberfläche" className="overflow-x-auto border-b border-gray-700">
                     <div className="flex min-w-max gap-1">
                         {interfaceTabs.map(([id, label]) => (
                             <button
@@ -284,7 +298,7 @@ export default function UserInterfaceSettingsPanel() {
                             </button>
                         ))}
                     </div>
-                </nav>
+                </nav>}
 
                 {activeTab === "home" && <HomeSettings
                     role={user?.role}

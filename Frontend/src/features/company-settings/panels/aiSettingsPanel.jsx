@@ -1,3 +1,5 @@
+import { useSettingsDraft } from "../useSettingsDraft.js";
+import SettingsDraftStatus from "../SettingsDraftStatus.jsx";
 import { useEffect, useState } from "react";
 import axios from "axios";
 
@@ -24,6 +26,10 @@ export default function AiSettingsPanel() {
     const [savingCredential, setSavingCredential] = useState(false);
     const [message, setMessage] = useState(null);
 
+    const { dirty, saved, markSaved } = useSettingsDraft([companySettings], {
+        pending: saving || savingCredential, extraDirty: Boolean(apiKey)
+    });
+
     useEffect(() => {
         let active = true;
         Promise.all([
@@ -32,6 +38,7 @@ export default function AiSettingsPanel() {
         ]).then(([settings, credential]) => {
             if (!active) return;
             setCompanySettings(settings);
+            markSaved([settings]);
             setCredentialStatus(credential.data);
         }).catch(error => {
             console.error("AI-Einstellungen konnten nicht geladen werden", error);
@@ -60,6 +67,7 @@ export default function AiSettingsPanel() {
                 uploadFunction: { upload: uploadJSONFile, path: "/api/settings/company" }
             });
             setCompanySettings(normalized);
+            markSaved([normalized]);
             setMessage({ type: "success", text: "AI-Verknüpfung gespeichert." });
         } catch (error) {
             setMessage({ type: "error", text: error.response?.data?.message || "Die AI-Verknüpfung konnte nicht gespeichert werden." });
@@ -98,12 +106,16 @@ export default function AiSettingsPanel() {
         }
     };
 
-    if (loading || !companySettings) return <div className="h-full overflow-y-auto p-6 text-sm text-gray-500">AI-Einstellungen werden geladen …</div>;
+    if (loading) return <div role="status" className="p-6 text-sm text-gray-400">KI-Einstellungen werden geladen …</div>;
+    if (!companySettings) return <p role="alert" className="ui-alert m-4">{message?.text}</p>;
     const settings = companySettings.aiIntegration;
 
     return (
         <div className="responsive-settings-panel h-full overflow-y-auto p-6">
             <div className="max-w-4xl space-y-6">
+                <SettingsDraftStatus dirty={dirty} saving={saving || savingCredential} onDiscard={() => {
+                    setCompanySettings(saved[0]); setApiKey(""); setMessage(null);
+                }} />
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                         <div className="text-xs font-semibold uppercase tracking-wider text-blue-400">AI</div>
