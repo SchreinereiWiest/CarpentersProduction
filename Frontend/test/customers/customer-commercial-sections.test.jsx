@@ -16,8 +16,8 @@ import CommercialDocumentModal from "../../src/features/commercial/CommercialDoc
 import { CustomerProjectsList } from "../../src/features/customers/components/CustomerCommercialSections.jsx";
 
 const projects = [
-  { id: "project-1", title: "Küche", status: "active", startDate: "2026-11-01T00:00:00.000Z", commission: { id: "commission-1" } },
-  { id: "project-2", title: "Garderobe", status: "active", startDate: "2026-11-02T00:00:00.000Z", commission: null }
+  { id: "project-1", title: "Küche", status: "active", startDate: "2026-11-01T00:00:00.000Z", commissionId: "commission-1" },
+  { id: "project-2", title: "Garderobe", status: "active", startDate: "2026-11-02T00:00:00.000Z", commissionId: null }
 ];
 const commissions = [{ id: "commission-1", title: "Hausausbau", commissionNumber: "K-1", projects: [projects[0]] }];
 
@@ -34,14 +34,12 @@ describe("Kundenprojekte und Belege", () => {
     expect(openDocument).toHaveBeenCalledWith({ type: "commission", id: "commission-1", label: "Hausausbau" });
   });
 
-  it("blendet im Kommissionierungsmodus bestehende Gruppen aus und wählt graue Einzelprojekte", () => {
+  it("blendet im Kommissionierungsmodus bestehende Gruppen aus und wählt Einzelprojekte per Checkbox", () => {
     const toggle = vi.fn();
     render(<MemoryRouter><CustomerProjectsList projects={projects} commissions={commissions} selectionMode selectedProjectIds={[]} onToggleProject={toggle} onOpenDocument={vi.fn()} onRemoveCommission={vi.fn()} /></MemoryRouter>);
     expect(screen.queryByText("Hausausbau")).not.toBeInTheDocument();
     expect(screen.queryByText("Küche")).not.toBeInTheDocument();
-    const row = screen.getByText("Garderobe").closest("tr");
-    expect(row).toHaveClass("bg-slate-700/45");
-    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Garderobe" }));
     expect(toggle).toHaveBeenCalledWith("project-2");
   });
 

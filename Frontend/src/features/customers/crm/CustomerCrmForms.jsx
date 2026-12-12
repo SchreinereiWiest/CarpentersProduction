@@ -3,7 +3,7 @@ import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useState } from "react";
 import { initialAppointmentTimes } from "./customerCrmUtils.js";
 
-const inputClass = "mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500";
+const inputClass = "mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)]";
 const labelClass = "block text-xs font-semibold uppercase tracking-wide text-slate-400";
 
 export function CommunicationForm({ projects, busy, onSubmit, onCancel }) {
@@ -72,8 +72,8 @@ export function CommunicationForm({ projects, busy, onSubmit, onCancel }) {
       </div>
       {error && <p role="alert" className="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-300">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300">Abbrechen</button>
-        <button type="submit" data-editor-save disabled={busy} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-50">{busy ? "Speichern…" : "Kontakt speichern"}</button>
+        <button type="button" onClick={onCancel} className="ui-button">Abbrechen</button>
+        <button type="submit" data-editor-save disabled={busy} className="ui-button ui-button--primary">{busy ? "Speichern…" : "Kontakt speichern"}</button>
       </div>
     </form>
   );
@@ -158,8 +158,8 @@ export function AppointmentForm({ projects, addresses, busy, onSubmit, onCancel 
       </div>
       {error && <p role="alert" className="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-300">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300">Abbrechen</button>
-        <button type="submit" data-editor-save disabled={busy} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-50">{busy ? "Speichern…" : "Termin speichern"}</button>
+        <button type="button" onClick={onCancel} className="ui-button">Abbrechen</button>
+        <button type="submit" data-editor-save disabled={busy} className="ui-button ui-button--primary">{busy ? "Speichern…" : "Termin speichern"}</button>
       </div>
     </form>
   );

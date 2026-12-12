@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  auth: { user: { role: "admin", features: ["crm", "work-preparation", "calculation"] } },
+  commercial: vi.fn(),
   load: vi.fn(),
   createCommunication: vi.fn(),
   createAppointment: vi.fn(),
@@ -26,7 +28,40 @@ vi.mock("../../src/shared/components/sideBar.jsx", () => ({
   default: () => <div data-testid="sidebar" />
 }));
 
-import CustomerCrmPage from "../../src/features/customers/pages/CustomerCrmPage.jsx";
+vi.mock("../../src/app/providers/AuthContext.js", () => ({ useAuth: () => mocks.auth }));
+vi.mock("../../src/features/commercial/commercialApi.js", () => ({
+  loadCustomerCommercial: mocks.commercial,
+  createCommission: vi.fn(),
+  createCommercialDocument: vi.fn(),
+  deleteCommission: vi.fn()
+}));
+
+vi.mock("../../src/features/projects/import/ProjectImportDialog.jsx", () => ({ default: () => null }));
+
+import CustomerDetailsPage from "../../src/features/customers/pages/CustomerDetailsPage.jsx";
+import ProtectedRoute from "../../src/app/routing/ProtectedRoute.jsx";
+
+function RoutesForContact() {
+  const navigate = useNavigate();
+  return <>
+    <button onClick={() => navigate(-1)}>Browser zurück</button>
+    <Routes>
+      <Route path="/" element={<div>Startseite</div>} />
+      {[
+        ["/Kontakte/:userid", "overview"],
+        ["/Kontakte/info/:userid", "overview"],
+        ["/Kontakte/info/:userid/crm", "crm"],
+        ["/Kontakte/info/:userid/projekte", "projects"],
+        ["/Kontakte/info/:userid/dokumente", "documents"]
+      ].map(([path, section]) => <Route key={path} path={path} element={
+        <ProtectedRoute requiredRole="admin" requiredFeatures={["crm"]}><CustomerDetailsPage section={section} /></ProtectedRoute>
+      } />)}
+    </Routes>
+  </>;
+}
+
+const renderContact = (path = "/Kontakte/info/customer-1/crm") =>
+  render(<MemoryRouter initialEntries={[path]}><RoutesForContact /></MemoryRouter>);
 
 const crmData = {
   customer: {
@@ -64,24 +99,20 @@ const crmData = {
 
 describe("Kunden-CRM", () => {
   beforeEach(() => {
+    mocks.auth.user = { role: "admin", features: ["crm", "work-preparation", "calculation"] };
+    mocks.load.mockClear();
     mocks.load.mockResolvedValue(crmData);
+    mocks.commercial.mockResolvedValue({ commissions: [], documents: [], loadErrors: [] });
     mocks.createCommunication.mockResolvedValue({ id: "communication-1" });
   });
 
   it("zeigt verknüpfte Kalendertermine und erfasst manuellen Schriftverkehr", async () => {
-    render(
-      <MemoryRouter initialEntries={["/Kontakte/info/customer-1/crm"]}>
-        <Routes>
-          <Route path="/Kontakte/info/:userid/crm" element={<CustomerCrmPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
+    renderContact();
 
-    expect(await screen.findByText("CRM · Anna Muster")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Muster Möbel", level: 1 })).toBeInTheDocument();
     expect(screen.getByText("Montage Küche")).toBeInTheDocument();
-    expect(screen.getByText("Küche Muster", { selector: "h3" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Kontakt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kontakt erfassen" }));
     fireEvent.change(screen.getByLabelText("Art"), { target: { value: "letter" } });
     fireEvent.change(screen.getByPlaceholderText("Gesprächsnotiz oder Inhalt des Schriftverkehrs"), {
       target: { value: "Angebot per Post versendet" }
@@ -131,13 +162,7 @@ describe("Kunden-CRM", () => {
       integrations: { paperlessBaseUrl: "https://paperless.example.de" }
     });
 
-    render(
-      <MemoryRouter initialEntries={["/Kontakte/info/customer-1/crm"]}>
-        <Routes>
-          <Route path="/Kontakte/info/:userid/crm" element={<CustomerCrmPage />} />
-        </Routes>
-      </MemoryRouter>
-    );
+    renderContact();
 
     expect(await screen.findByText("Neue Zeichnung")).toBeInTheDocument();
     expect(screen.getByText("Automatisch · Eingehend")).toBeInTheDocument();
@@ -152,11 +177,9 @@ describe("Kunden-CRM", () => {
     expect(screen.queryByRole("button", { name: "Löschen" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Vollbild öffnen" }));
-    const dialog = screen.getByRole("dialog", { name: /Kontaktverlauf · Anna Muster/ });
+    const dialog = screen.getByRole("dialog", { name: /Kontaktverlauf · Muster Möbel/ });
     expect(dialog).toBeInTheDocument();
-    expect(dialog.parentElement).toHaveClass("backdrop-blur-md");
-    expect(document.body.style.overflow).toBe("hidden");
-    fireEvent.mouseDown(dialog.parentElement);
+    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
@@ -188,11 +211,7 @@ describe("Kunden-CRM", () => {
     });
     mocks.savePhoneNote.mockResolvedValue({ id: "call-communication-1", content: "Rückruf vereinbart" });
 
-    render(
-      <MemoryRouter initialEntries={["/Kontakte/info/customer-1/crm"]}>
-        <Routes><Route path="/Kontakte/info/:userid/crm" element={<CustomerCrmPage />} /></Routes>
-      </MemoryRouter>
-    );
+    renderContact();
 
     expect(await screen.findByText("Automatisch · Telefonat")).toBeInTheDocument();
     expect(screen.getByText(/Asterisk · 2 Min. 5 Sek./)).toBeInTheDocument();
@@ -204,4 +223,52 @@ describe("Kunden-CRM", () => {
       "Rückruf vereinbart"
     ));
   });
+  it("öffnet Projekte und Belege unter demselben Kontaktkopf und kehrt per Verlauf zurück", async () => {
+    mocks.load.mockResolvedValue({
+      ...crmData,
+      customer: {
+        ...crmData.customer,
+        email: "info@example.de",
+        addresses: [{ id: "home", city: "Stuttgart" }, { id: "work", city: "Esslingen" }],
+        projects: [
+          { ...crmData.customer.projects[0], commissionId: "commission-1" },
+          { id: "project-2", title: "Empfangstheke", status: "inactive" }
+        ]
+      }
+    });
+    mocks.commercial.mockResolvedValue({
+      commissions: [{ id: "commission-1", title: "Innenausbau" }],
+      documents: [{ id: "invoice-1", title: "Abschlussrechnung", documentType: "invoice" }],
+      loadErrors: []
+    });
+    renderContact("/Kontakte/customer-1");
+    expect(await screen.findByRole("heading", { name: "Muster Möbel" })).toBeInTheDocument();
+    expect(screen.getByText("Esslingen")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Adresse 2 bearbeiten" })).toHaveAttribute("href", "/Kontakte/edit/customer-1?adresse=work");
+    fireEvent.click(screen.getByRole("link", { name: "Projekte & Kommissionen" }));
+    expect(await screen.findByRole("link", { name: "Küche Muster" })).toHaveAttribute("href", "/Projects/project-1");
+    expect(screen.getByRole("link", { name: "Großkalkulation" })).toHaveAttribute("href", "/Kommissionen/commission-1");
+    expect(screen.getByText("Empfangstheke")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Dokumente & Belege" }));
+    expect(await screen.findByRole("link", { name: /Abschlussrechnung/ })).toHaveAttribute("href", "/Belege/invoice-1");
+    expect(screen.getByRole("link", { name: "info@example.de" })).toHaveAttribute("href", "mailto:info@example.de");
+    fireEvent.click(screen.getByRole("button", { name: "Browser zurück" }));
+    expect(await screen.findByText("Empfangstheke")).toBeInTheDocument();
+  });
+
+  it("öffnet den Projekttab per Deep Link für einen Privatkontakt ohne Projekte", async () => {
+    mocks.load.mockResolvedValue({ customer: { ...crmData.customer, companyName: null, projects: [] } });
+    renderContact("/Kontakte/info/customer-1/projekte");
+    expect(await screen.findByRole("heading", { name: "Anna Muster" })).toBeInTheDocument();
+    expect(screen.getByText("Noch keine Projekte vorhanden.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Projekte & Kommissionen" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("lädt bei fehlendem CRM-Feature keine geschützten Kontaktdaten", async () => {
+    mocks.auth.user = { role: "admin", features: ["work-preparation"] };
+    renderContact();
+    expect(await screen.findByText("Startseite")).toBeInTheDocument();
+    expect(mocks.load).not.toHaveBeenCalled();
+  });
+
 });

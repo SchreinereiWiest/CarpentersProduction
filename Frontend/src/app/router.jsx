@@ -41,7 +41,6 @@ import { ManagementDocuments } from "../features/management/documents/documents.
 import ProtectedRoute from "./routing/ProtectedRoute.jsx";
 import PublicRoute from "./routing/PublicRoute.jsx";
 import CalendarPage from "../features/calendar/CalendarPage.jsx";
-import CustomerCrmPage from "../features/customers/pages/CustomerCrmPage.jsx";
 import WorkspaceRoot from "../shared/workspace/WorkspaceRoot.jsx";
 import GlobalPhoneCallLayer from "../features/contact-history/GlobalPhoneCallLayer.jsx";
 import OnboardingGate from "../features/onboarding/OnboardingGate.jsx";
@@ -127,7 +126,9 @@ export default function AppRouter() {
           <Route path="/Kontakte/new" element={protectedPage(<NewContactPage />, "admin", ["crm"])} />
           <Route path="/Kontakte/info/:userid" element={protectedPage(<ContactDetailsPage />, "admin", ["crm"])} />
           <Route path="/Kontakte/:userid" element={protectedPage(<ContactDetailsPage />, "admin", ["crm"])} />
-          <Route path="/Kontakte/info/:userid/crm" element={protectedPage(<CustomerCrmPage />, "admin", ["crm"])} />
+          <Route path="/Kontakte/info/:userid/crm" element={protectedPage(<ContactDetailsPage section="crm" />, "admin", ["crm"])} />
+          <Route path="/Kontakte/info/:userid/projekte" element={protectedPage(<ContactDetailsPage section="projects" />, "admin", ["crm"])} />
+          <Route path="/Kontakte/info/:userid/dokumente" element={protectedPage(<ContactDetailsPage section="documents" />, "admin", ["crm"])} />
           <Route path="/Kontakte/edit/:userid" element={protectedPage(<EditContactPage />, "admin", ["crm"])} />
           <Route path="/Kontakte/NewProject/:userId" element={protectedPage(<CabinetEditorPage />, "admin", ["crm", "work-preparation"])} />
           <Route path="/Kommissionen/:commissionId" element={protectedPage(<CommissionPage />, "admin", ["crm", "work-preparation", "calculation"])} />

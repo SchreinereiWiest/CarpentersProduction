@@ -105,3 +105,17 @@ Kürzel zum Anwenden.
   Suche über die betroffenen Entitäten, Ergebnislimits und stabile Links auf die
   vorhandenen Datensätze. Die Kontakt- und Projektfilter arbeiten bereits mit
   den jeweiligen Listenquellen.
+
+### Erweiterungspunkte für Serienbriefe nach #199
+
+- Die Kontaktliste ist der Einstieg für eine spätere Empfängerauswahl. Filter
+  und Seitennummer stehen in der URL. Die Auswahl sollte über Kontakt-IDs und
+  anschließend über explizit gewählte bestehende Adress-IDs erfolgen.
+- Die Kontaktübersicht zeigt Person, Firma und alle vorhandenen Adressen.
+  „Adresse bearbeiten“ übergibt die jeweilige Adress-ID an das vorhandene
+  Kontaktformular. Das aktuelle Schema definiert keine Anrede, Postadresse
+  oder Lieferadresse als eigene Kategorie.
+- Eine spätere Aktion im Bereich „Dokumente & Belege“ kann die gewählte
+  Empfängerliste an Briefvorlage, Vorschau und PDF-Ausgabe übergeben. Dabei sind
+  Zugriffsrechte, Auswahl und zulässiger Verwendungszweck serverseitig zu
+  prüfen. Das Newsletter-Feld dokumentiert ausschließlich den Newsletter-Status.
