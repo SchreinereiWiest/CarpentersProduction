@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 
 const HISTORY_LIMIT = 80;
 
@@ -64,11 +64,13 @@ export function useEditorHistory(initialValue) {
             if (interaction.current === group) interaction.current = null;
         });
     };
+    const reset = useCallback(value => dispatch({ type: "reset", value }), []);
+
     return {
         history,
         commit: (value, group = interaction.current) => dispatch({ type: "commit", value, group }),
         sync: value => dispatch({ type: "sync", value }),
-        reset: value => dispatch({ type: "reset", value }),
+        reset,
         undo: () => dispatch({ type: "undo" }),
         redo: () => dispatch({ type: "redo" }),
         canUndo: history.past.length > 0,

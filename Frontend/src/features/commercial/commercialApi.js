@@ -1,9 +1,9 @@
 import axios from "axios";
 
-export const loadCustomerCommercial = async customerId => {
+export const loadCustomerCommercial = async (customerId, { signal } = {}) => {
   const [commissions, documents] = await Promise.allSettled([
-    axios.get(`/api/commercial/customers/${customerId}/commissions`),
-    axios.get(`/api/commercial/customers/${customerId}/documents`)
+    axios.get(`/api/commercial/customers/${customerId}/commissions`, { signal }),
+    axios.get(`/api/commercial/customers/${customerId}/documents`, { signal })
   ]);
   return {
     commissions: commissions.status === "fulfilled" ? commissions.value.data.commissions || [] : [],

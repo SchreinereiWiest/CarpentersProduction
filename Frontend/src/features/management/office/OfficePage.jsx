@@ -1,3 +1,4 @@
+import { EmptyState, PageHeader, StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { dateInBerlin } from "@Engine/management/utils/dates.mjs";
@@ -18,7 +19,7 @@ const groups = {
 const receiptStatuses = { inbox: "Im Eingang", linked: "Zugeordnet", dismissed: "Ausgeblendet", processing: "In Verarbeitung" };
 const commercialStatuses = { sent: "Versendet", accepted: "Angenommen" };
 const repeatLabels = { 1: "Monatlich", 3: "Quartalsweise", 12: "Jährlich" };
-const linkClass = "text-sm text-sky-300 hover:underline";
+const linkClass = "ui-link text-sm";
 const gridCard = `${card} flex flex-wrap items-start justify-between gap-3 p-3`;
 const isoToday = () => dateInBerlin(new Date());
 const plusDays = (date, days) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
@@ -44,9 +45,9 @@ function useOfficeData(path, params, revision) {
 }
 
 function Results({ result, empty, children }) {
-  if (result.error) return <p role="alert" className="text-sm text-rose-300">{result.error}</p>;
+  if (result.error) return <p role="alert" className="ui-alert text-sm">{result.error}</p>;
   if (!result.data) return <p role="status" className="text-sm text-slate-400">Wird geladen …</p>;
-  if (empty && !result.data.rows?.length) return <p className="text-sm text-slate-400">{empty}</p>;
+  if (empty && !result.data.rows?.length) return <EmptyState>{empty}</EmptyState>;
   return children(result.data);
 }
 
@@ -109,17 +110,22 @@ function Documents({ mode, filter, revision, navigate, onTask, onSource, onPlan,
         {data.paperlessEnabled ? data.lastSyncAt ? `Letzter Paperless-Abgleich ${new Date(data.lastSyncAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}` : "Kein Paperless-Abgleich erfasst" : "Paperless-Abgleich nicht aktiv"}
         {data.syncFailed && " · Der letzte Abgleich meldete einen Fehler."}
       </p>}
-      {!data.rows.length && <p className="text-sm text-slate-400">Für diesen Filter sind keine Einträge vorhanden.</p>}
+      {!data.rows.length && <EmptyState>Für diesen Filter sind keine Einträge vorhanden.</EmptyState>}
       {mode === "tasks" ? <TaskList rows={data.rows} onTask={onTask} /> : <ul className="space-y-2">{data.rows.map(doc => <li key={doc.id} className={gridCard}>
         <div className="min-w-0">
-          <div className="break-words font-medium">{[doc.documentNumber, doc.title].filter(Boolean).join(" · ")}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="break-words font-medium">{[doc.documentNumber, doc.title].filter(Boolean).join(" · ")}</span>
+            <StatusIndicator tone={doc.status === "linked" || doc.status === "accepted" ? "success" : "neutral"}>
+              {receiptStatuses[doc.status] ?? commercialStatuses[doc.status] ?? doc.status}
+            </StatusIndicator>
+          </div>
           {doc.fileName && doc.fileName !== doc.title && <p className="break-words text-xs text-slate-400">{doc.fileName}</p>}
           <p className="text-sm text-slate-300">{[doc.correspondent || customerLabel(doc.customer), doc.project?.title, mode === "receipts" ? `Eingang ${germanDate(doc.receivedAt)}` : `Fällig ${germanDate(doc.dueAt)}`, mode === "invoices" ? euro(doc.totals?.gross) : null].filter(Boolean).join(" · ")}</p>
           {mode === "receipts" && <p className="text-sm text-slate-400">
-            {doc.remoteCreatedAt ? `Belegdatum ${germanDate(doc.remoteCreatedAt)} · ` : ""}Beleg {receiptStatuses[doc.status] || doc.status} · Auftrag {doc.assignment ? assignmentStatuses[doc.assignment.status] : "nicht zugewiesen"}{doc.assignment?.dueDate ? ` · Auftragsfrist ${germanDate(doc.assignment.dueDate)}` : ""}{doc.assignment?.assignees.length ? ` · ${doc.assignment.assignees.map(person => person.name).join(", ")}` : ""}
+            {doc.remoteCreatedAt ? `Belegdatum ${germanDate(doc.remoteCreatedAt)} · ` : ""}Auftrag {doc.assignment ? assignmentStatuses[doc.assignment.status] : "nicht zugewiesen"}{doc.assignment?.dueDate ? ` · Auftragsfrist ${germanDate(doc.assignment.dueDate)}` : ""}{doc.assignment?.assignees.length ? ` · ${doc.assignment.assignees.map(person => person.name).join(", ")}` : ""}
           </p>}
           {mode === "invoices" && doc.assignment && <p className="text-sm text-slate-400">Auftrag {assignmentStatuses[doc.assignment.status]} · {doc.assignment.assignees.map(person => person.name).join(", ")}</p>}
-          <p className="text-sm text-slate-400">{mode === "invoices" && `Beleg ${commercialStatuses[doc.status]} · `}{doc.plan?.cancelled ? "Planung storniert" : doc.plan || doc.planId ? "Planung vorhanden" : "Ohne Planung"}{doc.plan && ` · Fällig ${germanDate(doc.plan.dueDate)} · ${euro(doc.plan.amount)}`}</p>
+          <p className="text-sm text-slate-400">{doc.plan?.cancelled ? "Planung storniert" : doc.plan || doc.planId ? "Planung vorhanden" : "Ohne Planung"}{doc.plan && ` · Fällig ${germanDate(doc.plan.dueDate)} · ${euro(doc.plan.amount)}`}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {mode === "receipts" ? <>
@@ -328,12 +334,9 @@ export default function OfficePage() {
     else close();
   };
   return <div className="space-y-4">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold">Büro</h1>
-      <button type="button" className={btn} onClick={update}>Aktualisieren</button>
-    </header>
+    <PageHeader title="Büro" actions={<button type="button" className={btn} onClick={update}>Aktualisieren</button>} />
     <nav aria-label="Büroansichten" className="flex flex-wrap gap-2">
-      {Object.entries(sections).map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)} className={section === id ? primary : btn}>{label}</button>)}
+      {Object.entries(sections).map(([id, label]) => <button key={id} type="button" aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)} className="ui-nav-link rounded-md px-3 py-2 text-sm font-medium">{label}</button>)}
     </nav>
     {section === "overview" && <Overview revision={revision} navigate={navigate} onTask={task} onPlan={openPlan} />}
     {section === "documents" && <Documents key={`${mode}-${filter}`} mode={mode} filter={filter} revision={revision} navigate={navigate} onTask={task} onSource={source} onPlan={openPlan} onPreview={setPreview} crm={crm} />}

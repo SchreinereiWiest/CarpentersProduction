@@ -11,7 +11,7 @@ export const statuses = {
   completed: "Abgeschlossen", cancelled: "Storniert"
 };
 export const customerLabel = customer => customer?.companyName || [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
-export const btn = "rounded-lg border border-slate-600 px-3 py-2 text-sm hover:bg-slate-700 disabled:opacity-50";
-export const primary = "rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-50";
+export const btn = "ui-button";
+export const primary = "ui-button ui-button--primary";
 export const field = "w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm";
 export const card = "rounded-xl border border-slate-700 bg-slate-800/60";

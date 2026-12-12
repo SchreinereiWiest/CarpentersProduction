@@ -1,194 +1,118 @@
-import { useEffect, useState } from 'react'
-import SideBar from '../../../shared/components/sideBar.jsx'
-import { Link } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import axios from "axios";
-import { useNavigate } from 'react-router';
+import SideBar from "../../../shared/components/sideBar.jsx";
+import { EmptyState, PageHeader, StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
+import { customerDisplayName, customerStatusLabels } from "../crm/customerCrmUtils.js";
 
+const fieldClass = "min-h-10 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)]";
 
-function Contacts() {
-
-  const [customers, setCustomers] = useState([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState("");
-  const [activeSearch, setActiveSearch] = useState("");
-
+export default function ContactsPage() {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const search = params.get("search") || "";
+  const type = params.get("type") || "";
+  const status = params.get("status") || "";
+  const page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
+  const [result, setResult] = useState(null);
+  const contactLinkState = { contactsList: `/Kontakte${params.size ? `?${params}` : ""}` };
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-    const fetchCustomers = async () => {
-      try {
-        setLoading(true);
+    axios.get("/api/customers/all", { params: { page, search, type, status }, signal })
+      .then(({ data }) => { if (!signal.aborted) setResult({ page, search, type, status, data }); })
+      .catch(() => { if (!signal.aborted) setResult({ page, search, type, status, error: true }); });
+    return () => controller.abort();
+  }, [page, search, type, status]);
 
-        const response = activeSearch
-          ? await axios.get(
-              `/api/customers/search?search=${encodeURIComponent(activeSearch)}&includeDisplayStatus=true`
-            )
-          : await axios.get(`/api/customers/all?page=${currentPage}`);
+  const current = result?.page === page && result.search === search && result.type === type && result.status === status ? result : null;
+  const customers = current?.data?.customers ?? [];
+  const totalPages = Math.max(1, current?.data?.totalPages ?? 1);
+  function update(filters) {
+    const updated = { search, status, type, ...filters };
+    setParams(Object.fromEntries(Object.entries(updated).filter(([, value]) => value)));
+  }
 
-        if (cancelled) return;
-
-        if (activeSearch) {
-          setCustomers(response.data);
-          setTotalPages(1);
-        } else {
-          setCustomers(response.data.customers);
-          setTotalPages(response.data.totalPages);
-        }
-      } catch (error) {
-        if (!cancelled) console.error(error);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    fetchCustomers();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSearch, currentPage]);
-
-  const handleSearch = (event) => {
-    event.preventDefault();
-    setCurrentPage(1);
-    setActiveSearch(search.trim());
-  };
-
-return (
-<>
-    <div className='h-screen bg-gray-900 text-white flex justify-left'>
-
-        <SideBar selected={5} className="flex-1" />
-
-        <main className="h-full min-w-0 flex-1 overflow-y-auto pt-4 sm:pt-10">
-            <div className="flex flex-col gap-3 px-4 sm:px-6 lg:relative lg:flex-row lg:items-center">
-                <form
-                    onSubmit={handleSearch}
-                    data-tour="contacts-search"
-                    className="flex w-full max-w-xl rounded-full border bg-gray-50 px-4 py-2 focus-within:border-gray-300 sm:mx-auto sm:px-6">
-                    <input type="search" placeholder="Kunden suchen"
-                        aria-label="Kunden suchen"
-                        className="w-full border-0 bg-transparent px-0 py-0 pr-2 font-semibold text-gray-900 focus:outline-none focus:ring-0 sm:pr-4"
-                        name="search"
-                        value={search}
-                        onChange={(event) => setSearch(event.target.value)} />
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        className="hover:bg-gray-700 transition duration-300 flex flex-row items-center justify-center min-w-[130px] px-4 rounded-full font-medium tracking-wide border disabled:cursor-not-allowed disabled:opacity-50 transition ease-in-out duration-150 text-base bg-gray-900 text-white font-medium tracking-wide border-transparent py-1.5 h-[38px] -mr-3">
-                        {loading ? "Suche..." : "Suchen"}
-                    </button>
-                </form>
-
-                <div className="lg:absolute lg:right-12 xl:right-24">
-                    <Link data-tour="contacts-new" to="/Kontakte/new"
-                        className="flex h-12 w-full items-center justify-center rounded-full bg-gray-700 px-4 text-white transition duration-300 hover:bg-gray-600 lg:mx-4 lg:w-auto">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-                            className="size-6">
-                            <path fillRule="evenodd"
-                                d="M12 3.75a.75.75 0 0 1 .75.75v6.75h6.75a.75.75 0 0 1 0 1.5h-6.75v6.75a.75.75 0 0 1-1.5 0v-6.75H4.5a.75.75 0 0 1 0-1.5h6.75V4.5a.75.75 0 0 1 .75-.75Z"
-                                clipRule="evenodd" />
-                        </svg>
-                        <span className="ml-2 text-gray-300 font-medium">Neuer Kontakt</span>
-                    </Link>
-
-                </div>
-
-            </div>
-
-            <div data-tour="contacts-list" className="mx-4 overflow-hidden rounded-lg pt-6 md:mx-10 md:pt-10">
-                <table className="responsive-card-table w-full table-fixed">
-                    <thead>
-                        <tr className="bg-gray-800">
-                            <th className="w-1/4 py-4 px-6 text-left text-gray-300 font-bold uppercase">Name</th>
-                            <th className="w-1/4 py-4 px-6 text-left text-gray-300 font-bold uppercase">Email</th>
-                            <th className="w-1/4 py-4 px-6 text-left text-gray-300 font-bold uppercase">Phone</th>
-                            <th className="w-1/4 py-4 px-6 text-left text-gray-300 font-bold uppercase">Adress</th>
-                            <th className="w-1/4 py-4 px-6 text-left text-gray-300 font-bold uppercase">Status</th>
-                        </tr>
-                    </thead>
-
-                    <tbody>
-
-                      
-  {customers.map((customer) => (
-    <tr
-      key={customer.id}
-      data-tour-contact-route={`/Kontakte/info/${customer.id}`}
-      className="bg-gray-700 hover:bg-gray-600 transition duration-300 cursor-pointer"
-      onClick={() => {navigate(`/Kontakte/info/${customer.id}`)}}
-    >
-      <td data-label="Name" className="py-4 px-6">
-        {customer.firstName} {customer.lastName}
-      </td>
-
-      <td data-label="E-Mail" className="py-4 px-6 truncate">
-        {customer.email}
-      </td>
-
-      <td data-label="Telefon" className="py-4 px-6">
-        {customer.phoneMobile}
-      </td>
-
-      <td data-label="Ort" className="py-4 px-6">
-        {customer.addresses?.[0]?.city}
-      </td>
-
-      <td data-label="Status" className="py-4 px-6">
-        <span
-          className={`py-1 px-2 rounded-full text-xs text-white ${
-            customer.customerStatus === "active"
-              ? "bg-green-500"
-              : "bg-red-500"
-          }`}
-        >
-          {customer.customerStatus}
-        </span>
-      </td>
-    </tr>
-  ))}
-  {!loading && customers.length === 0 && (
-    <tr className="bg-gray-700">
-      <td colSpan="5" className="py-8 px-6 text-center text-gray-300">
-        {activeSearch ? "Keine Kunden gefunden." : "Keine Kunden vorhanden."}
-      </td>
-    </tr>
-  )}
-</tbody>
-                </table>
-            </div>
-            <div className="flex justify-center items-center gap-4 mt-6">
-  <button
-    disabled={currentPage === 1}
-    onClick={() =>
-      setCurrentPage((prev) => prev - 1)
-    }
-    className="bg-gray-700 px-4 py-2 rounded disabled:opacity-50"
-  >
-    Zurück
-  </button>
-
-  <span>
-    Seite {currentPage} von {totalPages}
-  </span>
-
-  <button
-    disabled={currentPage === totalPages}
-    onClick={() =>
-      setCurrentPage((prev) => prev + 1)
-    }
-    className="bg-gray-700 px-4 py-2 rounded disabled:opacity-50"
-  >
-    Weiter
-  </button>
-</div>
-        </main>
+  return (
+    <div className="flex h-dvh overflow-hidden bg-gray-900 text-white">
+      <SideBar selected={5} />
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 sm:px-7">
+          <PageHeader title="Kontakte" actions={<Link className="ui-button ui-button--primary"
+            data-tour="contacts-new" to="/Kontakte/new">Neuer Kontakt</Link>} />
+          <div className="flex flex-wrap items-end gap-3">
+            <form key={search} data-tour="contacts-search" className="flex min-w-0 flex-1 flex-wrap items-end gap-2"
+              onSubmit={event => {
+                event.preventDefault();
+                update({ search: new FormData(event.currentTarget).get("search").trim() });
+              }}>
+              <label className="min-w-0 flex-1 text-sm text-gray-300">
+                Kontakte suchen
+                <input type="search" name="search" defaultValue={search} placeholder="Name, Firma oder E-Mail"
+                  className={`mt-1 block w-full ${fieldClass}`} />
+              </label>
+              <button type="submit" className="ui-button">Suchen</button>
+            </form>
+            <label className="text-sm text-gray-300">Kontaktart
+              <select className={`mt-1 block w-full ${fieldClass}`} value={type} onChange={event => update({ type: event.target.value })}>
+                <option value="">Alle Kontakte</option>
+                <option value="company">Firmen</option>
+                <option value="person">Privatkontakte</option>
+              </select>
+            </label>
+            <label className="text-sm text-gray-300">Bestandsstatus
+              <select className={`mt-1 block w-full ${fieldClass}`} value={status} onChange={event => update({ status: event.target.value })}>
+                <option value="">Alle</option>
+                <option value="active">Aktiv</option>
+                <option value="inactive">Nur archivierte Projekte</option>
+              </select>
+            </label>
+          </div>
+          <div data-tour="contacts-list">
+            {!current && <p role="status" className="text-sm text-gray-400">Kontakte werden geladen …</p>}
+            {current?.error && <p role="alert" className="ui-alert text-sm">Die Kontakte konnten nicht geladen werden.</p>}
+            {current?.data && customers.length === 0 && <EmptyState>Keine passenden Kontakte gefunden.</EmptyState>}
+            {customers.length > 0 && <div className="overflow-x-auto rounded-lg">
+              <table className="responsive-card-table w-full table-fixed text-left text-sm">
+                <thead className="bg-gray-800">
+                  <tr>{["Kontakt", "E-Mail", "Telefon", "Ort", "Bestandsstatus"].map(label =>
+                    <th key={label} scope="col" className="px-4 py-3 font-semibold">{label}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {customers.map(customer => {
+                    const path = `/Kontakte/info/${customer.id}`;
+                    const person = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
+                    return <tr key={customer.id} data-tour-contact-route={path}
+                      className="cursor-pointer border-t border-gray-700 bg-gray-800 hover:bg-gray-700"
+                      onClick={event => {
+                        if (event.defaultPrevented || event.target.closest("a, button")) return;
+                        navigate(path, { state: contactLinkState });
+                      }}>
+                      <td data-label="Kontakt" className="break-words px-4 py-3">
+                        <Link className="ui-link font-semibold" to={path} state={contactLinkState}>{customerDisplayName(customer)}</Link>
+                        {customer.companyName && person && <span className="block text-xs text-gray-400">{person}</span>}
+                      </td>
+                      <td data-label="E-Mail" className="break-all px-4 py-3">{customer.email || "—"}</td>
+                      <td data-label="Telefon" className="break-words px-4 py-3">{customer.phoneMobile || customer.phoneLandline || "—"}</td>
+                      <td data-label="Ort" className="break-words px-4 py-3">{customer.addresses?.[0]?.city || "—"}</td>
+                      <td data-label="Bestandsstatus" className="px-4 py-3"><StatusIndicator tone={customer.customerStatus === "active" ? "success" : "neutral"}>
+                        {customerStatusLabels[customer.customerStatus] ?? "—"}
+                      </StatusIndicator></td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+            </div>}
+          </div>
+          {!!current?.data && (totalPages > 1 || page > 1) && <nav aria-label="Kontaktlistenseiten" className="flex flex-wrap items-center justify-center gap-3">
+            <button type="button" className="ui-button" disabled={page <= 1} onClick={() => update({ page: page - 1 })}>Zurück</button>
+            <span className="text-sm text-gray-300">Seite {page} von {totalPages}</span>
+            <button type="button" className="ui-button" disabled={page >= totalPages} onClick={() => update({ page: page + 1 })}>Weiter</button>
+          </nav>}
+        </div>
+      </main>
     </div>
-</>
-);
+  );
 }
-export default Contacts;
