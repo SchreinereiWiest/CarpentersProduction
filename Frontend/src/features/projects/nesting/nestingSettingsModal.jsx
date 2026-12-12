@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
+import { useRef } from "react";
 import NestingSettingsRemaining from "./nestingSettingsRemaining.jsx";
 
 function NestingSettingsModal({
@@ -9,8 +11,22 @@ function NestingSettingsModal({
     onClose
 }) {
 
-    const [localSettings, setLocalSettings] = useState(settings);
-    const [remainingPlates, setRemainingPlates] = useState(settings?.remainingPlates || []);
+    const editor = useEditorHistory({ localSettings: settings, remainingPlates: settings?.remainingPlates ?? [] });
+    const { localSettings, remainingPlates } = editor.history.present;
+    const editorRef = useRef(null);
+    const setLocalSettings = update => editor.commit(current => ({ ...current, localSettings: update(current.localSettings) }));
+    const setRemainingPlates = update => editor.commit(current => ({
+        ...current,
+        remainingPlates: typeof update === "function" ? update(current.remainingPlates) : update
+    }));
+    useEditorCommands({
+        scopeRef: editorRef,
+        save: handleSave,
+        undo: editor.undo,
+        redo: editor.redo,
+        canUndo: editor.canUndo,
+        canRedo: editor.canRedo
+    });
 
 
     function handleChange(event) {
@@ -67,7 +83,7 @@ function NestingSettingsModal({
 
     return (
 
-        <div className="
+        <div ref={editorRef} {...editor.captureProps} role="dialog" aria-modal="true" aria-label="Nesting Einstellungen" className="
             fixed
             inset-0
             z-50

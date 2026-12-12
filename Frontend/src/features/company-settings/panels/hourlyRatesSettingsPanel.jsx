@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 
 const currentYear = Number(new Intl.DateTimeFormat("en-CA", {
@@ -8,7 +10,10 @@ const currentYear = Number(new Intl.DateTimeFormat("en-CA", {
 
 export default function HourlyRatesSettingsPanel() {
   const [year, setYear] = useState(currentYear);
-  const [rates, setRates] = useState([]);
+  const editor = useEditorHistory([]);
+  const rates = editor.history.present;
+  const editorRef = useRef(null);
+  const savePending = useRef(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
@@ -16,32 +21,46 @@ export default function HourlyRatesSettingsPanel() {
   useEffect(() => {
     let active = true;
     axios.get("/api/settings/hourly-rates", { params: { year } })
-      .then(({ data }) => { if (active) setRates(data.rates || []); })
+      .then(({ data }) => { if (active) editor.reset(data.rates || []); })
       .catch(() => { if (active) setMessage({ type: "error", text: "Stundensätze konnten nicht geladen werden." }); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [year]);
 
   const changeRate = (id, field, value) => {
-    setRates((current) => current.map((rate) => rate.id === id ? { ...rate, [field]: value } : rate));
+    editor.commit((current) => current.map((rate) => rate.id === id ? { ...rate, [field]: value } : rate));
   };
 
   const save = async () => {
+    if (loading || savePending.current) return;
+    savePending.current = true;
     setSaving(true);
     setMessage(null);
     try {
       const { data } = await axios.put("/api/settings/hourly-rates", { rates }, { params: { year } });
-      setRates(data.rates || []);
+      editor.sync(current => current === rates ? data.rates || [] : current);
       setMessage({ type: "success", text: "Stundensätze wurden gespeichert." });
     } catch (error) {
       setMessage({ type: "error", text: error.response?.data?.message || "Stundensätze konnten nicht gespeichert werden." });
     } finally {
+      savePending.current = false;
       setSaving(false);
     }
   };
 
+  useEditorCommands({
+    scopeRef: editorRef,
+    page: true,
+    save: loading ? undefined : save,
+    isSaving: saving,
+    undo: editor.undo,
+    redo: editor.redo,
+    canUndo: !loading && editor.canUndo,
+    canRedo: !loading && editor.canRedo
+  });
+
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div ref={editorRef} {...editor.captureProps} className="h-full overflow-y-auto p-6">
       <div className="max-w-4xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -53,7 +72,7 @@ export default function HourlyRatesSettingsPanel() {
               type="number"
               min="2000"
               max="2200"
-              value={year}
+              value={year} disabled={saving}
               onChange={(event) => {
                 setLoading(true);
                 setMessage(null);
@@ -69,7 +88,7 @@ export default function HourlyRatesSettingsPanel() {
         <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
           <div className="flex items-center justify-between gap-4">
             <div><h2 className="font-semibold">Leistungsbereiche</h2><p className="mt-1 text-sm text-gray-500">Die Kalkulation übernimmt diese Sätze als auswählbare Kostenbasis.</p></div>
-            <button type="button" onClick={() => setRates((current) => [...current, { id: crypto.randomUUID(), name: "Neuer Leistungsbereich", rate: 0 }])} className="rounded-lg border border-gray-600 px-4 py-2 text-sm hover:bg-gray-700">+ Stundensatz</button>
+            <button type="button" onClick={() => editor.commit((current) => [...current, { id: crypto.randomUUID(), name: "Neuer Leistungsbereich", rate: 0 }])} className="rounded-lg border border-gray-600 px-4 py-2 text-sm hover:bg-gray-700">+ Stundensatz</button>
           </div>
 
           {loading ? <p className="mt-6 text-sm text-gray-500">Stundensätze werden geladen …</p> : (
@@ -78,7 +97,7 @@ export default function HourlyRatesSettingsPanel() {
                 <div key={rate.id} className="grid gap-3 rounded-lg border border-gray-700 p-4 sm:grid-cols-[2fr_1fr_auto]">
                   <label className="text-sm text-gray-300">Leistungsbereich<input value={rate.name} onChange={(event) => changeRate(rate.id, "name", event.target.value)} className="mt-1.5 w-full rounded-lg border border-gray-600 bg-gray-950 px-3 py-2.5 text-white" /></label>
                   <label className="text-sm text-gray-300">Selbstkosten €/h<input type="number" min="0" step="0.01" value={rate.rate} onChange={(event) => changeRate(rate.id, "rate", Number(event.target.value))} className="mt-1.5 w-full rounded-lg border border-gray-600 bg-gray-950 px-3 py-2.5 text-right text-white" /></label>
-                  <button type="button" onClick={() => setRates((current) => current.filter((item) => item.id !== rate.id))} className="self-end rounded-lg border border-red-900 px-4 py-2.5 text-sm text-red-300 hover:bg-red-950/40">Entfernen</button>
+                  <button type="button" onClick={() => editor.commit((current) => current.filter((item) => item.id !== rate.id))} className="self-end rounded-lg border border-red-900 px-4 py-2.5 text-sm text-red-300 hover:bg-red-950/40">Entfernen</button>
                 </div>
               ))}
               {!rates.length && <div className="rounded-lg border border-dashed border-gray-600 p-8 text-center text-sm text-gray-500">Noch keine Stundensätze hinterlegt.</div>}

@@ -1,3 +1,5 @@
+import { useEditorCommands } from "../../shared/workspace/editor-commands.js";
+import { useEditorHistory, useUnsavedEditorWarning } from "../../shared/workspace/editor-history.js";
 import WorkAssignmentModal from "../assignments/WorkAssignmentModal.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -265,16 +267,29 @@ function TemplateDocumentPaper({ document, editing, totals, logoDataUrl, onField
 }
 
 export default function CommercialDocumentEditorPage() {
+  const { documentId } = useParams();
+  return <CommercialDocumentEditor key={documentId ?? "new"} />;
+}
+
+function CommercialDocumentEditor() {
   const { user } = useAuth();
   const { documentId } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const creating = useRef(false);
-  const [document, setDocument] = useState(null);
-  const [vatPercent, setVatPercent] = useState(19);
+  const editor = useEditorHistory({ document: null, vatPercent: 19 });
+  const revision = editor.history.present;
+  const { document, vatPercent } = revision;
+  const editorRef = useRef(null);
+  const savePending = useRef(false);
+  const [savedRevision, setSavedRevision] = useState(null);
+  const [status, setStatus] = useState("draft");
+  const setDocument = update => editor.commit(current => ({ ...current, document: update(current.document) }));
+  const setVatPercent = value => editor.commit(current => ({ ...current, vatPercent: value }));
   const [editing, setEditing] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [locking, setLocking] = useState(false);
   const [logoDataUrl, setLogoDataUrl] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -297,8 +312,10 @@ export default function CommercialDocumentEditorPage() {
         if (documentId) {
           const existing = await loadCommercialDocument(documentId);
           if (!active) return;
-          setDocument(existing);
-          setVatPercent(existing.totals?.vatPercent ?? 19);
+          const loadedRevision = { document: existing, vatPercent: existing.totals?.vatPercent ?? 19 };
+          editor.reset(loadedRevision);
+          setSavedRevision({ submitted: loadedRevision, canonical: loadedRevision });
+          setStatus(existing.status);
           setEditing(existing.fieldValues?.editorLocked !== true);
           return;
         }
@@ -339,8 +356,10 @@ export default function CommercialDocumentEditorPage() {
   const removeItem = index => setDocument(current => ({ ...current, items: current.items.filter((_item, itemIndex) => itemIndex !== index) }));
 
   const save = async ({ lockDocument = !editing } = {}) => {
-    if (!document) return false;
+    if (!document || loading || savePending.current) return false;
+    savePending.current = true;
     setSaving(true);
+    setLocking(lockDocument);
     setMessage("");
     setError("");
     const fieldValues = { ...(document.fieldValues || {}) };
@@ -350,7 +369,7 @@ export default function CommercialDocumentEditorPage() {
       const saved = await saveCommercialDocument(document.id, {
         documentType: document.documentType,
         documentNumber: document.documentNumber,
-        status: document.status,
+        ...(lockDocument ? { status } : {}),
         title: document.title,
         issuedAt: document.issuedAt,
         dueAt: document.dueAt,
@@ -360,29 +379,52 @@ export default function CommercialDocumentEditorPage() {
         vatPercent,
         fieldValues
       });
-      setDocument(saved);
-      setVatPercent(saved.totals?.vatPercent ?? vatPercent);
-      setEditing(!lockDocument);
+      const savedVersion = { document: saved, vatPercent: saved.totals?.vatPercent ?? vatPercent };
+      editor.sync(current => current === revision || lockDocument ? savedVersion : current);
+      setSavedRevision({ submitted: revision, canonical: savedVersion });
+      if (lockDocument) {
+        setStatus(saved.status);
+        setEditing(false);
+        editor.reset(savedVersion);
+      }
       setMessage(lockDocument ? "Die Eingaben wurden festgesetzt. Der Beleg wird jetzt als Text angezeigt." : "Entwurf gespeichert.");
       return true;
     } catch (saveError) {
       setError(saveError.response?.data?.message || "Beleg konnte nicht gespeichert werden.");
       return false;
     } finally {
+      savePending.current = false;
       setSaving(false);
+      setLocking(false);
     }
   };
+
+  const saveDraft = () => save({ lockDocument: false });
+  const dirty = editing && savedRevision !== null
+    && revision !== savedRevision.submitted && revision !== savedRevision.canonical;
+  useUnsavedEditorWarning(dirty);
+  useEditorCommands({
+    scopeRef: editorRef,
+    page: true,
+    save: document && editing && !loading ? saveDraft : undefined,
+    isSaving: saving,
+    undo: editor.undo,
+    redo: editor.redo,
+    canUndo: editing && !locking && editor.canUndo,
+    canRedo: editing && !locking && editor.canRedo
+  });
 
   if (loading) return <div className="h-dvh bg-gray-900 p-10 text-slate-400">Belegeditor wird geladen …</div>;
 
   return <div className="flex h-dvh overflow-hidden bg-gray-900 text-white">
     <SideBar selected={5}/>
-    <main className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8"><div className="mx-auto max-w-[1500px]">
+    <main ref={editorRef} {...editor.captureProps} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8"><div className="mx-auto max-w-[1500px]">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div><Link to={user?.role === "user" ? "/" : document?.customerId ? `/Kontakte/${document.customerId}` : "/Kontakte"} className="text-sm text-sky-400 hover:text-sky-300">{user?.role === "user" ? "Zur Startseite" : "Zur Kundenübersicht"}</Link><div className="mt-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">Belegeditor · {editing ? "Bearbeitung" : "festgesetzt"}</div><h1 className="mt-1 text-2xl font-bold">{commercialDocumentLabel(document?.documentType)} {document?.documentNumber}</h1><p className="mt-1 text-sm text-slate-400">{document?.project?.title || document?.commission?.title || customerName(document?.customer)}</p></div>
-        {document && <div className="flex flex-wrap gap-2">{!editing && canPlanIncome && <Link className="rounded-lg border border-sky-700 px-4 py-2 text-sm text-sky-200 hover:bg-sky-950" to={`/Management/Office?view=liquidity&source=commercial&document=${document.id}`}>Als Einnahme planen</Link>}{editing ? <><button type="button" onClick={() => save({ lockDocument: false })} disabled={saving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50">{saving ? "Speichert …" : "Entwurf speichern"}</button><button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-50">Eingaben festsetzen</button></> : <><button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50">{saving ? "Speichert …" : "Status speichern"}</button><button type="button" onClick={() => { setEditing(true); setMessage(""); }} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500">Beleg bearbeiten</button>{canAssign && <button type="button" onClick={() => setAssigning(true)} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold hover:bg-violet-500">Bearbeitung zuweisen</button>}</>}</div>}
+        {document && <div className="flex flex-wrap gap-2">{!editing && canPlanIncome && <Link className="rounded-lg border border-sky-700 px-4 py-2 text-sm text-sky-200 hover:bg-sky-950" to={`/Management/Office?view=liquidity&source=commercial&document=${document.id}`}>Als Einnahme planen</Link>}{editing ? <><button type="button" title="Strg+S" onClick={saveDraft} disabled={saving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50">{saving ? "Speichert …" : "Entwurf speichern"}</button><button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-50">Eingaben festsetzen</button></> : <><button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50">{saving ? "Speichert …" : "Status speichern"}</button><button type="button" onClick={() => { setEditing(true); setMessage(""); }} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500">Beleg bearbeiten</button>{canAssign && <button type="button" onClick={() => setAssigning(true)} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold hover:bg-violet-500">Bearbeitung zuweisen</button>}</>}</div>}
       </header>
 
+      {dirty && !saving && <p role="status" className="mt-4 text-sm text-amber-300">Ungespeicherte Änderungen</p>}
       {message && <div role="status" className="mt-4 rounded-lg border border-emerald-800 bg-emerald-950/30 p-3 text-sm text-emerald-200">{message}</div>}
       {error && <div role="alert" className="mt-4 rounded-lg border border-rose-800 bg-rose-950/30 p-3 text-sm text-rose-200">{error}</div>}
 
@@ -392,11 +434,12 @@ export default function CommercialDocumentEditorPage() {
           onClose={() => setAssigning(false)}
           onChanged={() => setMessage("Der Auftrag zum Beleg wurde gespeichert.")}
         />}
+        <fieldset disabled={locking} className="contents">
         <section className="mt-6 rounded-xl border border-slate-700 bg-slate-800/80 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Status & allgemeine Daten</h2><p className="mt-1 text-sm text-slate-400">Diese Werte steuern den Beleg. Der Inhalt wird direkt auf der Belegseite darunter bearbeitet.</p>{positionTemplate && <p className="mt-1 text-xs text-emerald-300">Standardvorlage: {positionTemplate.name}</p>}</div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${editing ? "bg-amber-500/10 text-amber-300" : "bg-emerald-500/10 text-emerald-300"}`}>{editing ? "Bearbeitungsmodus" : "Textansicht"}</span></div>
           <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
             <Control label="Belegart"><select value={document.documentType} onChange={event => changeDocumentType(event.target.value)} className={controlClass}>{COMMERCIAL_DOCUMENT_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></Control>
-            <Control label="Status"><select value={document.status} onChange={event => update("status", event.target.value)} className={controlClass}><option value="draft">Entwurf</option><option value="sent">Versendet</option><option value="accepted">Angenommen</option><option value="paid">Bezahlt</option><option value="cancelled">Storniert</option></select></Control>
+            <Control label="Status"><select value={status} onChange={event => setStatus(event.target.value)} disabled={saving} className={controlClass}><option value="draft">Entwurf</option><option value="sent">Versendet</option><option value="accepted">Angenommen</option><option value="paid">Bezahlt</option><option value="cancelled">Storniert</option></select></Control>
             <Control label="Belegnummer"><input value={document.documentNumber || ""} onChange={event => update("documentNumber", event.target.value)} className={controlClass}/></Control>
             <Control label="Ausstellungsdatum"><input type="date" value={dateValue(document.issuedAt)} onChange={event => update("issuedAt", event.target.value)} className={controlClass}/></Control>
             <Control label="Fällig am"><input type="date" value={dateValue(document.dueAt)} onChange={event => update("dueAt", event.target.value)} className={controlClass}/></Control>
@@ -407,6 +450,7 @@ export default function CommercialDocumentEditorPage() {
         </section>
 
         <div className="mt-6 rounded-xl border border-slate-700 bg-slate-950/60 p-2 sm:p-5 lg:p-8"><div className="mb-4 flex flex-wrap items-center justify-between gap-2 px-1 text-sm text-slate-400"><span>{editing ? "Felder direkt in der gespeicherten Vorlagenstruktur ausfüllen" : "Festgesetzter Beleg · reine Textansicht"}</span><span>{positionTemplate ? "Gestaltete Standardvorlage" : "Freier Belegeditor"}</span></div>{positionTemplate ? <TemplateDocumentPaper document={{ ...document, template: positionTemplate }} editing={editing} totals={totals} logoDataUrl={logoDataUrl} onFieldChange={updateTemplateField} onItemChange={updateItem} onInsertItem={insertItem} onRemoveItem={removeItem}/> : <DocumentPaper document={document} editing={editing} totals={totals} vatPercent={vatPercent} onFieldChange={updateField} onItemChange={updateItem} onInsertItem={insertItem} onRemoveItem={removeItem}/>}</div>
+        </fieldset>
       </>}
     </div></main>
   </div>;

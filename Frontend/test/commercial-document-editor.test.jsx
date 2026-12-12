@@ -21,6 +21,7 @@ vi.mock("../src/features/commercial/commercialApi.js", () => ({
   createCommercialDocument: mocks.createDocument,
 }));
 
+import GlobalKeybindings from "../src/shared/workspace/GlobalKeybindings.jsx";
 import CommercialDocumentEditorPage from "../src/features/commercial/CommercialDocumentEditorPage.jsx";
 
 const document = {
@@ -67,6 +68,38 @@ describe("strukturierter Belegeditor", () => {
     expect(screen.queryByLabelText("Kundenanschrift")).not.toBeInTheDocument();
     expect(screen.getByText("Montage")).toBeInTheDocument();
     expect(screen.queryByText("PDF erstellen")).not.toBeInTheDocument();
+  });
+
+  it("speichert per Strg+S ausschließlich den Entwurf und behält spätere Änderungen", async () => {
+    mocks.loadDocument.mockResolvedValue(document);
+    let resolveSave;
+    mocks.saveDocument.mockReset().mockImplementationOnce((_id, input) => new Promise(resolve => {
+      resolveSave = () => resolve({ ...document, ...input });
+    }));
+    render(<GlobalKeybindings><MemoryRouter initialEntries={["/Belege/document-1"]}>
+      <Routes><Route path="/Belege/:documentId" element={<CommercialDocumentEditorPage/>}/></Routes>
+    </MemoryRouter></GlobalKeybindings>);
+
+    const title = await screen.findByLabelText("Betreff / Titel");
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "paid" } });
+    fireEvent.change(title, { target: { value: "Gespeicherter Entwurf" } });
+    fireEvent.keyDown(title, { key: "s", ctrlKey: true });
+    fireEvent.keyDown(title, { key: "s", ctrlKey: true });
+    expect(mocks.saveDocument).toHaveBeenCalledOnce();
+    expect(mocks.saveDocument.mock.calls[0][1]).toMatchObject({
+      title: "Gespeicherter Entwurf",
+      fieldValues: { editorLocked: false }
+    });
+    expect(mocks.saveDocument.mock.calls[0][1]).not.toHaveProperty("status");
+    fireEvent.blur(title);
+    fireEvent.change(title, { target: { value: "Neue Änderung" } });
+    resolveSave();
+    expect(await screen.findByText("Entwurf gespeichert.")).toBeInTheDocument();
+    expect(title).toHaveValue("Neue Änderung");
+    expect(screen.getByText("Ungespeicherte Änderungen")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("heading", { level: 1 }), { key: "z", ctrlKey: true });
+    expect(title).toHaveValue("Gespeicherter Entwurf");
+    expect(screen.queryByText("Ungespeicherte Änderungen")).not.toBeInTheDocument();
   });
 
   it("übernimmt statische Elemente und dynamische Felder aus der Standardvorlage", async () => {

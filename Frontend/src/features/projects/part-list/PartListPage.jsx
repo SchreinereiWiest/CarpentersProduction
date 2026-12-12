@@ -1,4 +1,6 @@
-import { useCallback, useState } from 'react'
+import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
+import { useCallback, useRef, useState } from 'react'
 import SideBar from '../../../shared/components/sideBar.jsx';
 import axios from 'axios';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -49,13 +51,26 @@ function PartRow({ part, onEdit, highlighted }) {
 }
 
 function ListMaterial() {
-    const navigate = useNavigate();
     const { projectId } = useParams();
+    return <ProjectPartList key={projectId} projectId={projectId} />;
+}
+
+function ProjectPartList({ projectId }) {
+    const navigate = useNavigate();
     const [query] = useSearchParams();
     const focusedPid = query.get("pid");
 
     const [project, setProject] = useState(null);
-    const [notes, setNotes] = useState("");
+    const editor = useEditorHistory("");
+    const notes = editor.history.present;
+    const setNotes = editor.commit;
+    const editorRef = useRef(null);
+    const savePending = useRef(false);
+    const [savingNotes, setSavingNotes] = useState(false);
+    const [savedNotes, setSavedNotes] = useState("");
+    const [noteMessage, setNoteMessage] = useState(null);
+    const dirty = Boolean(project && notes !== savedNotes);
+    useUnsavedEditorWarning(dirty);
 
     const [processedContent, setProcessedContent] = useState();
     const [partEditor, setPartEditor] = useState(null);
@@ -67,7 +82,8 @@ function ListMaterial() {
         const fetchProject = async () => {
         const loadedProject = await getProjectRecord(projectId);
         setProject(loadedProject);
-        setNotes(loadedProject.internalNotes ?? "");
+        editor.reset(loadedProject.internalNotes ?? "");
+        setSavedNotes(loadedProject.internalNotes ?? "");
   
     };
 
@@ -125,34 +141,46 @@ function ListMaterial() {
 
     }, [project, projectId]);
 
-    async function handleUpdate() {
-        if (!project || updating) return;
+    async function saveNotes() {
+        if (project.localOnly) {
+            await updateLocalProjectRecord(projectId, { internalNotes: notes });
+        } else {
+            await axios.put(`/api/projects/update/${projectId}`, { internalNotes: notes });
+        }
+        setSavedNotes(notes);
+    }
 
-        setUpdating(true);
+    async function persistNotes({ updateList = false } = {}) {
+        if (!project || savePending.current) return;
+        savePending.current = true;
+        if (updateList) setUpdating(true);
+        else setSavingNotes(true);
+        setNoteMessage(null);
 
         try {
-            const data = project.localOnly
-                ? await updateLocalProjectRecord(projectId, { internalNotes: notes })
-                : (await axios.put(`/api/projects/update/${projectId}`, {
-                    customerId: project.customerId,
-                    title: project.title,
-                    description: project.description,
-                    status: project.status,
-                    internalNotes: notes
-                })).data;
-
-            setProject((currentProject) => ({
-                ...currentProject,
-                ...data,
-                files: currentProject.files
-            }));
-            await UploadData();
+            await saveNotes();
+            if (updateList) await UploadData();
+            setNoteMessage({ text: "Notizen gespeichert" });
         } catch (error) {
-            console.error("Liste und Notizen konnten nicht aktualisiert werden", error);
+            console.error("Teileliste konnte nicht gespeichert werden", error);
+            setNoteMessage({ error: true, text: error.response?.data?.message || "Speichern fehlgeschlagen" });
         } finally {
+            savePending.current = false;
+            setSavingNotes(false);
             setUpdating(false);
         }
     }
+
+    const saveOnlyNotes = () => persistNotes();
+    useEditorCommands({
+        scopeRef: editorRef,
+        save: project ? saveOnlyNotes : undefined,
+        isSaving: updating || savingNotes,
+        undo: editor.undo,
+        redo: editor.redo,
+        canUndo: editor.canUndo,
+        canRedo: editor.canRedo
+    });
 
     async function persistPart(nextPart) {
         const { root, part } = partEditor;
@@ -365,8 +393,8 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
             </button>
 
             <button
-                onClick={handleUpdate}
-                disabled={updating || !project}
+                onClick={() => persistNotes({ updateList: true })}
+                disabled={savingNotes || updating || !project}
                 className="
                     flex
                     items-center
@@ -399,6 +427,7 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
 
     </div>
 
+                <section ref={editorRef} {...editor.captureProps} aria-label="Teilelistennotizen">
                 <textarea
                     aria-label="Notizen"
                     value={notes}
@@ -406,6 +435,15 @@ return (<div className="bg-gray-900 text-white h-screen flex overflow-hidden ove
                     placeholder="Notizen zur Teileliste …"
                     className="mt-4 min-h-64 w-full resize-y rounded-lg border border-gray-700 bg-gray-800 p-4 text-gray-100 outline-none transition focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 />
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                        <span role={noteMessage?.error ? "alert" : "status"} className="text-sm text-gray-300">
+                            {noteMessage?.error ? noteMessage.text : dirty ? "Ungespeicherte Änderungen" : noteMessage?.text}
+                        </span>
+                        <button type="button" title="Strg+S" disabled={!project || updating || savingNotes} onClick={saveOnlyNotes} className="rounded border border-gray-600 px-3 py-1.5 text-sm disabled:opacity-40">
+                            {savingNotes ? "Speichert …" : "Notizen speichern"}
+                        </button>
+                    </div>
+                </section>
 
             </div>
 

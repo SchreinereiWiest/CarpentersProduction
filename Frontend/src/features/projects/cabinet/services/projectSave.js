@@ -1,3 +1,4 @@
+import { awaitProjectSaves } from "../../../../shared/cache/project-save-status.js";
 import { prepareProjectPartList } from "@Engine/cabinet/projectSave.js";
 import { downloadFile, uploadJSONFile } from "../../../../shared/api/file-api.js";
 import { getProjectFile, uploadProjectFile } from "../../../../shared/cache/project-cache.js";
@@ -31,10 +32,10 @@ export async function saveCabinetProject({
     });
 
     if (!listToSave) {
-        return;
+        throw new Error("Die Teileliste konnte nicht erzeugt werden.");
     }
 
-    await Promise.all([
+    return awaitProjectSaves([
         uploadProjectFile({
             projectId,
             file: "list.json",
@@ -73,5 +74,5 @@ export async function uploadCabinetDocuments({ projectId, cabinets, workspace })
         }));
     }
 
-    await Promise.all(uploads);
+    return awaitProjectSaves(uploads);
 }

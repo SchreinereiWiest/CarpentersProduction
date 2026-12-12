@@ -1,3 +1,5 @@
+import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useState } from "react";
 import { initialAppointmentTimes } from "./customerCrmUtils.js";
 
@@ -5,18 +7,21 @@ const inputClass = "mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 
 const labelClass = "block text-xs font-semibold uppercase tracking-wide text-slate-400";
 
 export function CommunicationForm({ projects, busy, onSubmit, onCancel }) {
-  const [form, setForm] = useState({
+  const editor = useEditorHistory({
     type: "phone",
     subject: "",
     content: "",
     followUpDate: "",
     projectId: ""
   });
+  const form = editor.history.present;
+  const formRef = useEditorForm({ editor, busy });
   const [error, setError] = useState("");
-  const set = (field, value) => setForm(current => ({ ...current, [field]: value }));
+  const set = (field, value) => editor.commit(current => ({ ...current, [field]: value }));
 
   const submit = async event => {
     event.preventDefault();
+    if (busy) return;
     setError("");
     try {
       await onSubmit({
@@ -30,7 +35,7 @@ export function CommunicationForm({ projects, busy, onSubmit, onCancel }) {
   };
 
   return (
-    <form onSubmit={submit} className="rounded-xl border border-slate-700 bg-slate-800 p-4 sm:p-5">
+    <form ref={formRef} {...editor.captureProps} onSubmit={submit} className="rounded-xl border border-slate-700 bg-slate-800 p-4 sm:p-5">
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2 className="font-semibold">Kontakt erfassen</h2>
@@ -68,7 +73,7 @@ export function CommunicationForm({ projects, busy, onSubmit, onCancel }) {
       {error && <p role="alert" className="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-300">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300">Abbrechen</button>
-        <button type="submit" disabled={busy} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-50">{busy ? "Speichern…" : "Kontakt speichern"}</button>
+        <button type="submit" data-editor-save disabled={busy} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-50">{busy ? "Speichern…" : "Kontakt speichern"}</button>
       </div>
     </form>
   );
@@ -76,7 +81,7 @@ export function CommunicationForm({ projects, busy, onSubmit, onCancel }) {
 
 export function AppointmentForm({ projects, addresses, busy, onSubmit, onCancel }) {
   const defaults = initialAppointmentTimes();
-  const [form, setForm] = useState({
+  const editor = useEditorHistory({
     appointmentType: "customer",
     title: "",
     description: "",
@@ -84,11 +89,14 @@ export function AppointmentForm({ projects, addresses, busy, onSubmit, onCancel 
     addressId: "",
     ...defaults
   });
+  const form = editor.history.present;
+  const formRef = useEditorForm({ editor, busy });
   const [error, setError] = useState("");
-  const set = (field, value) => setForm(current => ({ ...current, [field]: value }));
+  const set = (field, value) => editor.commit(current => ({ ...current, [field]: value }));
 
   const submit = async event => {
     event.preventDefault();
+    if (busy) return;
     setError("");
     try {
       await onSubmit({
@@ -105,7 +113,7 @@ export function AppointmentForm({ projects, addresses, busy, onSubmit, onCancel 
   };
 
   return (
-    <form onSubmit={submit} className="rounded-xl border border-slate-700 bg-slate-800 p-4 sm:p-5">
+    <form ref={formRef} {...editor.captureProps} onSubmit={submit} className="rounded-xl border border-slate-700 bg-slate-800 p-4 sm:p-5">
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2 className="font-semibold">Kundentermin erfassen</h2>
@@ -151,7 +159,7 @@ export function AppointmentForm({ projects, addresses, busy, onSubmit, onCancel 
       {error && <p role="alert" className="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-300">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300">Abbrechen</button>
-        <button type="submit" disabled={busy} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-50">{busy ? "Speichern…" : "Termin speichern"}</button>
+        <button type="submit" data-editor-save disabled={busy} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-50">{busy ? "Speichern…" : "Termin speichern"}</button>
       </div>
     </form>
   );

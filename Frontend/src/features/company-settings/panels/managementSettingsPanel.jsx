@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
+import { useEffect, useRef, useState } from "react";
 import { uploadJSONFile } from "../../../shared/api/file-api.js";
 import { uploadGlobalFile } from "../../../shared/cache/global-cache.js";
 import { loadCompanySettings, normalizeCompanySettings } from "../../../shared/settings/company-settings.js";
@@ -20,18 +22,19 @@ function RowActions({ index, count, onMove, onDelete }) {
 }
 
 export default function ManagementSettingsPanel() {
-  const [settings, setSettings] = useState(null);
+  const editor = useEditorHistory(null);
+  const settings = editor.history.present;
+  const editorRef = useRef(null);
+  const savePending = useRef(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    loadCompanySettings().then(setSettings).catch(() => setMessage("Einstellungen konnten nicht geladen werden."));
+    loadCompanySettings().then(editor.reset).catch(() => setMessage("Einstellungen konnten nicht geladen werden."));
   }, []);
 
-  if (!settings) return <div className="h-full overflow-y-auto p-6 text-gray-400">Management-Einstellungen werden geladen …</div>;
-
-  const management = settings.management;
-  const updateList = (key, updater) => setSettings(current => ({
+  const management = settings?.management;
+  const updateList = (key, updater) => editor.commit(current => ({
     ...current,
     management: { ...current.management, [key]: updater(current.management[key]) }
   }));
@@ -49,6 +52,7 @@ export default function ManagementSettingsPanel() {
   });
 
   const save = async () => {
+    if (!management || savePending.current) return;
     if (!management.workflowStates.length || management.workflowStates.some(item => !item.label.trim())) {
       setMessage("Mindestens ein vollständig benannter Management-Status ist erforderlich.");
       return;
@@ -67,6 +71,7 @@ export default function ManagementSettingsPanel() {
       setMessage("Zieltypen müssen eindeutige IDs und Bezeichnungen besitzen.");
       return;
     }
+    savePending.current = true;
     setSaving(true);
     setMessage("");
     try {
@@ -76,16 +81,30 @@ export default function ManagementSettingsPanel() {
         data: normalized,
         uploadFunction: { upload: uploadJSONFile, path: "/api/settings/company" }
       });
-      setSettings(normalized);
+      editor.sync(current => current === settings ? normalized : current);
       setMessage("Management-Einstellungen gespeichert.");
     } catch {
       setMessage("Management-Einstellungen konnten nicht gespeichert werden.");
     } finally {
+      savePending.current = false;
       setSaving(false);
     }
   };
 
-  return <div className="responsive-settings-panel h-full overflow-y-auto p-6">
+  useEditorCommands({
+    scopeRef: editorRef,
+    page: true,
+    save: settings ? save : undefined,
+    isSaving: saving,
+    undo: editor.undo,
+    redo: editor.redo,
+    canUndo: editor.canUndo,
+    canRedo: editor.canRedo
+  });
+
+  if (!settings) return <div className="h-full overflow-y-auto p-6 text-gray-400">{message || "Management-Einstellungen werden geladen …"}</div>;
+
+  return <div ref={editorRef} {...editor.captureProps} className="responsive-settings-panel h-full overflow-y-auto p-6">
     <div className="max-w-5xl space-y-6">
       <div>
         <h1 className="text-xl font-semibold">Management</h1>

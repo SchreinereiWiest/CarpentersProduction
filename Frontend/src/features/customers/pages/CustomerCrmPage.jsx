@@ -1,3 +1,4 @@
+import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import SideBar from "../../../shared/components/sideBar.jsx";
@@ -67,11 +68,13 @@ const formatDuration = seconds => {
 };
 
 const PhoneCallNoteEditor = ({ communication, busy, onSave, fullscreen }) => {
+  const formRef = useEditorForm({ busy });
   const [content, setContent] = useState(communication.content || "");
   const changed = content.trim() !== (communication.content || "").trim();
   const inputId = `phone-note-${fullscreen ? "fullscreen" : "inline"}-${communication.id}`;
   return (
     <form
+      ref={formRef}
       className="mt-4 border-t border-slate-700 pt-3"
       onSubmit={event => {
         event.preventDefault();
@@ -90,7 +93,7 @@ const PhoneCallNoteEditor = ({ communication, busy, onSave, fullscreen }) => {
       />
       <div className="mt-2 flex items-center justify-between gap-3">
         <span className="text-[11px] text-slate-500">{content.length} / 10.000 Zeichen</span>
-        <button type="submit" disabled={busy || !changed} className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50">Gesprächsinhalt speichern</button>
+        <button type="submit" data-editor-save disabled={busy || !changed} className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50">Gesprächsinhalt speichern</button>
       </div>
     </form>
   );

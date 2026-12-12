@@ -1,3 +1,4 @@
+import GlobalKeybindings from "../../src/shared/workspace/GlobalKeybindings.jsx";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
@@ -55,11 +56,11 @@ it.each([
     })[file]);
 
     const { container } = render(
-        <MemoryRouter initialEntries={["/projects/cabinet/project-1"]}>
+        <GlobalKeybindings><MemoryRouter initialEntries={["/projects/cabinet/project-1"]}>
             <Routes>
                 <Route path="/projects/cabinet/:projectId" element={<CabinetEditorPage />} />
             </Routes>
-        </MemoryRouter>
+        </MemoryRouter></GlobalKeybindings>
     );
     const list = within(container.querySelector('[data-tour="project-cabinet-list"]'));
     fireEvent.click(await list.findByRole("checkbox", { name: /Erster Korpus gemeinsam/ }));
@@ -71,8 +72,16 @@ it.each([
 
     expect([...container.querySelectorAll("[data-cabinet-id]")].map(node => node.dataset.cabinetId).sort())
         .toEqual([String(first), String(second)].sort());
-    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
-    await waitFor(() => expect(saveCabinetProject).toHaveBeenCalledWith(expect.objectContaining({
+    saveCabinetProject.mockClear();
+    const canvas = container.querySelector('[data-tour="project-cabinet-viewport"] svg');
+    if (!canvas) throw new Error("Missing cabinet viewport");
+    let finishSave;
+    saveCabinetProject.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }));
+    expect(fireEvent.keyDown(canvas, { ctrlKey: true, key: "s" })).toBe(false);
+    fireEvent.keyDown(canvas, { ctrlKey: true, key: "s" });
+    expect(saveCabinetProject).toHaveBeenCalledOnce();
+    expect(saveCabinetProject).toHaveBeenCalledWith(expect.objectContaining({
+        overwriteManual: false,
         workspace: expect.objectContaining({
             activePageId: destination.value,
             placements: {
@@ -81,5 +90,18 @@ it.each([
                 [third]: expect.objectContaining({ ...placements[third], pageId: String(sourcePage) })
             }
         })
-    })));
+    }));
+    finishSave();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Speichern" })).toBeEnabled());
+
+    fireEvent.keyDown(canvas, { ctrlKey: true, key: "z" });
+    expect(screen.getByText("Ungespeicherte Änderungen")).toBeInTheDocument();
+    fireEvent.keyDown(canvas, { ctrlKey: true, shiftKey: true, key: "Z" });
+    expect(screen.queryByText("Ungespeicherte Änderungen")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(canvas, { ctrlKey: true, key: "z" });
+    fireEvent.keyDown(canvas, { ctrlKey: true, key: "s" });
+    await waitFor(() => expect(saveCabinetProject).toHaveBeenCalledTimes(2));
+    expect(saveCabinetProject.mock.lastCall[0].workspace.placements[first].pageId).toBe(String(sourcePage));
+    expect(saveCabinetProject.mock.lastCall[0].workspace.placements[second].pageId).toBe(String(sourcePage));
 });

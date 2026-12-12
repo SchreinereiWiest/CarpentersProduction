@@ -1,3 +1,6 @@
+import { activeEditorModal, useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
+import { isEditableTarget } from "../../../shared/workspace/keybindings.js";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -57,8 +60,9 @@ function ColorField({ label, value, onChange }) {
 
 const objectLabel = item => item.type === "field" ? documentFieldLabel(item.key) : item.type === "text" ? item.text : item.type === "logo" ? "Firmenlogo" : item.type === "rect" ? "Fläche" : "Linie";
 
-export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = "", templateName, onTemplateNameChange, documentType, onDocumentTypeChange, documentTypes = [], setAsDefault, onSetAsDefaultChange, onSave, saving = false, onClose }) {
+export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = "", templateName, onTemplateNameChange, documentType, onDocumentTypeChange, documentTypes = [], setAsDefault, onSetAsDefaultChange, onSave, saving = false, dirty = false, saveMessage, onClose }) {
   const layout = normalizeDocumentLayout(value);
+  const editor = useEditorHistory(value);
   const [tool, setTool] = useState("select");
   const [selectedId, setSelectedId] = useState(layout.objects.find(item => item.type === "field")?.id || layout.objects[0]?.id || null);
   const [zoom, setZoom] = useState(100);
@@ -69,19 +73,23 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
   const pinchRef = useRef(null);
   const selected = layout.objects.find(item => item.id === selectedId) || null;
 
-  useEffect(() => {
-    const onKey = event => {
-      if (event.key === "Escape") onClose?.();
-      if ((event.key === "Delete" || event.key === "Backspace") && selectedId && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
-        onChange({ ...layout, objects: layout.objects.filter(item => item.id !== selectedId) });
-        setSelectedId(null);
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [layout, onChange, onClose, selectedId]);
+  const restore = action => {
+    const next = action === "undo" ? editor.history.past.at(-1) : editor.history.future[0];
+    if (!next || gestureRef.current) return false;
+    editor[action]();
+    onChange(next);
+    return true;
+  };
+  const canSave = Boolean(onSave && String(templateName || "").trim());
+  useEditorCommands({
+    scopeRef: editorRef,
+    save: onSave ? () => { if (canSave) return onSave(); } : undefined,
+    isSaving: saving,
+    undo: () => restore("undo"),
+    redo: () => restore("redo"),
+    canUndo: editor.canUndo,
+    canRedo: editor.canRedo
+  });
 
   useEffect(() => {
     const editorNode = editorRef.current;
@@ -101,7 +109,11 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
     return () => editorNode.removeEventListener("wheel", onWheel);
   }, []);
 
-  const commit = objects => onChange({ ...layout, objects });
+  const updateLayout = (next, group) => {
+    editor.commit(next, group);
+    onChange(next);
+  };
+  const commit = (objects, group) => updateLayout({ ...layout, objects }, group);
   const patchSelected = patch => commit(layout.objects.map(item => item.id === selectedId ? { ...item, ...patch } : item));
   const point = event => {
     const bounds = canvasRef.current.getBoundingClientRect();
@@ -124,6 +136,7 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
   const startGesture = (event, item, mode) => {
     event.preventDefault();
     event.stopPropagation();
+    canvasRef.current?.focus({ preventScroll: true });
     setSelectedId(item.id);
     setTool("select");
     if (item.locked) return;
@@ -156,7 +169,8 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
       const snappedX = snapValue(rawX, snapCandidates(item, "x", item.width), layout.page.gridSize);
       const snappedY = snapValue(rawY, snapCandidates(item, "y", item.height), layout.page.gridSize);
       setGuides({ x: snappedX.guide, y: snappedY.guide });
-      commit(layout.objects.map(entry => entry.id === item.id ? { ...entry, x: snappedX.value, y: snappedY.value } : entry));
+      if (item.x === snappedX.value && item.y === snappedY.value) return;
+      commit(layout.objects.map(entry => entry.id === item.id ? { ...entry, x: snappedX.value, y: snappedY.value } : entry), gesture);
     } else {
       const rawRight = Math.max(item.x + 1, Math.min(LAYOUT_WIDTH, item.x + gesture.width + current.x - gesture.startX));
       const rawBottom = Math.max(item.y + (item.type === "line" ? 0 : 1), Math.min(LAYOUT_HEIGHT, item.y + gesture.height + current.y - gesture.startY));
@@ -165,7 +179,10 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
       const right = snapValue(rawRight, rightCandidates, layout.page.gridSize);
       const bottom = snapValue(rawBottom, bottomCandidates, layout.page.gridSize);
       setGuides({ x: right.guide, y: bottom.guide });
-      commit(layout.objects.map(entry => entry.id === item.id ? { ...entry, width: Math.max(1, right.value - item.x), height: item.type === "line" ? 0 : Math.max(1, bottom.value - item.y) } : entry));
+      const width = Math.max(1, right.value - item.x);
+      const height = item.type === "line" ? 0 : Math.max(1, bottom.value - item.y);
+      if (item.width === width && item.height === height) return;
+      commit(layout.objects.map(entry => entry.id === item.id ? { ...entry, width, height } : entry), gesture);
     }
   };
 
@@ -184,6 +201,21 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
   };
   const stopPinch = event => { if (event.touches.length < 2) pinchRef.current = null; };
   const removeSelected = () => { if (!selected) return; commit(layout.objects.filter(item => item.id !== selected.id)); setSelectedId(null); };
+  useEffect(() => {
+    const onKey = event => {
+      if (event.defaultPrevented || event.isComposing || event.repeat
+        || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+        || activeEditorModal(document) !== editorRef.current) return;
+      if (event.key === "Escape") onClose?.();
+      if (["Delete", "Backspace"].includes(event.key) && selected && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        removeSelected();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
   const reorder = direction => {
     if (!selected) return;
     const objects = [...layout.objects];
@@ -194,19 +226,19 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
   };
 
   const gridSize = layout.page.gridSize;
-  const editor = <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-3 xl:grid-cols-[210px_minmax(540px,1fr)_285px]">
+  const canvasAndPanels = <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-3 xl:grid-cols-[210px_minmax(540px,1fr)_285px]">
     <aside data-layout-scroll className="min-h-0 overscroll-contain overflow-y-auto rounded-xl border border-slate-700 bg-slate-900/70 p-3">
       <h3 className="text-sm font-semibold">Elemente einfügen</h3>
       <div className="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-1">{TOOLS.map(([id, label]) => <button key={id} type="button" disabled={id === "logo" && !logoDataUrl} onClick={() => setTool(id)} className={`rounded-lg border px-3 py-2 text-left text-sm disabled:opacity-40 ${tool === id ? "border-sky-500 bg-sky-500/15 text-sky-200" : "border-slate-700 hover:bg-slate-800"}`}>{label}</button>)}</div>
       <p className="mt-3 text-xs leading-relaxed text-slate-500">Element wählen und auf die Arbeitsfläche klicken. Ziehen verschiebt, der blaue Griff ändert die Größe. Mausrad oder Zwei-Finger-Geste skalieren die Belegansicht. Raster und Objektkanten rasten automatisch ein.</p>
       {!logoDataUrl && <p className="mt-2 text-xs text-amber-300">Ein Logo kann unter „Unternehmen“ hinterlegt werden.</p>}
-      <div className="mt-4 grid grid-cols-2 gap-2"><NumberField label="Raster (mm)" value={gridSize} min={0.5} max={20} onChange={value => onChange({ ...layout, page: { ...layout.page, gridSize: value } })}/><ColorField label="Seitenfarbe" value={layout.page.background} onChange={background => onChange({ ...layout, page: { ...layout.page, background } })}/></div>
+      <div className="mt-4 grid grid-cols-2 gap-2"><NumberField label="Raster (mm)" value={gridSize} min={0.5} max={20} onChange={value => updateLayout({ ...layout, page: { ...layout.page, gridSize: value } })}/><ColorField label="Seitenfarbe" value={layout.page.background} onChange={background => updateLayout({ ...layout, page: { ...layout.page, background } })}/></div>
       <h3 className="mt-5 border-t border-slate-700 pt-4 text-sm font-semibold">Ebenen</h3>
       <div className="mt-2 max-h-80 space-y-1 overflow-y-auto">{[...layout.objects].reverse().map(item => <button type="button" key={item.id} onClick={() => setSelectedId(item.id)} className={`block w-full truncate rounded px-2 py-1.5 text-left text-xs ${selectedId === item.id ? "bg-sky-500/20 text-sky-200" : "text-slate-400 hover:bg-slate-800"}`}>{objectLabel(item)}</button>)}</div>
     </aside>
 
     <div data-layout-scroll data-layout-zoom role="region" aria-label="Skalierbare Beleg-Arbeitsfläche" onTouchStart={startPinch} onTouchMove={movePinch} onTouchEnd={stopPinch} onTouchCancel={stopPinch} className="min-h-0 touch-none overscroll-contain overflow-auto rounded-xl bg-slate-950/70 p-4 sm:p-7">
-      <div ref={canvasRef} onPointerDown={canvasPointerDown} onPointerMove={moveGesture} onPointerUp={stopGesture} onPointerCancel={stopGesture} className={`relative mx-auto touch-none overflow-hidden shadow-2xl ${tool !== "select" ? "cursor-crosshair" : ""}`} style={{ width: `${zoom}%`, minWidth: `${zoom * 5.4}px`, aspectRatio: `${LAYOUT_WIDTH}/${LAYOUT_HEIGHT}`, backgroundColor: layout.page.background, backgroundImage: "linear-gradient(to right, rgba(100,116,139,.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,.14) 1px, transparent 1px)", backgroundSize: `${gridSize / LAYOUT_WIDTH * 100}% ${gridSize / LAYOUT_HEIGHT * 100}%`, containerType: "inline-size" }}>
+      <div ref={canvasRef} tabIndex={-1} onPointerDown={canvasPointerDown} onPointerMove={moveGesture} onPointerUp={stopGesture} onPointerCancel={stopGesture} className={`relative mx-auto touch-none overflow-hidden shadow-2xl ${tool !== "select" ? "cursor-crosshair" : ""}`} style={{ width: `${zoom}%`, minWidth: `${zoom * 5.4}px`, aspectRatio: `${LAYOUT_WIDTH}/${LAYOUT_HEIGHT}`, backgroundColor: layout.page.background, backgroundImage: "linear-gradient(to right, rgba(100,116,139,.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,.14) 1px, transparent 1px)", backgroundSize: `${gridSize / LAYOUT_WIDTH * 100}% ${gridSize / LAYOUT_HEIGHT * 100}%`, containerType: "inline-size" }}>
         {layout.objects.filter(item => item.visible !== false).map(item => <PreviewObject key={item.id} item={item} logoDataUrl={logoDataUrl} selected={item.id === selectedId} onMoveStart={(event, entry) => startGesture(event, entry, "move")} onResizeStart={(event, entry) => startGesture(event, entry, "resize")}/>) }
         {guides.x !== null && (
           <div className="pointer-events-none absolute inset-y-0 z-50 w-px bg-fuchsia-500" style={{ left: `${guides.x / LAYOUT_WIDTH * 100}%` }}/>
@@ -242,7 +274,7 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
     </aside>
   </div>;
 
-  return <div ref={editorRef} className="fixed inset-0 z-[110] flex flex-col overscroll-none overflow-hidden bg-slate-950 text-white shadow-2xl" role="region" aria-label="Belegvorlage im Vollbild bearbeiten">
+  return <div ref={editorRef} {...editor.captureProps} className="fixed inset-0 z-[110] flex flex-col overscroll-none overflow-hidden bg-slate-950 text-white shadow-2xl" role="dialog" aria-modal="true" aria-label="Belegvorlage im Vollbild bearbeiten">
     <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-700 bg-slate-900 px-4 py-3">
       <div className="mr-auto min-w-[180px]"><h3 className="font-semibold text-slate-100">Belegvorlage bearbeiten</h3><p className="text-xs text-slate-500">Raster, Snapping und Hilfslinien sind aktiv</p></div>
       <input aria-label="Vorlagenname" value={templateName || ""} onChange={event => onTemplateNameChange?.(event.target.value)} className="w-56 rounded border border-slate-600 bg-slate-950 px-3 py-2 text-sm outline-none focus:border-sky-500"/>
@@ -253,9 +285,14 @@ export default function DocumentLayoutEditor({ value, onChange, logoDataUrl = ""
         <label className="flex items-center gap-2 px-2 text-xs text-slate-300"><span>Ansicht</span><input aria-label="Skalierung der Belegansicht" type="range" min="40" max="180" step="10" value={zoom} onChange={event => setZoom(Number(event.target.value))} className="w-24"/><span className="w-9 text-right tabular-nums">{zoom}%</span></label>
         <button type="button" aria-label="Belegansicht vergrößern" onClick={() => setZoom(current => Math.min(180, current + 10))} className="rounded px-2 py-1 text-sm hover:bg-slate-800">+</button>
       </div>
-      <button type="button" disabled={saving || !String(templateName || "").trim()} onClick={onSave} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-40">{saving ? "Speichert …" : "Vorlage speichern"}</button>
+      {saveMessage?.type === "error" && <span role="alert" className="text-xs text-red-300">{saveMessage.text}</span>}
+      {!dirty && saveMessage?.type === "success" && <span role="status" className="text-xs text-emerald-300">{saveMessage.text}</span>}
+      {dirty && !saving && <span role="status" className="text-xs text-amber-300">Ungespeicherte Änderungen</span>}
+      <button type="button" title="Strg+Z" disabled={!editor.canUndo} onClick={() => restore("undo")} className="rounded border border-slate-600 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
+      <button type="button" title="Strg+Y" disabled={!editor.canRedo} onClick={() => restore("redo")} className="rounded border border-slate-600 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
+      <button type="button" title="Strg+S" disabled={saving || !canSave} onClick={onSave} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-40">{saving ? "Speichert …" : "Vorlage speichern"}</button>
       <button type="button" onClick={onClose} className="rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold hover:bg-slate-800">Schließen</button>
     </div>
-    {editor}
+    {canvasAndPanels}
   </div>;
 }

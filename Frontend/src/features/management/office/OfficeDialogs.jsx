@@ -1,3 +1,5 @@
+import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useEffect, useId, useRef, useState } from "react";
 import { useOfficeSave } from "./useOfficeSave.js";
 import { Link } from "react-router";
@@ -49,13 +51,15 @@ const makeId = () => crypto.randomUUID();
 
 export function PlanForm({ mode, initial, review, onClose, onSaved }) {
   const [id] = useState(makeId);
-  const [value, setValue] = useState(() => ({ kind: "expense", repeatMonths: "1", ...initial }));
+  const editor = useEditorHistory(() => ({ kind: "expense", repeatMonths: "1", ...initial }));
+  const value = editor.history.present;
   const [options, setOptions] = useState({});
   const [people, setPeople] = useState([]);
   const [optionsError, setOptionsError] = useState("");
   const { busy, error, save } = useOfficeSave(onSaved);
   const series = mode === "series";
-  const set = (key, entry) => setValue(current => ({ ...current, [key]: entry }));
+  const formRef = useEditorForm({ editor, busy, enabled: !series });
+  const set = (key, entry) => editor.commit(current => ({ ...current, [key]: entry }));
   const input = (key, props) => <input className={field} {...props} value={value[key] ?? ""} onChange={event => set(key, event.target.value)} />;
   useEffect(() => {
     const controller = new AbortController();
@@ -69,7 +73,7 @@ export function PlanForm({ mode, initial, review, onClose, onSaved }) {
   const commercial = source?.source === "commercial";
   const fixedAmount = commercial && !source.requiresNetOfAdvances;
   return <OfficeDialog title={series ? "Wiederholung anlegen" : mode === "edit" ? "Planung bearbeiten" : value.kind === "income" ? "Einnahme planen" : "Ausgabe planen"} busy={busy} onClose={onClose}>
-    <form className="space-y-4" onSubmit={event => {
+    <form ref={formRef} {...editor.captureProps} className="space-y-4" onSubmit={event => {
       event.preventDefault();
       const path = series ? "/series" : mode === "edit" ? `/plans/${encodeURIComponent(initial.id)}` : "/plans";
       void save(mode === "edit" ? "patch" : "post", path, { ...value, id, snapshot: source?.snapshot, reviewSource: Boolean(review) });
@@ -104,7 +108,7 @@ export function PlanForm({ mode, initial, review, onClose, onSaved }) {
       </div>}
       <Field label="Notiz"><textarea className={field} rows={2} maxLength={4000} value={value.note || ""} onChange={event => set("note", event.target.value)} /></Field>
       {(error || optionsError) && <p role="alert" className="text-rose-300">{error || optionsError}</p>}
-      <button className={primary} disabled={busy}>{series ? "Wiederholung speichern" : "Planung speichern"}</button>
+      <button type="submit" data-editor-save className={primary} disabled={busy}>{series ? "Wiederholung speichern" : "Planung speichern"}</button>
     </form>
   </OfficeDialog>;
 }

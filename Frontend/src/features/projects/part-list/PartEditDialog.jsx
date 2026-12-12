@@ -1,3 +1,5 @@
+import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
 import { useEffect, useId, useRef, useState } from "react";
 import axios from "axios";
 import MaterialSelect from "../cabinet/components/editor/properties/MaterialSelect.jsx";
@@ -15,11 +17,14 @@ const dimensions = [["L", "Länge"], ["B", "Breite"], ["T", "Dicke"]];
 export default function PartEditDialog({ part, onClose, onPersist }) {
     const dialogRef = useRef(null);
     const titleId = useId();
-    const [draft, setDraft] = useState(() => ({ ...part, ...importPlateEdges(part, value => value ?? "") }));
+    const editor = useEditorHistory(() => ({ ...part, ...importPlateEdges(part, value => value ?? "") }));
+    const draft = editor.history.present;
+    const savePending = useRef(false);
     const [materials, setMaterials] = useState([]);
     const [loading, setLoading] = useState(true);
     const [materialError, setMaterialError] = useState("");
     const [saving, setSaving] = useState(false);
+    const formRef = useEditorForm({ editor, busy: saving, enabled: !loading });
     const [error, setError] = useState("");
 
     useEffect(() => {
@@ -46,7 +51,7 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
             const board = catalog.find(material => material.id === part.materialId || String(material.id) === String(part.MID)) ??
                 (byThickness.length === 1 ? byThickness[0] : null) ?? (boards.length === 1 ? boards[0] : null);
             setMaterials(catalog);
-            setDraft(previous => ({ ...previous, MID: board?.id ?? part.MID ?? "", ...importPlateEdges(part, resolveEdge) }));
+            editor.sync(previous => ({ ...previous, MID: board?.id ?? part.MID ?? "", ...importPlateEdges(part, resolveEdge) }));
         }).catch(() => {
             if (!controller.signal.aborted) setMaterialError("Der Materialkatalog konnte nicht geladen werden.");
         }).finally(() => {
@@ -55,13 +60,14 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
         return () => controller.abort();
     }, [part]);
 
-    const updateDraft = changes => setDraft(previous => ({ ...previous, ...changes }));
+    const updateDraft = changes => editor.commit(previous => ({ ...previous, ...changes }));
     const boardOptions = draft.MID && !materials.some(material => String(material.id) === String(draft.MID))
         ? [...materials, { id: draft.MID, materialNumber: draft.MID }]
         : materials;
 
     const persist = async nextPart => {
-        if (saving) return;
+        if (savePending.current) return;
+        savePending.current = true;
         setSaving(true);
         setError("");
         try {
@@ -70,6 +76,7 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
         } catch (saveError) {
             setError(saveError?.message || "Das Bauteil konnte nicht gespeichert werden.");
         } finally {
+            savePending.current = false;
             setSaving(false);
         }
     };
@@ -113,7 +120,7 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
                 <h2 id={titleId} className="font-semibold">Bauteil bearbeiten</h2>
                 <button type="button" disabled={saving} onClick={onClose} aria-label="Schließen" className="px-2 text-xl text-gray-300 hover:text-white">×</button>
             </header>
-            <form onSubmit={save} className="px-5 py-4">
+            <form ref={formRef} {...editor.captureProps} onSubmit={save} className="px-5 py-4">
                 <fieldset disabled={saving} className="space-y-4">
                     <label className="block text-xs text-gray-300">
                         Name
@@ -168,7 +175,7 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
                         Platte löschen
                     </button>
                     <button
-                        type="submit"
+                        type="submit" data-editor-save
                         disabled={saving || loading}
                         className="rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold hover:bg-green-600 disabled:opacity-50"
                     >

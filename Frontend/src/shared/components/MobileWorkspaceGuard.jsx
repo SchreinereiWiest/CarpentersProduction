@@ -9,7 +9,7 @@ export default function MobileWorkspaceGuard({ title = "Bearbeitungsansicht" }) 
     const backTarget = projectId ? `/Projects/${projectId}` : "/Projects";
 
     return (
-        <section className="mobile-workspace-guard" aria-labelledby="mobile-workspace-title">
+        <section data-editor-modal-overlay className="mobile-workspace-guard" aria-labelledby="mobile-workspace-title">
             <div className="mobile-workspace-guard__card">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="size-10 text-blue-400">
                     <path fillRule="evenodd" d="M3 6.75A2.25 2.25 0 0 1 5.25 4.5h13.5A2.25 2.25 0 0 1 21 6.75v7.5a2.25 2.25 0 0 1-2.25 2.25H13.5v1.5h3a.75.75 0 0 1 0 1.5h-9a.75.75 0 0 1 0-1.5h3v-1.5H5.25A2.25 2.25 0 0 1 3 14.25v-7.5Zm1.5 0a.75.75 0 0 1 .75-.75h13.5a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-.75.75H5.25a.75.75 0 0 1-.75-.75v-7.5Z" clipRule="evenodd" />

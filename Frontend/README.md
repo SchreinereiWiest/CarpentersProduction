@@ -44,3 +44,29 @@ delete all project files:
 aws s3 rm s3://carpenters-storage/projects/ \
   --recursive \
   --endpoint-url http://10.10.100.52
+
+## Tastenkürzel zum Bearbeiten
+
+Im aktiven Arbeitsfeld speichert **Strg+S** mit derselben Aktion wie der zugehörige
+Speichern-Button. **Strg+Z** macht eine lokale Bearbeitungsaktion rückgängig,
+**Strg+Y** oder **Strg+Umschalt+Z** stellt sie wieder her. In Textfeldern übernimmt
+der Browser die Text-Historie. Unter **Firmeneinstellungen → Benutzeroberfläche
+→ Tastatur** lassen sich die Kürzel ändern. **Strg+Enter** bleibt das separate
+Kürzel zum Anwenden.
+
+### Einen Editor oder ein Formular anbinden
+
+- `useEditorCommands({ scopeRef, page, save, undo, redo, canUndo, canRedo, isSaving })`
+  registriert den DOM-Bereich beim Mount. `page: true` erlaubt die Ausführung
+  auch ohne Fokus im Editor. Geöffnete Dialoge müssen ein natives `dialog` oder
+  `role="dialog"` verwenden, damit die Seite im Hintergrund keine Befehle erhält.
+- `useEditorForm` bindet ein Formular über ein Ref an. Der sichere Submit-Button
+  trägt `data-editor-save`. Die native Formularvalidierung läuft über
+  `requestSubmit`. Freigaben, Statuswechsel und andere endgültige Aktionen
+  brauchen ihre eigenen expliziten Schaltflächen.
+- `useEditorHistory` hält bis zu 80 unveränderliche Zustände per Referenz.
+  Gemeinsame Änderungen in einem React-Ereignis bilden mit `captureProps`
+  einen Schritt. Für eigene Gesten lässt sich einmal pro Geste eine Gruppen-ID
+  an `commit` übergeben. `reset` setzt die Grenze beim Laden eines Datensatzes.
+  Beim Speichern bleibt der Verlauf erhalten. Behalte dafür die tatsächlich
+  gespeicherte Revision getrennt vom aktuellen Formularzustand.

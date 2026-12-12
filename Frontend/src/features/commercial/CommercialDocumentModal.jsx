@@ -1,3 +1,4 @@
+import { useEditorForm } from "../../shared/workspace/editor-commands.js";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -19,6 +20,7 @@ const documentBelongsToTarget = (document, target) => {
 };
 
 export default function CommercialDocumentModal({ customerId, target, projects, commissions, documents, onClose }) {
+  const formRef = useEditorForm();
   const navigate = useNavigate();
   const [source, setSource] = useState(() => targetValue(target));
   const [documentType, setDocumentType] = useState("quote");
@@ -81,7 +83,7 @@ export default function CommercialDocumentModal({ customerId, target, projects, 
         </header>
 
         <div className="min-h-0 overflow-y-auto p-5">
-          <form onSubmit={create} className="rounded-xl border border-slate-700 bg-slate-800/70 p-4">
+          <form ref={formRef} onSubmit={create} className="rounded-xl border border-slate-700 bg-slate-800/70 p-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block"><span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">Belegart</span><select value={documentType} onChange={event => changeType(event.target.value)} className="w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2.5">{COMMERCIAL_DOCUMENT_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
               <label className="block"><span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">Bezug</span>{lockedTarget ? <div className="rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2.5 text-sm text-slate-300">{target.label}</div> : <select value={source} onChange={event => setSource(event.target.value)} className="w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2.5"><option value="free">Freier Kundenbeleg</option><optgroup label="Projekte">{projects.map(project => <option key={project.id} value={`project:${project.id}`}>{project.title}</option>)}</optgroup>{commissions.length > 0 && <optgroup label="Kommissionen">{commissions.map(commission => <option key={commission.id} value={`commission:${commission.id}`}>{commission.title}</option>)}</optgroup>}</select>}</label>
@@ -89,7 +91,7 @@ export default function CommercialDocumentModal({ customerId, target, projects, 
             </div>
             <div className="mt-3 rounded-lg bg-slate-950/60 px-3 py-2 text-xs text-slate-400">Neue Positionen werden aus {selectedLabel || "dem gewählten Bezug"} vorbelegt. Anschrift, Texte, Konditionen und Positionen werden anschließend direkt im Beleg ausgefüllt.</div>
             {error && <div role="alert" className="mt-3 rounded-lg border border-rose-800 bg-rose-950/40 px-3 py-2 text-sm text-rose-200">{error}</div>}
-            <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-700">Abbrechen</button><button disabled={busy} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-50">{busy ? "Wird angelegt …" : `${commercialDocumentLabel(documentType)} anlegen`}</button></div>
+            <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-700">Abbrechen</button><button type="submit" data-editor-save disabled={busy} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-50">{busy ? "Wird angelegt …" : `${commercialDocumentLabel(documentType)} anlegen`}</button></div>
           </form>
 
           <section className="mt-5">

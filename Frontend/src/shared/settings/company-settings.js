@@ -1,3 +1,4 @@
+import { EDITOR_KEYBINDINGS } from "../workspace/keybindings.js";
 import { downloadFile } from "../api/file-api.js";
 import { getGlobalFile } from "../cache/global-cache.js";
 import { normalizeEstimationSettings } from "@Engine/calculation/estimation.mjs";
@@ -74,7 +75,8 @@ export const DEFAULT_COMPANY_SETTINGS = {
         keybindings: {
             sidebar: "Alt+1",
             projectBar: "Alt+2",
-            apply: "Ctrl+Enter"
+            apply: "Ctrl+Enter",
+            ...EDITOR_KEYBINDINGS
         },
         home: {
             documentTags: ["Rechnung", "Auftragsbestätigung", "Angebot"]
@@ -325,7 +327,10 @@ export function normalizeKeybindings(value) {
     return {
         sidebar: normalizeKeybinding(value?.sidebar, defaults.sidebar),
         projectBar: normalizeKeybinding(value?.projectBar, defaults.projectBar),
-        apply: normalizeKeybinding(value?.apply, defaults.apply)
+        apply: normalizeKeybinding(value?.apply, defaults.apply),
+        save: normalizeKeybinding(value?.save, defaults.save),
+        undo: normalizeKeybinding(value?.undo, defaults.undo),
+        redo: normalizeKeybinding(value?.redo, defaults.redo)
     };
 }
 

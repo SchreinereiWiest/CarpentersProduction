@@ -44,7 +44,8 @@ describe("company settings", () => {
         keybindings: {
           sidebar: "Alt+1",
           projectBar: "Alt+2",
-          apply: "Ctrl+Enter"
+          apply: "Ctrl+Enter",
+          save: "Ctrl+S", undo: "Ctrl+Z", redo: "Ctrl+Y"
         }
       },
       estimation: {
@@ -78,7 +79,8 @@ describe("company settings", () => {
       keybindings: {
         sidebar: "Alt+1",
         projectBar: "Alt+2",
-        apply: "Ctrl+Enter"
+        apply: "Ctrl+Enter",
+        save: "Ctrl+S", undo: "Ctrl+Z", redo: "Ctrl+Y"
       },
       home: {
         documentTags: ["Rechnung", "Auftragsbestätigung", "Angebot"]
@@ -134,7 +136,8 @@ describe("company settings", () => {
     expect(settings.userInterface.keybindings).toEqual({
       sidebar: "Ctrl+B",
       projectBar: "Ctrl+P",
-      apply: "Alt+Enter"
+      apply: "Alt+Enter",
+      save: "Ctrl+S", undo: "Ctrl+Z", redo: "Ctrl+Y"
     });
   });
 

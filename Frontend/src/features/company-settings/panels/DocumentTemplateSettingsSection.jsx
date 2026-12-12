@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 
 import { loadCompanySettings } from "../../../shared/settings/company-settings.js";
@@ -14,6 +15,13 @@ export default function DocumentTemplateSettingsSection() {
   const [logoDataUrl, setLogoDataUrl] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const savePending = useRef(false);
+  const [savedEditor, setSavedEditor] = useState(null);
+  const dirty = editorOpen && savedEditor && (
+    savedEditor.layout !== editor.layout || savedEditor.name !== editor.name
+    || savedEditor.documentType !== editor.documentType || savedEditor.setAsDefault !== editor.setAsDefault
+  );
+  useUnsavedEditorWarning(dirty);
   const [message, setMessage] = useState(null);
 
   const load = async () => {
@@ -32,27 +40,44 @@ export default function DocumentTemplateSettingsSection() {
   }, []);
 
   const newTemplate = (documentType = "quote") => {
-    setEditor({ ...emptyEditor(), documentType, name: `Neue Vorlage ${commercialDocumentLabel(documentType)}`, layout: createDefaultDocumentLayout() });
+    const next = { ...emptyEditor(), documentType, name: `Neue Vorlage ${commercialDocumentLabel(documentType)}` };
+    setEditor(next);
+    setSavedEditor(next);
+    setMessage(null);
     setEditorOpen(true);
   };
   const editTemplate = template => {
-    setEditor({ id: template.id, name: template.name, documentType: template.documentType, setAsDefault: template.isDefault, layout: normalizeDocumentLayout(template.analysis?.layout) });
+    const next = { id: template.id, name: template.name, documentType: template.documentType, setAsDefault: template.isDefault, layout: normalizeDocumentLayout(template.analysis?.layout) };
+    setEditor(next);
+    setSavedEditor(next);
+    setMessage(null);
     setEditorOpen(true);
   };
 
   const saveTemplate = async () => {
-    if (!editor.name.trim()) return;
+    if (!editor.name.trim() || savePending.current || busy) return;
+    savePending.current = true;
     setBusy(true);
     setMessage(null);
     try {
       const payload = { name: editor.name.trim(), documentType: editor.documentType, setAsDefault: editor.setAsDefault, analysis: { version: 4, layout: editor.layout } };
       const response = editor.id ? await axios.put(`/api/commercial/templates/${editor.id}`, payload) : await axios.post("/api/commercial/templates", payload);
-      await load();
-      setEditor({ id: response.data.template.id, name: response.data.template.name, documentType: response.data.template.documentType, setAsDefault: response.data.template.isDefault, layout: normalizeDocumentLayout(response.data.template.analysis?.layout) });
+      const id = response.data.template.id;
+      const saved = { ...editor, id };
+      setEditor(current => ({ ...current, id }));
+      setSavedEditor(saved);
+      setTemplates(current => {
+        const updated = current.filter(template => template.id !== id).map(template =>
+          payload.setAsDefault && template.documentType === payload.documentType
+            ? { ...template, isDefault: false } : template
+        );
+        return [...updated, response.data.template];
+      });
       setMessage({ type: "success", text: `Vorlage „${response.data.template.name}“ gespeichert${response.data.template.isDefault ? " und als Standard festgelegt" : ""}.` });
     } catch (error) {
       setMessage({ type: "error", text: error.response?.data?.message || "Vorlage konnte nicht gespeichert werden." });
     } finally {
+      savePending.current = false;
       setBusy(false);
     }
   };
@@ -115,7 +140,12 @@ export default function DocumentTemplateSettingsSection() {
       onSetAsDefaultChange={setAsDefault => setEditor(current => ({ ...current, setAsDefault }))}
       onSave={saveTemplate}
       saving={busy}
-      onClose={() => setEditorOpen(false)}
+      dirty={dirty}
+      saveMessage={message}
+      onClose={() => {
+        if (savePending.current) return;
+        if (!dirty || window.confirm("Ungespeicherte Änderungen an der Vorlage verwerfen?")) setEditorOpen(false);
+      }}
     />}
   </div>;
 }

@@ -1,3 +1,5 @@
+import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
 import {useState, useEffect, useMemo, useRef} from "react";
 import { useLocation, useParams } from "react-router";
 import CabinetViewport from "./components/view/cabinetViewport.jsx";
@@ -68,6 +70,13 @@ import {
 } from "../attachments/attachmentLinks.js";
 import { flattenLeafFronts } from "@Engine/cabinet/sektions/front/frontGaps.js";
 export default function CabinetEditor() {
+    const { projectId, userId } = useParams();
+    const { search } = useLocation();
+    const query = new URLSearchParams(search);
+    return <CabinetEditorContent key={JSON.stringify([projectId, userId, query.get("cabinet"), query.get("front")])} />;
+}
+
+function CabinetEditorContent() {
 
     // conmstant Section alle Editor daten
     const navigate = useNavigate();
@@ -96,13 +105,23 @@ export default function CabinetEditor() {
 
     const [, setSectionCount] = useState(1);
 
-    const [cabinets, setCabinets] = useState([]);
-    const cabinetsRef = useRef(cabinets);
-    useEffect(() => {
-        cabinetsRef.current = cabinets;
-    }, [cabinets]);
+    const editor = useEditorHistory({ cabinets: [], workspace: createEmptyWorkspace() });
+    const revision = editor.history.present;
+    const { cabinets, workspace } = revision;
+    const editorRef = useRef(null);
+    const savePending = useRef(false);
+    const [savedRevision, setSavedRevision] = useState(null);
+    const [saveMessage, setSaveMessage] = useState(null);
 
-    const [workspace, setWorkspace] = useState(createEmptyWorkspace);
+    const changeModel = (key, update, system) => (system ? editor.sync : editor.commit)(current => {
+        const value = typeof update === "function" ? update(current[key]) : update;
+        return Object.is(current[key], value) ? current : { ...current, [key]: value };
+    });
+    const setCabinets = (update, system = false) => changeModel("cabinets", update, system);
+    const setWorkspace = (update, system = false) => changeModel("workspace", update, system);
+    const dirty = savedRevision !== null && revision !== savedRevision
+        && (editor.canUndo || editor.canRedo || saveMessage?.type === "success");
+    useUnsavedEditorWarning(dirty);
 
     const [selectedCabinetIds, setSelectedCabinetIds] = useState([]);
     const [cabinetTransferOptions, setCabinetTransferOptions] = useState(DEFAULT_CABINET_TRANSFER);
@@ -200,7 +219,7 @@ export default function CabinetEditor() {
     const [sectionSplitDirection, setSectionSplitDirection] = useState("vertical");
 
     const [saving, setSaving] = useState(false);
-    const [, setLoadingGeneratedData] = useState(false);
+    const [loadingGeneratedData, setLoadingGeneratedData] = useState(Boolean(projectId));
     const [showAbsoluteSaveWarning, setShowAbsoluteSaveWarning] = useState(false);
     const longPressTimer = useRef(null);
     const suppressSaveClick = useRef(false);
@@ -221,29 +240,32 @@ export default function CabinetEditor() {
     const [defaultConfig, setDefaultConfig] = useState(DEFAULT_CNC);
 
     const [defaultCabinet, setDefaultCabinet] = useState(DEFAULT_CABINET);
+    const [cabinetDefaultsReady, setCabinetDefaultsReady] = useState(false);
 
     useEffect(() => {
         // Workspace placements are a persisted companion model and must follow cabinet lifecycle changes.
+        setWorkspace(previous => {
+            const ids = Object.keys(previous.placements);
+            return ids.length === cabinets.length && cabinets.every(cabinet => Object.hasOwn(previous.placements, cabinet.id))
+                ? previous : normalizeWorkspace(previous, cabinets);
+        }, true);
+        // Selection is UI state and must drop IDs which no longer exist after undo or delete.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        setWorkspace(previous => normalizeWorkspace(previous, cabinets));
         setSelectedCabinetIds(previous => previous.filter(id => cabinets.some(cabinet => cabinet.id === id)));
     }, [cabinets]);
 
     useEffect(() => {
         // Line expressions can reference measurements and every other named line.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setWorkspace(previous => resolveWorkspaceGuideExpressions(previous, measurementVariables));
+        setWorkspace(previous => resolveWorkspaceGuideExpressions(previous, measurementVariables), true);
     }, [measurementVariables, workspace.guides]);
 
     useEffect(() => {
         // Absolute cabinet/group positions follow measurement and guide variables.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setWorkspace(previous => resolveWorkspacePlacementExpressions(previous, measurementVariables));
+        setWorkspace(previous => resolveWorkspacePlacementExpressions(previous, measurementVariables), true);
     }, [measurementVariables, workspace.guides]);
 
     useEffect(() => {
         // Bound geometry follows its guide when either the line or its cabinet is moved.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         setCabinets(previous => {
             let changed = false;
             const next = previous.map(cabinet => {
@@ -257,7 +279,7 @@ export default function CabinetEditor() {
                 return synced;
             });
             return changed ? next : previous;
-        });
+        }, true);
     }, [workspace.guides, workspace.placements]);
 
     const placeCabinetOnActivePage = cabinet => {
@@ -859,7 +881,7 @@ export default function CabinetEditor() {
     setSelectedElement(null);
     };
 
-    const loadDefualt = () => {
+    const loadDefault = (workspaceData = null) => {
         const newID = createId();
         const cabinet = ensureCabinetSections({
             id: newID,
@@ -867,21 +889,22 @@ export default function CabinetEditor() {
             ...defaultCabinet,
             quantity: 1
         });
-        setCabinets([cabinet]);
+        const baseline = { cabinets: [cabinet], workspace: normalizeWorkspace(workspaceData, [cabinet]) };
+        editor.reset(baseline);
+        setSavedRevision(baseline);
             setActiveCabinetId(newID);
             setSelectedCabinetIds([]);
             loadFrontLayoutControls(cabinet);
     }
 
+    const canSave = mode === "edit" && Boolean(projectId && savedRevision && !loadingGeneratedData && !creatingEmptyProject);
     const handleSave = async (overwriteManual = false) => {
-        if (mode !== "edit") {
-        return;
-    }
-
+        if (!canSave || savePending.current) return;
+        savePending.current = true;
+        setSaving(true);
+        setSaveMessage(null);
         try {
-            setSaving(true);
-
-            await saveCabinetProject({
+            const result = await saveCabinetProject({
                 cabinets,
                 workspace,
                 materials,
@@ -889,20 +912,43 @@ export default function CabinetEditor() {
                 defaultConfig,
                 overwriteManual
             });
-
-            console.log("Projekt erfolgreich gespeichert");
+            setSavedRevision(revision);
+            setSaveMessage({ type: "success", text: result?.status === "local" ? "Lokal gespeichert" : "Gespeichert" });
         } catch (error) {
-            console.error(
-                "Fehler beim Speichern des Projekts:",
-                error
-            );
+            console.error("Fehler beim Speichern des Projekts:", error);
+            setSaveMessage({ type: "error", text: "Das Projekt konnte nicht gespeichert werden." });
         } finally {
+            savePending.current = false;
             setSaving(false);
         }
     };
+    const saveNormally = () => handleSave(false);
+    const restoreHistory = action => {
+        const next = action === "undo" ? editor.history.past.at(-1) : editor.history.future[0];
+        if (!next) return;
+        const cabinet = next.cabinets.find(item => item.id === activeCabinetId
+            && next.workspace.placements[item.id]?.pageId === next.workspace.activePageId)
+            ?? next.cabinets.find(item => next.workspace.placements[item.id]?.pageId === next.workspace.activePageId);
+        setActiveCabinetId(cabinet?.id);
+        setSelectedElement(null);
+        setSelectedGuideId(null);
+        loadFrontLayoutControls(cabinet);
+        setSectionCount(cabinet?.sections?.length ?? 1);
+        editor[action]();
+    };
+    useEditorCommands({
+        scopeRef: editorRef,
+        page: true,
+        save: canSave ? saveNormally : undefined,
+        isSaving: saving,
+        undo: () => restoreHistory("undo"),
+        redo: () => restoreHistory("redo"),
+        canUndo: !loadingGeneratedData && editor.canUndo,
+        canRedo: !loadingGeneratedData && editor.canRedo
+    });
 
     const startSaveLongPress = () => {
-        if (mode !== "edit" || saving) return;
+        if (!canSave || saving) return;
 
         clearTimeout(longPressTimer.current);
         suppressSaveClick.current = false;
@@ -923,7 +969,7 @@ export default function CabinetEditor() {
             return;
         }
 
-        handleSave();
+        saveNormally();
     };
 
     const handleNext = async () => {
@@ -1139,34 +1185,35 @@ export default function CabinetEditor() {
 
     }, []);
 
-    //fetch cabinet json file
     useEffect(() => {
-
+        if (!cabinetDefaultsReady) return;
         if (!projectId) {
+            // The default model is established after the company defaults have loaded.
             // eslint-disable-next-line react-hooks/set-state-in-effect
-            loadDefualt();
+            loadDefault();
             return;
         }
 
+        let cancelled = false;
+        const loadFile = (file, endpoint) => getProjectFile({
+            projectId,
+            file,
+            loadFromServer: { download: downloadFile, path: `/api/projects/generated/${projectId}/${endpoint}` }
+        });
+
         const loadGeneratedData = async () => {
-
             setLoadingGeneratedData(true);
-
             try {
-                const data =
-                    await getProjectFile({
+                const [data, workspaceData] = await Promise.all([
+                    loadFile("cabinet.json", "cabinet"),
+                    loadFile("cabinetWorkspace.json", "cabinetWorkspace").catch(error => {
+                        if (error.response?.status !== 404 && error.code !== "OFFLINE_RESOURCE_UNAVAILABLE") throw error;
+                        return null;
+                    })
+                ]);
+                if (cancelled) return;
 
-                        projectId,
-
-                        file: "cabinet.json",
-
-                        loadFromServer: {download: downloadFile, path:`/api/projects/generated/${projectId}/cabinet`}
-
-                    });
-
-                // Datei existiert bereits
                 if (Array.isArray(data) && data.length) {
-
                     const inheritedPartListSettings = {
                         ...DEFAULT_CABINET.partListSettings,
                         ...(defaultCabinet.partListSettings ?? {}),
@@ -1186,7 +1233,9 @@ export default function CabinetEditor() {
                             : cabinet
                     )));
 
-                    setCabinets(loadedCabinets);
+                    const baseline = { cabinets: loadedCabinets, workspace: normalizeWorkspace(workspaceData, loadedCabinets) };
+                    editor.reset(baseline);
+                    setSavedRevision(baseline);
                     const query = new URLSearchParams(location.search);
                     const requestedCabinetId = query.get("cabinet");
                     const requestedCabinet = loadedCabinets.find(
@@ -1207,56 +1256,22 @@ export default function CabinetEditor() {
                             : "vertical"
                     );
 
-                    return;
-
+                } else {
+                    loadDefault(workspaceData);
                 }
-
-                loadDefualt();
-
             } catch (error) {
-
-                console.error(
-                    "Generated data konnte nicht geladen werden",
-                    error
-                );
-
+                if (cancelled) return;
+                console.error("Generated data konnte nicht geladen werden", error);
+                setSaveMessage({ type: "error", text: "Die Korpusplanung konnte nicht geladen werden." });
             } finally {
-
-                setLoadingGeneratedData(false);
-
+                if (!cancelled) setLoadingGeneratedData(false);
             }
-
         };
-
-
         loadGeneratedData();
-
-    // loadDefualt intentionally uses the company default captured by this load cycle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectId, project, defaultCabinet, location.search]);
-
-    useEffect(() => {
-        if (!projectId) return;
-        let cancelled = false;
-        getProjectFile({
-            projectId,
-            file: "cabinetWorkspace.json",
-            loadFromServer: {
-                download: downloadFile,
-                path: `/api/projects/generated/${projectId}/cabinetWorkspace`
-            }
-        }).then(data => {
-            if (!cancelled && data) {
-                const loadedCabinets = cabinetsRef.current.length > 0 ? cabinetsRef.current : undefined;
-                setWorkspace(normalizeWorkspace(data, loadedCabinets));
-            }
-        }).catch(error => {
-            if (error.response?.status !== 404 && error.code !== "OFFLINE_RESOURCE_UNAVAILABLE") {
-                console.warn("Cabinet-Workspace konnte nicht geladen werden", error);
-            }
-        });
         return () => { cancelled = true; };
-    }, [projectId]);
+    // This load cycle uses the company default and the cabinet/front from the current route.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [projectId, defaultCabinet, location.search, cabinetDefaultsReady]);
 
     useEffect(() => {
         if (!projectId || !project?.files) return;
@@ -1358,7 +1373,6 @@ export default function CabinetEditor() {
     useEffect(() => {
         if (!cabinets.length) return;
         // Formula values are materialized into cabinet geometry after their source variables change.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         setCabinets(previous => {
             let changed = false;
             const next = previous.map(cabinet => {
@@ -1379,7 +1393,7 @@ export default function CabinetEditor() {
                 return stable;
             });
             return changed ? next : previous;
-        });
+        }, true);
     }, [cabinets, formulaVariablesByPage, measurementVariables, workspacePlacements]);
 
     //fetch cabinet default config file
@@ -1427,6 +1441,8 @@ export default function CabinetEditor() {
                     error
                 );
 
+            } finally {
+                setCabinetDefaultsReady(true);
             }
 
         };
@@ -1478,7 +1494,7 @@ export default function CabinetEditor() {
 
 
     return (
-        <div className="flex h-screen overflow-hidden bg-[#111315] text-white">
+        <div ref={editorRef} {...editor.captureProps} className="flex h-screen overflow-hidden bg-[#111315] text-white">
             <SideBar selected={2} />
             <MobileWorkspaceGuard title="Schrankkonfigurator" />
 
@@ -1493,8 +1509,12 @@ export default function CabinetEditor() {
                     <h1 className="text-sm font-semibold text-gray-100">Cabinet Editor</h1>
                     <span className="h-5 w-px bg-white/10" />
                     <span className="truncate text-xs text-gray-500">{project?.title ?? "Korpusplanung"}</span>
-                    {mode !== "create" && (
-                        <div className="ml-auto flex items-center gap-2">
+                    <div className="ml-auto flex items-center gap-2">
+                        {dirty && !saving && <span role="status" className="text-xs text-amber-300">Ungespeicherte Änderungen</span>}
+                        {!dirty && saveMessage?.type === "success" && <span role="status" className="text-xs text-emerald-300">{saveMessage.text}</span>}
+                        <button type="button" title="Strg+Z" disabled={!editor.canUndo || loadingGeneratedData} onClick={() => restoreHistory("undo")} className="rounded border border-white/15 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
+                        <button type="button" title="Strg+Y" disabled={!editor.canRedo || loadingGeneratedData} onClick={() => restoreHistory("redo")} className="rounded border border-white/15 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
+                        {mode !== "create" && (
                             <button
                                 type="button"
                                 onClick={handleSaveButtonClick}
@@ -1503,14 +1523,16 @@ export default function CabinetEditor() {
                                 onPointerLeave={cancelSaveLongPress}
                                 onPointerCancel={cancelSaveLongPress}
                                 onContextMenu={event => event.preventDefault()}
-                                disabled={saving || creatingEmptyProject}
+                                title="Strg+S"
+                                disabled={saving || !canSave}
                                 className="rounded-md border border-amber-600 bg-amber-600/90 px-4 py-1.5 text-xs font-medium text-black hover:bg-amber-500 disabled:opacity-40"
                             >
                                 {saving ? "Speichern …" : "Speichern"}
                             </button>
-                        </div>
-                    )}
+                        )}
+                    </div>
                 </header>
+                {saveMessage?.type === "error" && <p role="alert" className="px-4 py-2 text-sm text-red-300">{saveMessage.text}</p>}
 
                 <div className="min-h-0 flex-1">
                     <div className="cabinet-editor-layout grid h-full min-h-0 grid-cols-[248px_minmax(520px,1fr)_340px]">

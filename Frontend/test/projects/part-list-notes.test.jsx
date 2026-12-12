@@ -1,3 +1,4 @@
+import GlobalKeybindings from "../../src/shared/workspace/GlobalKeybindings.jsx";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -132,6 +133,25 @@ describe("Notizen in der Teileliste", () => {
 
         fireEvent.click(screen.getByRole("button", { name: "Update" }));
         await waitFor(() => expect(mocks.uploadProjectFile).toHaveBeenCalledTimes(2));
+    });
+
+    it("speichert per Strg+S nur die Notizen", async () => {
+        render(<GlobalKeybindings>
+            <MemoryRouter initialEntries={["/projects/list/project-1"]}>
+                <Routes><Route path="/projects/list/:projectId" element={<PartListPage />} /></Routes>
+            </MemoryRouter>
+        </GlobalKeybindings>);
+
+        const notes = await screen.findByRole("textbox", { name: "Notizen" });
+        await waitFor(() => expect(notes).toHaveValue("Bestehende Notiz"));
+        fireEvent.change(notes, { target: { value: "Neue Notiz" } });
+        expect(fireEvent.keyDown(notes, { key: "s", ctrlKey: true })).toBe(false);
+        expect(await screen.findByText("Notizen gespeichert")).toBeInTheDocument();
+        expect(mocks.put).toHaveBeenCalledExactlyOnceWith(
+            "/api/projects/update/project-1",
+            { internalNotes: "Neue Notiz" }
+        );
+        expect(mocks.uploadProjectFile).not.toHaveBeenCalled();
     });
 
     it("richtet alle Gruppen in einer Tabelle aus und zeigt die belegten Plattenseiten", async () => {

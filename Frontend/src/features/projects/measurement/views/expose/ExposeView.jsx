@@ -395,6 +395,7 @@ function EditableBlock({
     onSelect(block.id);
     if (readOnly || event.button !== 0) return;
     if (event.target.closest("[data-expose-field]") && mode !== "resize") return;
+    event.currentTarget.focus({ preventScroll: true });
     event.preventDefault();
     event.stopPropagation();
     interaction.current = {
@@ -455,6 +456,7 @@ function EditableBlock({
         width: `${layout.width / page.width * 100}%`,
         height: `${layout.height / page.height * 100}%`
       }}
+      tabIndex={readOnly ? undefined : -1}
       onPointerDown={(event) => begin(event, "move")}
       onPointerMove={move}
       onPointerUp={finish}

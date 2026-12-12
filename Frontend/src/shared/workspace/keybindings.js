@@ -7,18 +7,19 @@ export function bindingsForAction(action, keybindings) {
     const bindings = configured ? [configured] : [];
     if (action === "redo") bindings.push("Ctrl+Shift+Z");
     if (EDITOR_ACTIONS.includes(action)) {
-        bindings.push(...bindings.filter(binding => binding.startsWith("Ctrl+"))
-            .map(binding => binding.replace("Ctrl+", "") + "+Meta"));
+        bindings.push(...bindings.filter(binding => /^Ctrl\+/i.test(binding) && !/\+Meta\+/i.test(binding))
+            .map(binding => binding.replace(/^(Ctrl\+)(.*?)([^+]+)$/i, "$2Meta+$3")));
     }
     return bindings;
 }
 
 export function getKeybindingAction(event, keybindings) {
-    const actions = [...LEGACY_ACTIONS, ...EDITOR_ACTIONS];
+    const pressed = eventToKeybinding(event).toLowerCase();
+    if (!pressed) return undefined;
+    const matches = binding => binding?.toLowerCase() === pressed;
     // Explicit, previously configured bindings retain priority over defaults and aliases.
-    return actions.find(action => matchesKeybinding(event, keybindings?.[action]))
-        ?? EDITOR_ACTIONS.find(action => bindingsForAction(action, keybindings)
-            .some(binding => matchesKeybinding(event, binding)));
+    return [...LEGACY_ACTIONS, ...EDITOR_ACTIONS].find(action => matches(keybindings?.[action]))
+        ?? EDITOR_ACTIONS.find(action => bindingsForAction(action, keybindings).some(matches));
 }
 
 const MODIFIER_ORDER = ["Ctrl", "Alt", "Shift", "Meta"];
@@ -58,8 +59,8 @@ export function focusNavigation(target) {
     return Boolean(focusTarget);
 }
 
-export function triggerApplyAction() {
-    const explicit = document.querySelector(
+export function triggerApplyAction(scope = document) {
+    const explicit = scope.querySelector(
         '[data-keybinding-action="apply"]:not(:disabled)'
     );
     if (explicit) {
@@ -67,7 +68,7 @@ export function triggerApplyAction() {
         return true;
     }
 
-    const candidates = [...document.querySelectorAll("button:not(:disabled)")];
+    const candidates = [...scope.querySelectorAll("button:not(:disabled)")];
     const fallback = candidates.find(button => /^(anwenden|übernehmen|apply|speichern|einstellungen speichern)$/i
         .test(button.textContent.trim()));
     fallback?.click();

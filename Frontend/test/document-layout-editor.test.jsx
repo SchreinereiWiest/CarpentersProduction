@@ -1,3 +1,5 @@
+import { useState } from "react";
+import GlobalKeybindings from "../src/shared/workspace/GlobalKeybindings.jsx";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,7 +11,7 @@ describe("Belegvorlagen-Editor", () => {
     const onClose = vi.fn();
     render(<DocumentLayoutEditor value={createDefaultDocumentLayout()} onChange={vi.fn()} logoDataUrl="data:image/png;base64,AAAA" templateName="Angebot" onTemplateNameChange={vi.fn()} documentType="quote" documentTypes={[{ value: "quote", label: "Angebot" }]} onClose={onClose}/>);
 
-    const fullscreenEditor = screen.getByRole("region", { name: "Belegvorlage im Vollbild bearbeiten" });
+    const fullscreenEditor = screen.getByRole("dialog", { name: "Belegvorlage im Vollbild bearbeiten" });
     expect(fullscreenEditor).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Statischer Text" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Eingabefeld" })).toBeInTheDocument();
@@ -26,5 +28,39 @@ describe("Belegvorlagen-Editor", () => {
     expect(fireEvent.wheel(fullscreenEditor, { deltaY: 100 })).toBe(false);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("fasst mehrere Bewegungen in einem Undo-Schritt zusammen", () => {
+    const original = {
+      ...createDefaultDocumentLayout(),
+      objects: [{ id: "shape", type: "rect", x: 20, y: 20, width: 10, height: 10 }]
+    };
+    const onSave = vi.fn();
+    function Layout() {
+      const [layout, setLayout] = useState(original);
+      return <DocumentLayoutEditor value={layout} onChange={setLayout}
+        templateName="Angebot" onSave={() => onSave(layout)} />;
+    }
+    render(<GlobalKeybindings><Layout /></GlobalKeybindings>);
+
+    const element = screen.getByRole("button", { name: "rect auswählen" });
+    const canvas = element.parentElement;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 210, height: 297 });
+    fireEvent.pointerDown(element, { clientX: 20, clientY: 20, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 40, clientY: 20, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 60, clientY: 20, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { pointerId: 1 });
+    fireEvent.keyDown(canvas, { key: "s", ctrlKey: true });
+    const movedX = onSave.mock.lastCall[0].objects[0].x;
+    expect(movedX).toBeGreaterThan(20);
+
+    fireEvent.keyDown(canvas, { key: "z", ctrlKey: true });
+    expect(screen.getByRole("button", { name: "Rückgängig" })).toBeDisabled();
+    fireEvent.keyDown(canvas, { key: "s", ctrlKey: true });
+    expect(onSave.mock.lastCall[0].objects[0].x).toBe(20);
+
+    fireEvent.keyDown(canvas, { key: "y", ctrlKey: true });
+    fireEvent.keyDown(canvas, { key: "s", ctrlKey: true });
+    expect(onSave.mock.lastCall[0].objects[0].x).toBe(movedX);
   });
 });

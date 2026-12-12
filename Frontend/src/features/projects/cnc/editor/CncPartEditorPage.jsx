@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { awaitProjectSaves } from "../../../../shared/cache/project-save-status.js";
+import { activeEditorModal, useEditorCommands } from "../../../../shared/workspace/editor-commands.js";
+import { useEditorHistory, useUnsavedEditorWarning } from "../../../../shared/workspace/editor-history.js";
+import { isEditableTarget } from "../../../../shared/workspace/keybindings.js";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import {
     AVAILABLE_POSTPROCESSORS,
@@ -58,14 +62,6 @@ const createViewerFallback = () => ({
     configuration: {}
 });
 
-const historyReducer = (state, action) => {
-    if (action.type === "load") return { past: [], present: action.operations, future: [] };
-    if (action.type === "commit") return { past: [...state.past, state.present], present: action.operations, future: [] };
-    if (action.type === "undo" && state.past.length) return { past: state.past.slice(0, -1), present: state.past.at(-1), future: [state.present, ...state.future] };
-    if (action.type === "redo" && state.future.length) return { past: [...state.past, state.present], present: state.future[0], future: state.future.slice(1) };
-    return state;
-};
-
 const operationSummary = operation => {
     if (operation.x !== undefined && operation.y !== undefined) return `X ${operation.x} · Y ${operation.y}`;
     if (operation.motion === "rapid") return `X ${operation.target?.x} · Y ${operation.target?.y}`;
@@ -77,11 +73,16 @@ const operationSummary = operation => {
 
 export default function CncPartEditorPage() {
     const { projectId, partId } = useParams();
+    const [search] = useSearchParams();
+    return <CncPartEditor key={JSON.stringify([projectId, partId, search.get("partKey"), search.get("cabinetId"), search.get("variantId")])} />;
+}
+
+function CncPartEditor() {
+    const { projectId, partId } = useParams();
     const [searchParams] = useSearchParams();
     const requestedPartKey = searchParams.get("partKey");
     const requestedCabinetId = searchParams.get("cabinetId");
     const requestedVariantId = searchParams.get("variantId");
-    const navigate = useNavigate();
     const [partList, setPartList] = useState(null);
     const [cabinets, setCabinets] = useState([]);
     const [parentCabinetId, setParentCabinetId] = useState(null);
@@ -89,11 +90,13 @@ export default function CncPartEditorPage() {
     const [activePostprocessor, setActivePostprocessor] = useState(createViewerFallback);
     const [machiningAssignments, setMachiningAssignments] = useState(DEFAULT_MACHINING_ASSIGNMENTS);
     const [cncDefault, setCncDefault] = useState(DEFAULT_CNC);
-    const [history, dispatch] = useReducer(historyReducer, { past: [], present: [], future: [] });
+    const editor = useEditorHistory({ operations: [], programHeader: {} });
+    const [savedRevision, setSavedRevision] = useState(null);
+    const editorRef = useRef(null);
+    const savePending = useRef(false);
     const [selectedOperationIds, setSelectedOperationIds] = useState([]);
     const [primaryOperationId, setPrimaryOperationId] = useState(null);
     const [selectedFace, setSelectedFace] = useState("A");
-    const [programHeader, setProgramHeader] = useState({});
     const [headerDraft, setHeaderDraft] = useState(null);
     const [draft, setDraft] = useState(null);
     const [dialogMode, setDialogMode] = useState(null);
@@ -107,7 +110,13 @@ export default function CncPartEditorPage() {
     const longPressTimerRef = useRef(null);
     const longPressTriggeredRef = useRef(false);
 
-    const operations = history.present;
+    const { operations, programHeader } = editor.history.present;
+    const setProgramHeader = update => editor.commit(current => ({
+        ...current,
+        programHeader: typeof update === "function" ? update(current.programHeader) : update
+    }));
+    const dirty = savedRevision !== null && savedRevision !== editor.history.present;
+    useUnsavedEditorWarning(dirty);
     const selectedOperationId = primaryOperationId;
     const selectedKeys = useMemo(() => new Set(selectedOperationIds.map(String)), [selectedOperationIds]);
     const effectiveSelectedOperationIds = useMemo(() => selectedOperationIds.filter(id =>
@@ -225,14 +234,19 @@ export default function CncPartEditorPage() {
                     ...DEFAULT_MACHINING_ASSIGNMENTS,
                     ...(settings?.cncDefault?.machiningAssignments ?? settings?.machiningAssignments ?? {})
                 });
-                setProgramHeader(selected.CNC?.header ?? {
+                const loadedHeader = selected.CNC?.header ?? {
                     stopId: configured.configuration?.workingFields ?? "A",
                     edgeAtStop: configured.configuration?.defaultEdgeAtStop === "back" ? "back" : "front",
                     sx: false,
                     sy: false,
                     comment: ""
-                });
-                dispatch({ type: "load", operations: Array.isArray(selected.CNC?.operations) ? selected.CNC.operations : [] });
+                };
+                const loadedRevision = {
+                    programHeader: loadedHeader,
+                    operations: Array.isArray(selected.CNC?.operations) ? selected.CNC.operations : []
+                };
+                editor.reset(loadedRevision);
+                setSavedRevision(loadedRevision);
                 selectOnly(null);
             } catch (error) {
                 console.error("CNC-Bauteil konnte nicht geladen werden:", error);
@@ -256,7 +270,7 @@ export default function CncPartEditorPage() {
     }, [activePostprocessor, machiningAssignments, operations, part]);
 
     const commit = nextOperations => {
-        dispatch({ type: "commit", operations: nextOperations });
+        editor.commit(current => ({ ...current, operations: nextOperations }));
         setNotice(null);
     };
 
@@ -334,7 +348,9 @@ export default function CncPartEditorPage() {
     };
 
     const savePart = async () => {
-        if (!partList || !part) return;
+        if (!partList || !part || loading || savePending.current) return;
+        savePending.current = true;
+        const revision = editor.history.present;
         setSaving(true);
         setNotice(null);
         try {
@@ -368,7 +384,7 @@ export default function CncPartEditorPage() {
                 : part;
             const updatedCabinet = storePartCncInCabinet(parentCabinet, storagePart, operations, { tools, header: storedHeader });
             const updatedCabinets = cabinets.map(cabinet => String(cabinet.id) === String(parentCabinetId) ? updatedCabinet : cabinet);
-            const [result] = await Promise.all([
+            const result = await awaitProjectSaves([
                 uploadProjectFile({
                     projectId,
                     file: "list.json",
@@ -385,11 +401,13 @@ export default function CncPartEditorPage() {
             setPartList(updatedList);
             setCabinets(updatedCabinets);
             setPart(current => ({ ...current, CNC: cnc }));
-            setNotice({ type: "success", message: result.offline ? "CNC-Programm und Korpuskonfiguration lokal gespeichert." : "CNC-Programm und Korpuskonfiguration gespeichert." });
+            setSavedRevision(revision);
+            setNotice({ type: "success", message: result.status === "local" ? "CNC-Programm und Korpuskonfiguration lokal gespeichert." : "CNC-Programm und Korpuskonfiguration gespeichert." });
         } catch (error) {
             console.error("Manuelle CNC-Bearbeitung konnte nicht gespeichert werden:", error);
             setNotice({ type: "error", message: "Die CNC-Bearbeitung konnte nicht gespeichert werden." });
         } finally {
+            savePending.current = false;
             setSaving(false);
         }
     };
@@ -432,22 +450,28 @@ export default function CncPartEditorPage() {
         setPrimaryOperationId(copies.at(-1)?.id ?? null);
     };
 
+    useEditorCommands({
+        scopeRef: editorRef,
+        page: true,
+        save: part && !loading ? savePart : undefined,
+        isSaving: saving,
+        undo: editor.undo,
+        redo: editor.redo,
+        canUndo: editor.canUndo,
+        canRedo: editor.canRedo
+    });
+
     useEffect(() => {
-        const keydown = event => {
-            const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target?.tagName);
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-                event.preventDefault();
-                void savePart();
-            } else if (!typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-                event.preventDefault();
-                dispatch({ type: event.shiftKey ? "redo" : "undo" });
-            } else if (!typing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
-                event.preventDefault();
-                dispatch({ type: "redo" });
-            } else if (!typing && event.key === "Delete") deleteSelected();
+        const handleDelete = event => {
+            if (event.defaultPrevented || event.isComposing || event.repeat
+                || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+                || event.key !== "Delete" || isEditableTarget(event.target)
+                || activeEditorModal(document) || !effectiveSelectedOperationIds.length) return;
+            event.preventDefault();
+            deleteSelected();
         };
-        window.addEventListener("keydown", keydown);
-        return () => window.removeEventListener("keydown", keydown);
+        window.addEventListener("keydown", handleDelete);
+        return () => window.removeEventListener("keydown", handleDelete);
     });
 
     const faceCount = face => operations.filter(operation => (operation.face ?? "A") === face).length;
@@ -458,18 +482,19 @@ export default function CncPartEditorPage() {
         <div className="flex h-screen overflow-hidden bg-gray-950 text-white">
             <SideBar selected={2} />
             <MobileWorkspaceGuard title="CNC-Bauteileditor" />
-            <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <main ref={editorRef} className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="shrink-0 border-b border-gray-700 bg-gray-900"><ProjectBar selected={6} /></div>
                 <header data-tour="project-cnc-editor-actions" className="flex h-16 shrink-0 items-center gap-3 border-b border-gray-700 bg-gray-900 px-4">
-                    <button type="button" onClick={() => navigate(`/Projects/Cnc/${projectId}`)} className="rounded border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800">← CNC-Übersicht</button>
+                    <Link to={`/Projects/Cnc/${projectId}`} className="rounded border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800">← CNC-Übersicht</Link>
                     <div className="min-w-0">
                         <h1 className="truncate text-sm font-semibold">{part?.Objektname ?? "Bauteil bearbeiten"}</h1>
                         <p className="truncate text-xs text-gray-500">{part?.PID} · {part?.L} × {part?.B} × {part?.T} mm · {activeDescriptor?.name ?? activePostprocessor?.name}</p>
                     </div>
                     <div className="ml-auto flex items-center gap-2">
-                        <button type="button" disabled={!history.past.length} onClick={() => dispatch({ type: "undo" })} className="rounded border border-gray-700 px-3 py-2 text-xs text-gray-300 disabled:opacity-30">Rückgängig</button>
-                        <button type="button" disabled={!history.future.length} onClick={() => dispatch({ type: "redo" })} className="rounded border border-gray-700 px-3 py-2 text-xs text-gray-300 disabled:opacity-30">Wiederholen</button>
-                        <button type="button" disabled={saving || !part} onClick={savePart} className="rounded bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-50">{saving ? "Speichern…" : "Bauteil aktualisieren"}</button>
+                        {dirty && !saving && <span role="status" className="text-xs text-amber-300">Ungespeicherte Änderungen</span>}
+                        <button type="button" title="Strg+Z" disabled={!editor.canUndo} onClick={editor.undo} className="rounded border border-gray-700 px-3 py-2 text-xs text-gray-300 disabled:opacity-30">Rückgängig</button>
+                        <button type="button" title="Strg+Y" disabled={!editor.canRedo} onClick={editor.redo} className="rounded border border-gray-700 px-3 py-2 text-xs text-gray-300 disabled:opacity-30">Wiederholen</button>
+                        <button type="button" title="Strg+S" disabled={saving || loading || !part} onClick={savePart} className="rounded bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-50">{saving ? "Speichern…" : "Bauteil aktualisieren"}</button>
                     </div>
                 </header>
 

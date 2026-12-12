@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { EditorCommandContext, createEditorCommandRegistry } from "./editor-commands.js";
+import { EditorCommandContext, activeEditorModal, createEditorCommandRegistry } from "./editor-commands.js";
 import {
     EDITOR_ACTIONS,
     focusNavigation,
@@ -31,7 +31,7 @@ export default function GlobalKeybindings({ keybindings, activeFrameRef, childre
                     activeFrame().postMessage(messageData(action), window.location.origin);
                     return true;
                 }
-                return triggerApplyAction();
+                return triggerApplyAction(activeEditorModal(document) ?? document);
             }
             const target = action === "sidebar" ? "sidebar" : "project-bar";
             if (focusNavigation(target)) return true;
@@ -56,6 +56,7 @@ export default function GlobalKeybindings({ keybindings, activeFrameRef, childre
                 const frame = activeFrame();
                 let handled;
                 if (frame) {
+                    if (activeEditorModal(document)) return;
                     // A synchronous, same-origin message lets the pane acknowledge the command
                     // before the browser decides whether to perform its default key action.
                     try {
@@ -69,7 +70,7 @@ export default function GlobalKeybindings({ keybindings, activeFrameRef, childre
                         return;
                     }
                 } else {
-                    if (embedded && window.parent.document.activeElement !== window.frameElement) return;
+                    if (embedded && (!window.frameElement || window.frameElement.ownerDocument.activeElement !== window.frameElement)) return;
                     handled = executeEditor(action, event.target?.nodeType === 1 ? event.target : document.activeElement);
                 }
                 if (action === "save") handledSaveCode = handled ? event.code : null;
@@ -83,7 +84,9 @@ export default function GlobalKeybindings({ keybindings, activeFrameRef, childre
         };
 
         let handledSaveCode = null;
-        const clearSaveKey = () => { handledSaveCode = null; };
+        const clearSaveKey = event => {
+            if (event.type === "blur" || event.code === handledSaveCode) handledSaveCode = null;
+        };
 
         const handleMessage = event => {
             if (event.origin !== window.location.origin || event.data?.type !== KEYBINDING_MESSAGE) return;

@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEditorForm } from "../../../../../shared/workspace/editor-commands.js";
+import { useEditorHistory } from "../../../../../shared/workspace/editor-history.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const VARIABLE_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 
@@ -18,9 +20,13 @@ export default function MeasurementVariablesModal({
     onCancel,
     onSave
 }) {
-    const [rows, setRows] = useState(() => normalizeRows(variables));
+    const editor = useEditorHistory(() => normalizeRows(variables));
+    const rows = editor.history.present;
+    const setRows = editor.commit;
+    const savePending = useRef(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
+    const formRef = useEditorForm({ editor, busy: saving });
     const linkedNames = useMemo(
         () => new Set([...linkedVariables, ...guideVariables].map(variable => variable.name.toLocaleUpperCase("de-DE"))),
         [guideVariables, linkedVariables]
@@ -46,7 +52,7 @@ export default function MeasurementVariablesModal({
 
     const save = async event => {
         event.preventDefault();
-        if (saving) return;
+        if (savePending.current) return;
 
         const normalized = [];
         const names = new Set();
@@ -71,6 +77,7 @@ export default function MeasurementVariablesModal({
             normalized.push({ name, value, unit: "mm", label: name, status: "manual" });
         }
 
+        savePending.current = true;
         setSaving(true);
         setError("");
         try {
@@ -79,6 +86,7 @@ export default function MeasurementVariablesModal({
             console.error("Aufmaßvariablen konnten nicht gespeichert werden", saveError);
             setError("Die Variablen konnten nicht gespeichert werden. Bitte versuche es erneut.");
         } finally {
+            savePending.current = false;
             setSaving(false);
         }
     };
@@ -86,6 +94,8 @@ export default function MeasurementVariablesModal({
     return (
         <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/70 p-4">
             <form
+                ref={formRef}
+                {...editor.captureProps}
                 onSubmit={save}
                 role="dialog"
                 aria-modal="true"
@@ -247,7 +257,7 @@ export default function MeasurementVariablesModal({
                         Abbrechen
                     </button>
                     <button
-                        type="submit"
+                        type="submit" data-editor-save
                         disabled={saving}
                         className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >

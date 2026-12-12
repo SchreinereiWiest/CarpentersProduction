@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router";
 import SideBar from "../components/sideBar.jsx";
 import { loadCompanySettings } from "../settings/company-settings.js";
 import GlobalKeybindings from "./GlobalKeybindings.jsx";
+import { canLeaveEditor } from "./editor-history.js";
 import {
     getStoredWorkspacePreferences,
     isWorkspacePane,
@@ -202,6 +203,11 @@ export default function WorkspaceRoot({ children }) {
     const openInActivePane = useCallback(path => {
         const frame = frameRefs.current[activePane];
         if (frame && readyFrames.current[activePane]) {
+            try {
+                if (frame.contentWindow && !canLeaveEditor(frame.contentWindow)) return;
+            } catch {
+                // A frame navigating away from this origin cannot host an editor command scope.
+            }
             frame.contentWindow?.postMessage({
                 type: "carpenters-workspace-navigate",
                 path

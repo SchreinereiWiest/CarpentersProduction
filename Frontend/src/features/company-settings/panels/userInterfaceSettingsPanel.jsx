@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
+import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSearchParams } from "react-router";
 
@@ -7,7 +9,7 @@ import { uploadGlobalFile } from "../../../shared/cache/global-cache.js";
 import { useAuth } from "../../../app/providers/AuthContext.js";
 import { useTheme } from "../../../app/theme/ThemeContext.js";
 import { THEMES } from "../../../app/theme/theme.js";
-import { eventToKeybinding } from "../../../shared/workspace/keybindings.js";
+import { EDITOR_ACTIONS, bindingsForAction, eventToKeybinding } from "../../../shared/workspace/keybindings.js";
 import { persistWorkspacePreferences } from "../../../shared/workspace/workspace-settings.js";
 import { availableHomeModules, normalizeHomePreferences } from "@Engine/dashboard/home.mjs";
 import {
@@ -35,10 +37,19 @@ export default function UserInterfaceSettingsPanel() {
     const { theme, setTheme } = useTheme();
     const [searchParams] = useSearchParams();
     const isAdmin = user?.role === "admin";
-    const [companySettings, setCompanySettings] = useState(DEFAULT_COMPANY_SETTINGS);
-    const [homePreferences, setHomePreferences] = useState(() => normalizeHomePreferences({}, user?.role));
+    const editor = useEditorHistory(() => ({
+        companySettings: DEFAULT_COMPANY_SETTINGS,
+        homePreferences: normalizeHomePreferences({}, user?.role)
+    }));
+    const { companySettings, homePreferences } = editor.history.present;
+    const setCompanySettings = update => editor.commit(current => ({ ...current, companySettings: update(current.companySettings) }));
+    const setHomePreferences = update => editor.commit(current => ({
+        ...current, homePreferences: typeof update === "function" ? update(current.homePreferences) : update
+    }));
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const editorRef = useRef(null);
+    const savePending = useRef(false);
     const [message, setMessage] = useState(null);
     const [activeTab, setActiveTab] = useState(() => {
         const requested = searchParams.get("uitab");
@@ -54,8 +65,10 @@ export default function UserInterfaceSettingsPanel() {
         ])
             .then(([settings, preferencesResponse]) => {
                 if (!active) return;
-                setCompanySettings(settings);
-                setHomePreferences(normalizeHomePreferences(preferencesResponse.data?.preferences?.home, user?.role));
+                editor.reset({
+                    companySettings: settings,
+                    homePreferences: normalizeHomePreferences(preferencesResponse.data?.preferences?.home, user?.role)
+                });
             })
             .catch(error => {
                 console.warn("Einstellungen der Benutzeroberfläche konnten nicht geladen werden:", error);
@@ -116,8 +129,14 @@ export default function UserInterfaceSettingsPanel() {
     };
 
     const setKeybinding = (action, value) => {
-        const duplicate = Object.entries(companySettings.userInterface.keybindings)
-            .find(([key, binding]) => key !== action && binding.toLowerCase() === value.toLowerCase());
+        if (EDITOR_ACTIONS.includes(action) && !/^(?:Ctrl|Alt|Meta)\+|\+Meta\+/.test(value)) {
+            setMessage({ type: "error", text: "Für dieses Kürzel Strg, Alt oder Cmd mit einer weiteren Taste drücken." });
+            return;
+        }
+        const next = { ...companySettings.userInterface.keybindings, [action]: value };
+        const proposed = new Set(bindingsForAction(action, next).map(binding => binding.toLowerCase()));
+        const duplicate = Object.keys(next).some(key => key !== action
+            && bindingsForAction(key, next).some(binding => proposed.has(binding.toLowerCase())));
         if (duplicate) {
             setMessage({
                 type: "error",
@@ -128,14 +147,13 @@ export default function UserInterfaceSettingsPanel() {
 
         setMessage(null);
         setUserInterface({
-            keybindings: {
-                ...companySettings.userInterface.keybindings,
-                [action]: value
-            }
+            keybindings: next
         });
     };
 
     const save = async () => {
+        if (loading || savePending.current) return;
+        savePending.current = true;
         setSaving(true);
         setMessage(null);
 
@@ -143,7 +161,8 @@ export default function UserInterfaceSettingsPanel() {
             if (activeTab === "home") {
                 const normalizedHome = normalizeHomePreferences(homePreferences, user?.role);
                 await axios.put("/api/user/me/preferences", { home: normalizedHome });
-                setHomePreferences(normalizedHome);
+                editor.sync(current => current.homePreferences === homePreferences
+                    ? { ...current, homePreferences: normalizedHome } : current);
             }
             if (activeTab !== "home") {
                 const normalized = normalizeCompanySettings(companySettings);
@@ -162,7 +181,8 @@ export default function UserInterfaceSettingsPanel() {
                     );
                     await axios.put("/api/user/me/preferences", { userInterface: personalUserInterface });
                 }
-                setCompanySettings(normalized);
+                editor.sync(current => current.companySettings === companySettings
+                    ? { ...current, companySettings: normalized } : current);
                 persistWorkspacePreferences(normalized.userInterface);
             }
             if (activeTab === "home" && isAdmin) {
@@ -175,7 +195,8 @@ export default function UserInterfaceSettingsPanel() {
                         path: "/api/settings/company"
                     }
                 });
-                setCompanySettings(normalized);
+                editor.sync(current => current.companySettings === companySettings
+                    ? { ...current, companySettings: normalized } : current);
             }
             setMessage({
                 type: "success",
@@ -188,9 +209,21 @@ export default function UserInterfaceSettingsPanel() {
                 text: "Die Einstellungen konnten nicht gespeichert werden."
             });
         } finally {
+            savePending.current = false;
             setSaving(false);
         }
     };
+
+    useEditorCommands({
+        scopeRef: editorRef,
+        page: true,
+        save: loading ? undefined : save,
+        isSaving: saving,
+        undo: editor.undo,
+        redo: editor.redo,
+        canUndo: editor.canUndo,
+        canRedo: editor.canRedo
+    });
 
     if (loading) {
         return (
@@ -201,7 +234,7 @@ export default function UserInterfaceSettingsPanel() {
     }
 
     return (
-        <div className="responsive-settings-panel h-full overflow-y-auto p-6">
+        <div ref={editorRef} {...editor.captureProps} className="responsive-settings-panel h-full overflow-y-auto p-6">
             <div className="max-w-4xl space-y-6">
                 <header className="flex flex-wrap items-start justify-between gap-4">
                     <div>
@@ -485,6 +518,16 @@ export default function UserInterfaceSettingsPanel() {
                                 value={companySettings.userInterface.keybindings.apply}
                                 onChange={value => setKeybinding("apply", value)}
                             />
+                            {[
+                                ["save", "Speichern", "Speichert den aktiven Editor oder das aktive Formular."],
+                                ["undo", "Rückgängig", "Macht die letzte Bearbeitungsaktion rückgängig."],
+                                ["redo", "Wiederholen", "Stellt die rückgängig gemachte Aktion wieder her. Auch Strg+Umschalt+Z."]
+                            ].map(([action, label, description]) => (
+                                <KeybindingRow key={action} label={label} description={description}
+                                    value={companySettings.userInterface.keybindings[action]}
+                                    onChange={value => setKeybinding(action, value)}
+                                />
+                            ))}
                         </div>
                     </section>
                 )}
@@ -647,6 +690,7 @@ function KeybindingRow({ label, description, value, onChange }) {
                 onKeyDown={event => {
                     event.preventDefault();
                     event.stopPropagation();
+                    if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
                     const binding = eventToKeybinding(event);
                     if (binding) onChange(binding);
                 }}

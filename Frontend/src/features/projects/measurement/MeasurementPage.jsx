@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
+import { activeEditorModal, useEditorCommands, useEditorForm } from "../../../shared/workspace/editor-commands.js";
+import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
+import { isEditableTarget } from "../../../shared/workspace/keybindings.js";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { jsPDF } from "jspdf";
 import QRCode from "qrcode";
@@ -106,6 +110,7 @@ const createWorkspaceId = (prefix) =>
   `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
 
 function NewViewModal({ onClose, onCreate }) {
+  const formRef = useEditorForm();
   const [name, setName] = useState("");
   const [type, setType] = useState("front");
   const [content, setContent] = useState("project");
@@ -118,7 +123,7 @@ function NewViewModal({ onClose, onCreate }) {
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <form onSubmit={submit} className="w-full max-w-lg rounded-xl border border-[#3b4e5b] bg-[#17212a] p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="new-view-title">
+      <form ref={formRef} onSubmit={submit} className="w-full max-w-lg rounded-xl border border-[#3b4e5b] bg-[#17212a] p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="new-view-title">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 id="new-view-title" className="text-lg font-semibold text-[#edf4f8]">Neue Ansicht</h2>
@@ -153,7 +158,7 @@ function NewViewModal({ onClose, onCreate }) {
         </label>
         <div className="mt-6 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-md border border-[#3b4d59] px-4 py-2 text-xs font-semibold text-[#afbdc6] hover:bg-[#22313b]">Abbrechen</button>
-          <button type="submit" disabled={!name.trim()} className="rounded-md bg-[#356a8b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#427fa5] disabled:opacity-40">Erstellen</button>
+          <button type="submit" data-editor-save disabled={!name.trim()} className="rounded-md bg-[#356a8b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#427fa5] disabled:opacity-40">Erstellen</button>
         </div>
       </form>
     </div>
@@ -162,6 +167,10 @@ function NewViewModal({ onClose, onCreate }) {
 
 export default function AufmasWorkspace() {
   const { projectId } = useParams();
+  return <AufmasWorkspaceEditor key={projectId} projectId={projectId} />;
+}
+
+function AufmasWorkspaceEditor({ projectId }) {
   const navigate = useNavigate();
   const { settings: companySettings } = useCompanySettings();
   const cachedWorkspace = useMemo(
@@ -171,19 +180,24 @@ export default function AufmasWorkspace() {
   const [project, setProject] = useState(
     () => cachedWorkspace?.project ?? null
   );
-  const [objects, setObjects] = useState(() => cachedWorkspace?.objects ?? []);
-  const [views, setViews] = useState(
-    () => ensureWorkspaceViews(cachedWorkspace?.views, cachedWorkspace?.objects)
-  );
-  const [variables, setVariables] = useState(
-    () => cachedWorkspace?.variables ?? []
-  );
-  const [todos, setTodos] = useState(
-    () => cachedWorkspace?.todos ?? DEFAULT_TODOS
-  );
-  const [exposes, setExposes] = useState(
-    () => normalizeExposeVariants(cachedWorkspace?.exposes, cachedWorkspace?.expose)
-  );
+  const editor = useEditorHistory(() => ({
+    objects: cachedWorkspace?.objects ?? [],
+    views: ensureWorkspaceViews(cachedWorkspace?.views, cachedWorkspace?.objects),
+    variables: cachedWorkspace?.variables ?? [],
+    todos: cachedWorkspace?.todos ?? DEFAULT_TODOS,
+    exposes: normalizeExposeVariants(cachedWorkspace?.exposes, cachedWorkspace?.expose)
+  }));
+  const { objects, views, variables, todos, exposes } = editor.history.present;
+  const editorRef = useRef(null);
+  const pendingSave = useRef(null);
+  const updateModel = (key, update, system = false) => (system ? editor.sync : editor.commit)(current => {
+    const value = typeof update === "function" ? update(current[key]) : update;
+    return Object.is(current[key], value) ? current : { ...current, [key]: value };
+  });
+  const setObjects = update => updateModel("objects", update);
+  const setViews = (update, system) => updateModel("views", update, system);
+  const setTodos = update => updateModel("todos", update);
+  const setExposes = update => updateModel("exposes", update);
   const [activeViewId, setActiveViewId] = useState(
     () => cachedWorkspace?.activeViewId ?? DEFAULT_VIEWS[0].id
   );
@@ -240,7 +254,7 @@ export default function AufmasWorkspace() {
     () => cachedWorkspace?.saveStatus ?? (cachedWorkspace ? "saved" : "loading")
   );
   const [notice, setNotice] = useState(null);
-  const lastSavedPayload = useRef(
+  const initialSavedPayload = useMemo(() =>
     cachedWorkspace
       ? JSON.stringify({
           version: 1,
@@ -252,8 +266,14 @@ export default function AufmasWorkspace() {
           exposes: normalizeExposeVariants(cachedWorkspace.exposes, cachedWorkspace.expose),
           completed: Boolean(cachedWorkspace.isCompleted)
         })
-      : ""
+      : "", [cachedWorkspace]
   );
+  const lastSavedPayload = useRef(initialSavedPayload);
+  const [savedSerialised, setSavedSerialised] = useState(initialSavedPayload);
+  const recordSavedPayload = useCallback(revision => {
+    lastSavedPayload.current = revision;
+    setSavedSerialised(revision);
+  }, []);
 
   const activeView = views.find((view) => view.id === activeViewId) ?? views[0];
   const partsListDocument = useMemo(() => {
@@ -384,14 +404,16 @@ export default function AufmasWorkspace() {
           const loadedObjects = Array.isArray(saved.objects) ? saved.objects : [];
           const loadedViews = ensureWorkspaceViews(saved.views, loadedObjects);
           const loadedExposes = normalizeExposeVariants(saved.exposes, saved.expose);
-          setViews(loadedViews);
-          setObjects(loadedObjects);
-          setVariables(Array.isArray(saved.variables) ? saved.variables : []);
-          setTodos(Array.isArray(saved.todos) ? saved.todos : DEFAULT_TODOS);
-          setExposes(loadedExposes);
+          editor.reset({
+            views: loadedViews,
+            objects: loadedObjects,
+            variables: Array.isArray(saved.variables) ? saved.variables : [],
+            todos: Array.isArray(saved.todos) ? saved.todos : DEFAULT_TODOS,
+            exposes: loadedExposes
+          });
           setIsCompleted(Boolean(saved.completed));
           setActiveViewId(loadedViews[0].id);
-          lastSavedPayload.current = JSON.stringify({
+          recordSavedPayload(JSON.stringify({
             version: 1,
             views: loadedViews,
             objects: saved.objects ?? [],
@@ -400,7 +422,7 @@ export default function AufmasWorkspace() {
             expose: loadedExposes.default,
             exposes: loadedExposes,
             completed: Boolean(saved.completed)
-          });
+          }));
         }
         setSaveStatus("saved");
       } catch (error) {
@@ -549,14 +571,14 @@ export default function AufmasWorkspace() {
   ]);
 
   useEffect(() => {
-    setViews((current) => {
-      const next = ensureWorkspaceViews(current, objects);
-      if (next !== current && !next.some((view) => view.id === activeViewId)) {
-        setActiveViewId(next[0]?.id ?? DEFAULT_VIEWS[0].id);
-      }
-      return next;
-    });
-  }, [activeViewId, objects]);
+    const next = ensureWorkspaceViews(views, objects);
+    if (next !== views) setViews(next, true);
+    if (!next.some(view => view.id === activeViewId)) {
+      // The selected view can disappear after undo or a workspace reload.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setActiveViewId(next[0]?.id ?? DEFAULT_VIEWS[0].id);
+    }
+  }, [activeViewId, objects, views]);
 
   useEffect(() => {
     const updateSaveStatus = (event) => {
@@ -691,47 +713,78 @@ export default function AufmasWorkspace() {
     showNotice
   ]);
 
-  useEffect(() => {
-    if (!hydrated) return;
-    const payload = {
-      version: 1,
-      views,
-      objects,
-      variables,
-      todos,
-      expose: exposes.default,
-      exposes,
-      completed: isCompleted
-    };
-    const serialised = JSON.stringify(payload);
-    if (serialised === lastSavedPayload.current) return;
+  const savePayload = useMemo(() => ({
+    version: 1,
+    views,
+    objects,
+    variables,
+    todos,
+    expose: exposes.default,
+    exposes,
+    completed: isCompleted
+  }), [views, objects, variables, todos, exposes, isCompleted]);
+  const serialisedPayload = useMemo(() => JSON.stringify(savePayload), [savePayload]);
+  const latestPayload = useRef({ savePayload, serialisedPayload });
+  useLayoutEffect(() => {
+    latestPayload.current = { savePayload, serialisedPayload };
+  }, [savePayload, serialisedPayload]);
+  const dirty = hydrated && serialisedPayload !== savedSerialised;
+  useUnsavedEditorWarning(dirty && !isCompleted);
+
+  const saveMeasurement = useCallback(async () => {
+    while (pendingSave.current) {
+      await pendingSave.current;
+    }
+    const { savePayload: data, serialisedPayload: revision } = latestPayload.current;
+    if (revision === lastSavedPayload.current) return null;
     setSaveStatus("saving");
-    const timeoutId = window.setTimeout(async () => {
-      try {
-        const result = await uploadProjectFile({
-          projectId,
-          file: "aufmas.json",
-          data: payload,
-          uploadFunction: {
-            upload: uploadJSONFile,
-            path: `/api/projects/generated/${projectId}/aufmas`
-          }
-        });
-        lastSavedPayload.current = serialised;
-        setSaveStatus(result?.status === "pending" ? "local" : "saved");
-      } catch (error) {
-        console.error("Aufmaßdaten konnten nicht gespeichert werden", error);
-        setSaveStatus("error");
-      }
-    }, 750);
+    const request = awaitProjectSaves([uploadProjectFile({
+      projectId,
+      file: "aufmas.json",
+      data,
+      uploadFunction: { upload: uploadJSONFile, path: `/api/projects/generated/${projectId}/aufmas` }
+    })]).then(result => {
+      recordSavedPayload(revision);
+      const status = result.status;
+      setSaveStatus(status);
+      return status;
+    }).catch(error => {
+      console.error("Aufmaßdaten konnten nicht gespeichert werden", error);
+      setSaveStatus("error");
+      return "error";
+    });
+    pendingSave.current = request;
+    const status = await request;
+    if (pendingSave.current === request) pendingSave.current = null;
+    return status;
+  }, [projectId, recordSavedPayload]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const timeoutId = window.setTimeout(saveMeasurement, 750);
     return () => window.clearTimeout(timeoutId);
-  }, [exposes, hydrated, isCompleted, objects, projectId, todos, variables, views]);
+  }, [dirty, saveMeasurement, serialisedPayload]);
+
+  const restore = action => {
+    setSelectedId(null);
+    editor[action]();
+  };
+  useEditorCommands({
+    scopeRef: editorRef,
+    page: true,
+    save: hydrated && !loading && !isCompleted ? saveMeasurement : undefined,
+    isSaving: saveStatus === "saving",
+    undo: () => restore("undo"),
+    redo: () => restore("redo"),
+    canUndo: !isCompleted && editor.canUndo,
+    canRedo: !isCompleted && editor.canRedo
+  });
 
   useEffect(() => {
     const onKeyDown = (event) => {
-      const isTyping = ["INPUT", "TEXTAREA", "SELECT"].includes(
-        event.target?.tagName
-      );
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey
+        || event.metaKey || event.altKey || activeEditorModal(document)) return;
+      const isTyping = isEditableTarget(event.target?.nodeType === 1 ? event.target : document.activeElement);
       if (event.key === "Escape") {
         setActiveTool(null);
         return;
@@ -1101,13 +1154,15 @@ export default function AufmasWorkspace() {
     const loadedVariables = Array.isArray(saved.variables) ? saved.variables : [];
     const loadedTodos = Array.isArray(saved.todos) ? saved.todos : DEFAULT_TODOS;
     const loadedExposes = normalizeExposeVariants(saved.exposes, saved.expose);
-    setViews(loadedViews);
-    setObjects(loadedObjects);
-    setVariables(loadedVariables);
-    setTodos(loadedTodos);
-    setExposes(loadedExposes);
+    editor.reset({
+      views: loadedViews,
+      objects: loadedObjects,
+      variables: loadedVariables,
+      todos: loadedTodos,
+      exposes: loadedExposes
+    });
     setIsCompleted(Boolean(saved.completed));
-    lastSavedPayload.current = JSON.stringify({
+    recordSavedPayload(JSON.stringify({
       version: 1,
       views: loadedViews,
       objects: loadedObjects,
@@ -1116,7 +1171,7 @@ export default function AufmasWorkspace() {
       expose: loadedExposes.default,
       exposes: loadedExposes,
       completed: Boolean(saved.completed)
-    });
+    }));
     showNotice("Die bestätigten OCR-Maße wurden als gemessen übernommen.");
   };
 
@@ -1275,16 +1330,6 @@ export default function AufmasWorkspace() {
   };
 
   const openCabinetEditor = (cabinetId) => {
-    const payload = {
-      version: 1,
-      views,
-      objects,
-      variables,
-      todos,
-      expose: exposes.default,
-      exposes,
-      completed: isCompleted
-    };
     setAufmasWorkspaceCache(projectId, {
       project,
       views,
@@ -1306,44 +1351,15 @@ export default function AufmasWorkspace() {
       isCompleted,
       saveStatus: "local"
     });
-    const saveRequest = uploadProjectFile({
-      projectId,
-      file: "aufmas.json",
-      data: payload,
-      uploadFunction: {
-        upload: uploadJSONFile,
-        path: `/api/projects/generated/${projectId}/aufmas`
-      }
+    void saveMeasurement().then(result => {
+      const current = getAufmasWorkspaceCache(projectId);
+      if (!current) return;
+      const status = result ?? saveStatus;
+      setAufmasWorkspaceCache(projectId, { ...current, saveStatus: status });
+      window.dispatchEvent(new CustomEvent("aufmas-workspace-save-status", {
+        detail: { projectId, status }
+      }));
     });
-    void saveRequest
-      .then((result) => {
-        const status = result?.status === "pending" ? "local" : "saved";
-        const latest = getAufmasWorkspaceCache(projectId);
-        if (latest)
-          setAufmasWorkspaceCache(projectId, { ...latest, saveStatus: status });
-        window.dispatchEvent(
-          new CustomEvent("aufmas-workspace-save-status", {
-            detail: { projectId, status }
-          })
-        );
-      })
-      .catch((error) => {
-        console.error(
-          "Aufmaßdaten konnten vor dem Editorwechsel nicht gespeichert werden",
-          error
-        );
-        const latest = getAufmasWorkspaceCache(projectId);
-        if (latest)
-          setAufmasWorkspaceCache(projectId, {
-            ...latest,
-            saveStatus: "error"
-          });
-        window.dispatchEvent(
-          new CustomEvent("aufmas-workspace-save-status", {
-            detail: { projectId, status: "error" }
-          })
-        );
-      });
     navigate(
       `/Projects/Cabinet/${projectId}?cabinet=${encodeURIComponent(cabinetId)}`,
       {
@@ -1398,7 +1414,7 @@ export default function AufmasWorkspace() {
     <div className="measurement-page flex h-dvh w-full overflow-hidden bg-[#10171e] text-white">
       <SideBar selected={2} />
       <MobileWorkspaceGuard title="Aufmaß" />
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <main ref={editorRef} {...editor.captureProps} className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="z-20 shrink-0 border-b border-[#2a3741] bg-[#172029]">
           <ProjectBar selected={1} />
         </div>
@@ -1413,6 +1429,11 @@ export default function AufmasWorkspace() {
             </span>
           </div>
           <div className="flex items-center gap-3">
+            {!isCompleted && <>
+              <button type="button" title="Strg+Z" disabled={!editor.canUndo} onClick={() => restore("undo")} className="rounded border border-[#405769] px-2 py-1 text-[11px] disabled:opacity-40">Rückgängig</button>
+              <button type="button" title="Strg+Y" disabled={!editor.canRedo} onClick={() => restore("redo")} className="rounded border border-[#405769] px-2 py-1 text-[11px] disabled:opacity-40">Wiederholen</button>
+              <button type="button" title="Strg+S" disabled={!dirty || saveStatus === "saving"} onClick={saveMeasurement} className="rounded border border-[#405769] px-2 py-1 text-[11px] disabled:opacity-40">Speichern</button>
+            </>}
             <button
               type="button"
               onClick={() => setReviewOpen(true)}
@@ -1435,7 +1456,7 @@ export default function AufmasWorkspace() {
                   ? "Lokal gespeichert"
                   : saveStatus === "error"
                     ? "Speichern fehlgeschlagen"
-                    : "Gespeichert"}
+                    : dirty ? "Ungespeicherte Änderungen" : "Gespeichert"}
             </div>
             <button
               type="button"

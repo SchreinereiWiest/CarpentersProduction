@@ -1,3 +1,4 @@
+import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import axios from "axios";
@@ -407,6 +408,7 @@ export default function ProjectSettings() {
   // Loading
   // --------------------------------------------------
 
+  const formRef = useEditorForm({ page: true, busy: saving, enabled: !loading && projectState === savedProjectState && !(localOnly && selectedCustomer?.id) });
   if (loading) {
     return (
       <div className="bg-gray-900 text-white h-screen flex">
@@ -592,7 +594,7 @@ export default function ProjectSettings() {
                 </p>
               </div>
 
-              <form onSubmit={handleSubmit} className="flex flex-col">
+              <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col">
                 {/* Project name */}
 
                 <div className="mb-5 w-full max-w-xl">
@@ -812,7 +814,7 @@ export default function ProjectSettings() {
 
                 <div className="flex justify-end">
                   <button
-                    type="submit"
+                    type="submit" data-editor-save
                     disabled={saving}
                     className="
                                             rounded-lg
