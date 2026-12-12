@@ -125,8 +125,8 @@ export const GUIDED_TOURS = [
     requiredFeature: "work-preparation",
     match: pathname => /^\/Projects\/(?!Create$)[^/]+$/.test(pathname),
     steps: [
-      { id: "summary", target: '[data-tour="project-home-summary"]', title: "Projektkopf", text: "Hier siehst du den zugeordneten Kunden und erreichst die Ausgabe des gesamten Projekts." },
-      { id: "print", target: '[data-tour="project-home-print"]', title: "Projekt als PDF ausgeben", text: "Erzeuge eine kompakte Projekt-PDF mit den verfügbaren Projektinformationen und Bildern." },
+      { id: "summary", target: '[data-tour="project-home-summary"]', title: "Projektkopf", text: "Hier stehen Projektname, Projektnummer, Kunde und Projektzustand. Darunter siehst du die Arbeitsphase und den dokumentierten Fortschritt." },
+      { id: "print", target: '[data-tour="project-home-print"]', title: "Projekt als PDF ausgeben", text: "Öffne das Exposé, wähle ein Druckprofil und prüfe die Seiten in der Vorschau." },
       { id: "content", target: '[data-tour="project-home-content"]', title: "Beschreibung und Projektbilder", text: "Die Beschreibung hält den Auftrag fest; die Galerie zeigt die allgemeinen Projektdateien und Referenzbilder." }
     ]
   },

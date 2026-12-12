@@ -1,3 +1,4 @@
+import { PageHeader } from "../../../shared/components/ui/WorkspaceUi.jsx";
 import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
 import { activeEditorModal, useEditorCommands, useEditorForm } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
@@ -10,7 +11,7 @@ import { getExposeProfile, getExposeProfileId, resetExposeProfile, saveExposePro
 import { createProjectPDF } from "@EngineBrowser/project-pdf/createProjectPDF.js";
 import { buildMeasurementDocumentAssets, getDocumentAssetUsage } from "./expose/documentAssets.js";
 import { isDocumentView } from "@EngineBrowser/project-pdf/documentPages.js";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { createMeasurementPrintDocuments } from "@EngineBrowser/measurement-pdf/createMeasurementPDF.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
@@ -167,10 +168,12 @@ function NewViewModal({ onClose, onCreate }) {
 
 export default function AufmasWorkspace() {
   const { projectId } = useParams();
-  return <AufmasWorkspaceEditor key={projectId} projectId={projectId} />;
+  const [params] = useSearchParams();
+  const openExpose = params.get("view") === "expose";
+  return <AufmasWorkspaceEditor key={`${projectId}:${openExpose}`} projectId={projectId} openExpose={openExpose} />;
 }
 
-function AufmasWorkspaceEditor({ projectId }) {
+function AufmasWorkspaceEditor({ projectId, openExpose }) {
   const navigate = useNavigate();
   const { settings: companySettings } = useCompanySettings();
   const cachedWorkspace = useMemo(
@@ -199,7 +202,9 @@ function AufmasWorkspaceEditor({ projectId }) {
   const setTodos = update => updateModel("todos", update);
   const setExposes = update => updateModel("exposes", update);
   const [activeViewId, setActiveViewId] = useState(
-    () => cachedWorkspace?.activeViewId ?? DEFAULT_VIEWS[0].id
+    () => openExpose
+      ? cachedWorkspace?.views?.find(view => view.type === "expose" && (view.exposeId ?? "default") === "default")?.id ?? DEFAULT_VIEWS[0].id
+      : cachedWorkspace?.activeViewId ?? DEFAULT_VIEWS[0].id
   );
   const [exposeImageTarget, setExposeImageTarget] = useState(null);
   const [exposeReturnFocus, setExposeReturnFocus] = useState(null);
@@ -247,6 +252,7 @@ function AufmasWorkspaceEditor({ projectId }) {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [printingExpose, setPrintingExpose] = useState(false);
+  const [documentSourcesReady, setDocumentSourcesReady] = useState(false);
   const [viewsCollapsed, setViewsCollapsed] = useState(false);
   const [measurementScans, setMeasurementScans] = useState([]);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -293,7 +299,9 @@ function AufmasWorkspaceEditor({ projectId }) {
     : "default";
   const exposeDocument = exposes[activeExposeId] ?? exposes.default;
   const [previewProfile, setPreviewProfile] = useState(null);
-  const activePrintProfile = isCompleted && previewProfile?.exposeId === activeExposeId
+  const [documentCustomer, setDocumentCustomer] = useState(null);
+  const exposeReadOnly = isCompleted || openExpose;
+  const activePrintProfile = exposeReadOnly && previewProfile?.exposeId === activeExposeId
     ? previewProfile.id : getExposeProfileId(exposeDocument);
   const expose = useMemo(() => getExposeProfile(exposeDocument, activePrintProfile), [exposeDocument, activePrintProfile]);
   const updateExposeDocument = useCallback((update) => {
@@ -310,9 +318,18 @@ function AufmasWorkspaceEditor({ projectId }) {
     });
   }, [activePrintProfile, updateExposeDocument]);
   const setPrintProfile = id => {
-    if (isCompleted) setPreviewProfile({ exposeId: activeExposeId, id });
+    if (exposeReadOnly) setPreviewProfile({ exposeId: activeExposeId, id });
     else updateExposeDocument(document => ({ ...document, activePrintProfile: id }));
   };
+  useEffect(() => {
+    if (!project?.customerId || project.customer) return;
+    const controller = new AbortController();
+    axios.get(`/api/customers/get/${project.customerId}`, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setDocumentCustomer(data.customer);
+    }).catch(() => { /* The project can be printed without access to CRM. */ });
+    return () => controller.abort();
+  }, [project?.customerId, project?.customer]);
+
   const restorePrintProfile = () => updateExposeDocument(document => resetExposeProfile(document, activePrintProfile));
   const activeObjects = useMemo(
     () => objects.filter((object) => object.viewId === activeView?.id),
@@ -412,7 +429,9 @@ function AufmasWorkspaceEditor({ projectId }) {
             exposes: loadedExposes
           });
           setIsCompleted(Boolean(saved.completed));
-          setActiveViewId(loadedViews[0].id);
+          setActiveViewId((openExpose
+            ? loadedViews.find(view => view.type === "expose" && (view.exposeId ?? "default") === "default")
+            : null)?.id ?? loadedViews[0].id);
           recordSavedPayload(JSON.stringify({
             version: 1,
             views: loadedViews,
@@ -443,7 +462,7 @@ function AufmasWorkspaceEditor({ projectId }) {
     return () => {
       cancelled = true;
     };
-  }, [cachedWorkspace, projectId, showNotice]);
+  }, [cachedWorkspace, openExpose, projectId, showNotice]);
 
   useEffect(() => {
     let cancelled = false;
@@ -494,6 +513,7 @@ function AufmasWorkspaceEditor({ projectId }) {
       if (Array.isArray(loadedCabinets)) setCabinets(loadedCabinets);
       if (Array.isArray(loadedPartsList)) setPartsList(loadedPartsList);
       if (Array.isArray(loadedNesting)) setNesting(loadedNesting);
+      setDocumentSourcesReady(true);
     });
     return () => {
       cancelled = true;
@@ -729,7 +749,7 @@ function AufmasWorkspaceEditor({ projectId }) {
     latestPayload.current = { savePayload, serialisedPayload };
   }, [savePayload, serialisedPayload]);
   const dirty = hydrated && serialisedPayload !== savedSerialised;
-  useUnsavedEditorWarning(dirty && !isCompleted);
+  useUnsavedEditorWarning(dirty && !exposeReadOnly);
 
   const saveMeasurement = useCallback(async () => {
     while (pendingSave.current) {
@@ -772,12 +792,12 @@ function AufmasWorkspaceEditor({ projectId }) {
   useEditorCommands({
     scopeRef: editorRef,
     page: true,
-    save: hydrated && !loading && !isCompleted ? saveMeasurement : undefined,
+    save: hydrated && !loading && !exposeReadOnly ? saveMeasurement : undefined,
     isSaving: saveStatus === "saving",
     undo: () => restore("undo"),
     redo: () => restore("redo"),
-    canUndo: !isCompleted && editor.canUndo,
-    canRedo: !isCompleted && editor.canRedo
+    canUndo: !exposeReadOnly && editor.canUndo,
+    canRedo: !exposeReadOnly && editor.canRedo
   });
 
   useEffect(() => {
@@ -1110,7 +1130,7 @@ function AufmasWorkspaceEditor({ projectId }) {
       const result = await createProjectPDF({
         createDocument: () => new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" }),
         project,
-        customer: project?.customer,
+        customer: project?.customer ?? documentCustomer ?? project?.customerSummary,
         images: customImageAssets,
         customImageAssets,
         viewAssets,
@@ -1396,6 +1416,62 @@ function AufmasWorkspaceEditor({ projectId }) {
     });
   };
 
+  const exposeView = (
+    <ExposeView
+      key={`${activeExposeId}:${activePrintProfile}`}
+      value={expose}
+      profileId={activePrintProfile}
+      onProfileChange={setPrintProfile}
+      onProfileReset={openExpose ? undefined : restorePrintProfile}
+      onChange={setExpose}
+      project={project && { ...project, customer: project.customer ?? documentCustomer ?? project.customerSummary }}
+      photos={photos}
+      views={views}
+      planPages={exposePlanPages}
+      objects={objects}
+      dxfLayers={dxfLayers}
+      cabinets={cabinets}
+      partsList={partsList}
+      partsListPdfPages={partsListPdfPages}
+      nesting={nesting}
+      materials={materials}
+      companySettings={companySettings}
+      readOnly={exposeReadOnly}
+      saveStatus={openExpose ? null : saveStatus}
+      onPrint={printExpose}
+      printing={printingExpose}
+      onRequestImage={requestExposeImage}
+      focusPageId={exposeReturnFocus?.pageId ?? null}
+      focusBlockId={exposeReturnFocus?.blockId ?? null}
+      lineLockThresholdCm={
+        companySettings.userInterface?.lineLockThresholdCm ?? 5
+      }
+      measurementLabelOffsetY={
+        companySettings.userInterface?.measurementLabelOffsetY ?? -30
+      }
+      cacheKey={`${projectId}:${activeExposeId}:${activePrintProfile}`}
+    />
+  );
+
+  if (openExpose && !loading) {
+    return (
+      <div className="flex h-dvh overflow-hidden bg-gray-900 text-white">
+        <SideBar selected={2} />
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="shrink-0 border-b border-gray-700"><ProjectBar selected={1} /></div>
+          <div className="shrink-0 px-4 py-3">
+            <PageHeader title="Exposé & Druckprofile" description={project?.title}
+              backTo={`/Projects/${projectId}`} backLabel="Projektübersicht"
+              actions={<Link className="ui-button" to={`/Projects/Aufmas/${projectId}`}>Zum Aufmaß-Editor</Link>} />
+          </div>
+          {!project ? <p role="alert" className="ui-alert mx-4">Das Projekt konnte nicht geladen werden.</p>
+            : !documentSourcesReady ? <p role="status" className="px-4 text-sm text-gray-400">Druckdaten werden geladen …</p>
+              : <div className="min-h-0 flex-1">{exposeView}</div>}
+        </main>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="measurement-page flex h-dvh bg-[#10171e] text-white">
@@ -1505,40 +1581,7 @@ function AufmasWorkspaceEditor({ projectId }) {
                 onCancelSelection={cancelImageSelection}
               />
             ) : activeView?.type === "expose" ? (
-              <ExposeView
-                key={`${activeExposeId}:${activePrintProfile}`}
-                value={expose}
-                profileId={activePrintProfile}
-                onProfileChange={setPrintProfile}
-                onProfileReset={restorePrintProfile}
-                onChange={setExpose}
-                project={project}
-                photos={photos}
-                views={views}
-                planPages={exposePlanPages}
-                objects={objects}
-                dxfLayers={dxfLayers}
-                cabinets={cabinets}
-                partsList={partsList}
-                partsListPdfPages={partsListPdfPages}
-                nesting={nesting}
-                materials={materials}
-                companySettings={companySettings}
-                readOnly={isCompleted}
-                saveStatus={saveStatus}
-                onPrint={printExpose}
-                printing={printingExpose}
-                onRequestImage={requestExposeImage}
-                focusPageId={exposeReturnFocus?.pageId ?? null}
-                focusBlockId={exposeReturnFocus?.blockId ?? null}
-                lineLockThresholdCm={
-                  companySettings.userInterface?.lineLockThresholdCm ?? 5
-                }
-                measurementLabelOffsetY={
-                  companySettings.userInterface?.measurementLabelOffsetY ?? -30
-                }
-                cacheKey={`${projectId}:${activeExposeId}:${activePrintProfile}`}
-              />
+              exposeView
             ) : (
               <AufmasEditor
                 view={activeView}

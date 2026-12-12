@@ -48,7 +48,7 @@ export default function DocumentPrintDialog({ manifest, photos, project, brandin
       <p className="mt-1 text-sm text-[#b3c5d0]">{EXPOSE_PROFILES[profileId] ?? EXPOSE_PROFILES.default} · {printPages.length} Druckseiten
         {orientation.size > 0 && ` · A4 ${[...orientation].join(" und ")}`}</p>
       {printPages.some(page => page.templateId === "full-bleed") && <p className="mt-2 text-xs text-[#b3c5d0]">Vollbild reicht bis zum PDF-Seitenrand. Randloser Druck hängt vom Drucker ab.</p>}
-      <div className="mt-4 flex gap-3 text-xs">
+      <div className="mt-4 flex flex-wrap gap-3 text-xs">
         <label>Farbmodus
           <select className="ml-1 rounded bg-[#0f1820] p-1" value={printColor} disabled={!onOptions || busy}
             onChange={event => onOptions({ printColor: event.target.value })}>
@@ -89,9 +89,9 @@ export default function DocumentPrintDialog({ manifest, photos, project, brandin
         <ul className="mt-1 list-disc pl-4">{result.warnings.map((message, index) => <li key={index}>{message}</li>)}</ul>
       </div>}
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" onClick={onClose} disabled={busy} className="rounded border border-[#344651] px-3 py-2 text-xs">Schließen</button>
+        <button type="button" onClick={onClose} disabled={busy} className="ui-button">Schließen</button>
         <button type="button" onClick={print} disabled={busy || !printPages.length}
-          className="rounded bg-[#285573] px-3 py-2 text-xs font-semibold disabled:opacity-40">{busy ? "PDF wird erstellt …" : "PDF erstellen"}</button>
+          className="ui-button ui-button--primary">{busy ? "PDF wird erstellt …" : "PDF erstellen"}</button>
       </div>
     </dialog>
   );

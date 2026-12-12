@@ -1,4 +1,5 @@
 import { Link, useParams } from "react-router";
+import { isWorkspacePane } from "../workspace/workspace-settings.js";
 
 /**
  * Replaces dense production editors on phone-sized screens with a useful,
@@ -6,6 +7,8 @@ import { Link, useParams } from "react-router";
  */
 export default function MobileWorkspaceGuard({ title = "Bearbeitungsansicht" }) {
     const { projectId } = useParams();
+    if (isWorkspacePane()) return null;
+
     const backTarget = projectId ? `/Projects/${projectId}` : "/Projects";
 
     return (

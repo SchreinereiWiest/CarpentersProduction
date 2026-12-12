@@ -64,16 +64,20 @@ describe("Projektübersicht", () => {
 
     expect(await screen.findByText("Kommission · Hausausbau Muster")).toBeInTheDocument();
     expect(screen.getAllByRole("columnheader").map(header => header.textContent)).toEqual([
-      "Title", "Customer", "StartDate", "Status", "State"
+      "Projekt", "Kunde", "Projektstart", "Arbeitsphase", "Projektzustand"
     ]);
     const projectRow = screen.getByRole("row", { name: /Küche Erdgeschoss/ });
     expect(within(projectRow).getAllByRole("cell").slice(-2).map(cell => cell.textContent)).toEqual([
-      "Fertigung", "active"
+      "Fertigung", "Aktiv"
     ]);
     const taskHeading = await screen.findByRole("heading", { name: "Aufträge" });
     expect(projectRow.compareDocumentPosition(taskHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(mocks.get).toHaveBeenCalledWith("/api/work-assignments", expect.objectContaining({ params: expect.objectContaining({ view: "team", status: "" }) }));
-    fireEvent.click(screen.getByRole("button", { name: "Anna Muster" }));
+    const search = screen.getByRole("searchbox", { name: "Projekte suchen" });
+    fireEvent.change(search, { target: { value: "Schreibtisch" } });
+    expect(screen.getByText("Keine passenden Projekte gefunden.")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "K-2026-1" } });
+    fireEvent.click(screen.getByRole("link", { name: "Anna Muster" }));
     expect(await screen.findByText("Kundenseite")).toBeInTheDocument();
     expect(screen.queryByText("Projektseite")).not.toBeInTheDocument();
   });

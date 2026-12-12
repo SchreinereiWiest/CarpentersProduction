@@ -1,260 +1,138 @@
-import { useState } from 'react'
-import SideBar from '../../shared/components/sideBar.jsx'
-import axios from 'axios';
-import { useParams } from 'react-router';
-import { useEffect } from "react";
-import ProjectBar from '../../shared/components/projectBar.jsx';
-import ImageGallery from '../../shared/components/images/imageGalery.jsx';
-import { jsPDF } from "jspdf";
-import { createProjectPDF } from "@EngineBrowser/project-pdf/createProjectPDF.js";
-import { isDocumentView, isPerspectivePhoto } from "@EngineBrowser/project-pdf/documentPages.js";
-import { buildMeasurementDocumentAssets } from "./measurement/expose/documentAssets.js";
-import { isProjectImageFile } from "./measurement/views/images/projectImages.js";
-import { appendPartsListPDF } from "./part-list/createPDF.js";
+import { useEffect, useState } from "react";
+import axios from "axios";
+import { Link, useParams } from "react-router";
+import SideBar from "../../shared/components/sideBar.jsx";
+import ProjectBar from "../../shared/components/projectBar.jsx";
+import ImageGallery from "../../shared/components/images/imageGalery.jsx";
+import { EmptyState, PageHeader, StatusIndicator } from "../../shared/components/ui/WorkspaceUi.jsx";
 import { downloadFile } from "../../shared/api/file-api.js";
 import { getProjectFile } from "../../shared/cache/project-cache.js";
-import { getGlobalFile } from "../../shared/cache/global-cache.js";
-import { getS3FileBlob } from "../../shared/cache/project-asset-cache.js";
+import { hasLocalJsonChanges } from "../../shared/cache/json-cache-refresh.js";
+import { getCachedProjectFile } from "../../shared/cache/project-indexed-db.js";
 import { getProjectRecord } from "../../shared/projects/project-records.js";
 import useCompanySettings from "../../shared/hooks/useCompanySettings.js";
 import { formatGermanDate } from "../../shared/utils/date.js";
-import { renderPdfPages } from "./measurement/import/pdf.js";
-import { parseDxf } from "./measurement/import/dxf.js";
-import {
-  DEFAULT_COMPANY_SETTINGS,
-  loadCompanySettings,
-  resolveProjectWorkflowStage
-} from "../../shared/settings/company-settings.js";
+import { isProjectImageFile } from "./measurement/views/images/projectImages.js";
+import { describeProjectWorkflow, projectStateLabels, projectWorkflowStage } from "./project-workflow.js";
 
-//Untermenü in Kontakte, um ein neues Projekt für den Kunden zu erstellen.
+const sources = { measurement: "aufmas", cabinet: "cabinet", parts: "list", production: "nesting" };
 
-const blobToDataUrl = blob => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(reader.result);
-  reader.onerror = () => reject(new Error("Projektansicht konnte nicht gelesen werden."));
-  reader.readAsDataURL(blob);
-});
-
-function ShowProject() {
-  const [project, setProject] = useState(null);
-  const [customer, setCustomer] = useState(null);
-  const [creatingPDF, setCreatingPDF] = useState(false);
-  const [pdfError, setPdfError] = useState("");
+export default function ProjectHomePage() {
   const { projectId } = useParams();
-  const { settings: companySettings } = useCompanySettings();
-  const workflowStage = resolveProjectWorkflowStage(companySettings.management.workflowStates, project?.managementStage?.stageId);
-
-  useEffect(() => {
-    const fetchProject = async () => {
-    const loadedProject = await getProjectRecord(projectId);
-    setProject(loadedProject);
-
-    if (loadedProject.customer) {
-      setCustomer(loadedProject.customer);
-    } else if (loadedProject.customerId) {
-      const customerdata = await axios.get(`/api/customers/get/${loadedProject.customerId}`);
-      setCustomer(customerdata.data.customer);
-    } else {
-      setCustomer(null);
-    }
-    
-};
-
-fetchProject();
-}, [projectId]);
-
-  const loadOptionalProjectFile = async file => {
-    try {
-      return await getProjectFile({
-        projectId,
-        file: `${file}.json`,
-        loadFromServer: {
-          download: downloadFile,
-          path: `/api/projects/generated/${projectId}/${file}`
-        }
-      });
-    } catch (error) {
-      console.warn(`${file}.json konnte fuer die Projekt-PDF nicht geladen werden`, error);
-      return null;
-    }
-  };
-
-  const createPDF = async () => {
-    if (!project || creatingPDF) return;
-
-    setCreatingPDF(true);
-    setPdfError("");
-
-    try {
-      const [cabinets, partsList, nesting, aufmas, materialResponse, cncSettings, printCompanySettings] = await Promise.all([
-        loadOptionalProjectFile("cabinet"),
-        loadOptionalProjectFile("list"),
-        loadOptionalProjectFile("nesting"),
-        loadOptionalProjectFile("aufmas"),
-        axios.get("/api/materials/get").catch(() => ({ data: { materials: [] } })),
-        getGlobalFile({
-          file: "settings-cnc.json",
-          loadFromServer: { download: downloadFile, path: "/api/settings/cnc" }
-        }).catch(() => null),
-        loadCompanySettings().catch(() => DEFAULT_COMPANY_SETTINGS)
-      ]);
-
-      const imageFiles = (project.files ?? []).filter(isProjectImageFile);
-      const customImageAssets = await Promise.all(imageFiles.map(async file => {
-        try {
-          return { ...file, blob: await getS3FileBlob({ ...file, projectId }) };
-        } catch (error) {
-          console.warn(`${file.fileName} konnte für die Projekt-PDF nicht geladen werden`, error);
-          return file;
-        }
-      }));
-      const images = customImageAssets.filter(isPerspectivePhoto);
-
-      const pdfPageCache = new Map();
-      const drawings = (aufmas?.views ?? []).filter(isDocumentView);
-      const sources = await Promise.all(drawings.map(async view => {
-        let planPage = null;
-        let dxf = null;
-        try {
-          const fileId = view.planFileId || view.imageFileId;
-          const file = (project.files ?? []).find(candidate => candidate.id === fileId);
-          if (file) {
-            if (isProjectImageFile(file)) {
-              const blob = await getS3FileBlob({ ...file, projectId });
-              planPage = { dataUrl: await blobToDataUrl(blob) };
-            } else {
-              if (!pdfPageCache.has(file.id)) {
-                pdfPageCache.set(file.id, getS3FileBlob({ ...file, projectId }).then(renderPdfPages));
-              }
-              const pages = await pdfPageCache.get(file.id);
-              planPage = pages.find(item => item.pageNumber === (view.pageNumber || 1)) ?? null;
-            }
-          }
-        } catch (error) {
-          console.warn(`${view.label || "Aufmaßansicht"} konnte für die Projekt-PDF nicht geladen werden`, error);
-        }
-        try {
-          const dxfFile = (project.files ?? []).find(candidate => candidate.id === view.dxfFileId);
-          if (dxfFile) dxf = parseDxf(await (await getS3FileBlob({ ...dxfFile, projectId })).text());
-        } catch (error) {
-          console.warn(`${view.label || "DXF-Ansicht"} konnte für die Projekt-PDF nicht geladen werden`, error);
-        }
-        return { id: view.id, planPage, dxf };
-      }));
-      const viewAssets = buildMeasurementDocumentAssets({
-        views: drawings, objects: aufmas?.objects ?? [],
-        planPages: Object.fromEntries(sources.map(source => [source.id, source.planPage])),
-        dxfLayers: Object.fromEntries(sources.map(source => [source.id, source.dxf])),
-        labelOffset: printCompanySettings.userInterface?.measurementLabelOffsetY ?? -30
-      });
-
-      const result = await createProjectPDF({
-        createDocument: () => new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" }),
-        project,
-        customer,
-        images,
-        customImageAssets,
-        viewAssets,
-        cabinets: Array.isArray(cabinets) ? cabinets : [],
-        partsList: Array.isArray(partsList) ? partsList : [],
-        nesting: Array.isArray(nesting) ? nesting : [],
-        materials: materialResponse.data?.materials ?? [],
-        cncConfig: cncSettings?.cncDefault ?? cncSettings ?? undefined,
-        expose: aufmas?.exposes?.default ?? aufmas?.expose,
-        companySettings: printCompanySettings,
-        appendPartsList: appendPartsListPDF
-      });
-      if (result.warnings.length) setPdfError(result.warnings.join(" "));
-    } catch (error) {
-      console.error("Projekt-PDF konnte nicht erstellt werden", error);
-      setPdfError("Die Projekt-PDF konnte nicht erstellt werden.");
-    } finally {
-      setCreatingPDF(false);
-    }
-  };
-
-
-  return (
-    <>
-        <div className="bg-gray-900 text-white h-dvh w-full flex overflow-hidden">
-
-    <SideBar selected={2} />
-
-    <main className="flex-1 flex flex-col overflow-hidden">
-
-        {/* bleibt immer oben */}
-        <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
-            <ProjectBar selected={0}/>
-        </div>
-                <div className="overflow-y-auto px-4 pt-4 sm:pl-8">
-
-                    {/* Kunde + Bilder */}
-                    <div data-tour="project-home-summary" className="flex flex-col gap-2 md:flex-row md:items-center">
-
-                        <h2 className="mt-2 truncate text-xl font-bold sm:text-2xl md:w-1/5">
-                            {customer?.lastName ?? (project?.localOnly ? "Lokales Projekt ohne Kunde" : "")}
-                        </h2>
-
-                        <h2 className="mt-2 text-xl font-bold sm:text-2xl md:ml-0">
-                            Bilder:
-                        </h2>
-
-                        <button
-                            data-tour="project-home-print"
-                            type="button"
-                            onClick={createPDF}
-                            disabled={!project || creatingPDF}
-                            className="mt-2 inline-flex items-center gap-2 self-start rounded-lg border border-gray-700 bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 transition hover:bg-gray-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 md:ml-auto md:self-auto"
-                            aria-label="Projekt drucken"
-                            title="Projekt als PDF erstellen"
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="size-6" aria-hidden="true">
-                              <path fillRule="evenodd" d="M7.875 1.5C6.839 1.5 6 2.34 6 3.375v2.99c-.426.053-.851.11-1.274.174-1.454.218-2.476 1.483-2.476 2.917v6.294a3 3 0 0 0 3 3h.27l-.155 1.705A1.875 1.875 0 0 0 7.232 22.5h9.536a1.875 1.875 0 0 0 1.867-2.045l-.155-1.705h.27a3 3 0 0 0 3-3V9.456c0-1.434-1.022-2.7-2.476-2.917A48.716 48.716 0 0 0 18 6.366V3.375c0-1.036-.84-1.875-1.875-1.875h-8.25ZM16.5 6.205v-2.83A.375.375 0 0 0 16.125 3h-8.25a.375.375 0 0 0-.375.375v2.83a49.353 49.353 0 0 1 9 0Zm-.217 8.265c.178.018.317.16.333.337l.526 5.784a.375.375 0 0 1-.374.409H7.232a.375.375 0 0 1-.374-.409l.526-5.784a.373.373 0 0 1 .333-.337 41.741 41.741 0 0 1 8.566 0Zm.967-3.97a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 .75.75v.008a.75.75 0 0 1-.75.75H18a.75.75 0 0 1-.75-.75V10.5ZM15 9.75a.75.75 0 0 0-.75.75v.008c0 .414.336.75.75.75h.008a.75.75 0 0 0 .75-.75V10.5a.75.75 0 0 0-.75-.75H15Z" clipRule="evenodd" />
-                            </svg>
-                            {creatingPDF ? "PDF wird erstellt …" : "Projekt drucken"}
-                        </button>
-
-                    </div>
-
-                    {pdfError && (
-                        <p className="mt-2 text-right text-sm text-red-400" role="alert">
-                            {pdfError}
-                        </p>
-                    )}
-
-                    {/* Projektname */}
-                    <h2 className="mt-2 truncate text-xl font-bold sm:text-2xl">
-                        {project?.title}
-                    </h2>
-                    {project && <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-gray-400">
-                        {workflowStage && <span className="rounded-full bg-blue-950 px-3 py-1 text-blue-200">{workflowStage.label}</span>}
-                        {project.startDate && <span>Start am {formatGermanDate(project.startDate)}</span>}
-                    </div>}
-
-                    {/* Beschreibung + Bilder */}
-                    <div data-tour="project-home-content" className="flex flex-col md:flex-row">
-
-                        {/* Beschreibung */}
-                        <div className="w-full md:w-1/5 pt-4 pr-4">
-                            {project?.description}
-                        </div>
-
-                        {/* Bilder */}
-                        <div className="rounded-lg mt-4 md:mt-4 md:flex-1 overflow-hidden">
-                            <ImageGallery files={(project?.files ?? []).filter(file => (
-                                file.category !== "production-attachment" &&
-                                file.category !== "measurement-image"
-                            ))} />
-                        </div>
-
-                    </div>
-
-                </div>
-
-            </main>
-        </div>
-    </>
-);
+  return <ProjectHome key={projectId} projectId={projectId} />;
 }
 
-export default ShowProject;
+function ProjectHome({ projectId }) {
+  const [project, setProject] = useState(null);
+  const [customer, setCustomer] = useState(null);
+  const [workflow, setWorkflow] = useState(null);
+  const [error, setError] = useState("");
+  const { settings } = useCompanySettings();
+  const workflowStage = projectWorkflowStage(project, settings.management.workflowStates);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function load() {
+      const current = await getProjectRecord(projectId);
+      if (signal.aborted) return;
+      if (!current) throw new Error("Projekt fehlt.");
+      setProject(current);
+      setCustomer(current.customer ?? current.customerSummary ?? null);
+
+      if (!current.customer && !current.customerSummary && current.customerId) {
+        axios.get(`/api/customers/get/${current.customerId}`, { signal })
+          .then(({ data }) => { if (!signal.aborted) setCustomer(data.customer); })
+          .catch(() => { /* Projektdaten sind auch ohne Zugriff auf CRM verfügbar. */ });
+      }
+
+      const files = Object.entries(sources).map(async ([key, file]) => {
+        if (!navigator.onLine && !current.localOnly) {
+          const cached = await getCachedProjectFile({ projectId, file: `${file}.json` }).catch(() => null);
+          return [key, cached && (hasLocalJsonChanges(cached) || cached.lastValidatedAt) ? cached.data : undefined];
+        }
+        const value = await getProjectFile({
+          projectId,
+          file: `${file}.json`,
+          loadFromServer: { download: downloadFile, path: `/api/projects/generated/${projectId}/${file}` }
+        }).catch(() => undefined);
+        return [key, value];
+      });
+      const [documents, preflight] = await Promise.all([
+        Promise.all(files),
+        current.localOnly || !navigator.onLine ? null : axios.get(`/api/projects/${projectId}/preflight`, { signal, skipOfflineCache: true })
+          .then(({ data }) => data.status).catch(() => null)
+      ]);
+      if (!signal.aborted) setWorkflow(describeProjectWorkflow(current, Object.fromEntries(documents), preflight));
+    }
+
+    load().catch(() => { if (!signal.aborted) setError("Das Projekt konnte nicht geladen werden."); });
+    return () => controller.abort();
+  }, [projectId]);
+
+  const contactName = customer?.companyName || [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
+  const projectPath = tool => `/Projects/${tool}/${projectId}`;
+  const images = (project?.files ?? []).filter(file => (
+    file.category !== "production-attachment" && file.category !== "measurement-image" &&
+    isProjectImageFile(file)
+  ));
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-gray-900 text-white">
+      <SideBar selected={2} />
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="shrink-0 border-b border-gray-700"><ProjectBar selected={0} /></div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-7">
+            <PageHeader data-tour="project-home-summary" title={project?.title || "Projektübersicht"}
+              backTo="/Projects" backLabel="Projekte"
+              description={project && <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {contactName && <span>{contactName}</span>}
+                {project.localOnly && !contactName && <span>Lokales Projekt ohne Kunde</span>}
+                {project.projectNumber && <span>Projekt-Nr. {project.projectNumber}</span>}
+                {project.startDate && <span>Start am {formatGermanDate(project.startDate)}</span>}
+              </div>}
+              status={project && <StatusIndicator>{projectStateLabels[project.status] ?? project.status ?? "—"}</StatusIndicator>}
+            />
+            {error && <p className="ui-alert" role="alert">{error}</p>}
+            {!project && !error && <p role="status" className="text-sm text-gray-400">Projekt wird geladen …</p>}
+            {project && <>
+              <section className="space-y-4 rounded-xl border border-gray-700 bg-gray-800 p-4 sm:p-5" aria-labelledby="project-progress">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 id="project-progress" className="text-lg font-semibold">Projektfortschritt</h2>
+                    <p className="mt-1 text-sm text-gray-400">Arbeitsphase · {workflowStage?.label ?? "Nicht zugeordnet"}</p>
+                  </div>
+                  {workflow?.next && <Link className="ui-button ui-button--primary" to={projectPath(workflow.next.path)}>
+                    {workflow.next.label} <span aria-hidden="true">→</span>
+                  </Link>}
+                </div>
+                <p className="text-xs text-gray-400">Das Prüfprotokoll bezieht sich auf den gespeicherten Serverstand.</p>
+                {!workflow ? <p role="status" className="text-sm text-gray-400">Projektfortschritt wird geladen …</p> :
+                  <ul className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))]">
+                    {workflow.steps.map(step => <li key={step.path} className="rounded-lg border border-gray-700 bg-gray-900 p-3">
+                      <Link className="ui-link mb-1 block text-sm font-medium" to={projectPath(step.path)}>{step.title}</Link>
+                      <StatusIndicator tone={step.tone}>{step.status}</StatusIndicator>
+                    </li>)}
+                  </ul>}
+              </section>
+              <section data-tour="project-home-content" className="space-y-4 rounded-xl border border-gray-700 bg-gray-800 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-lg font-semibold">Projektdetails</h2>
+                  <div className="flex flex-wrap gap-2">
+                    <Link className="ui-button" to={projectPath("Attachments")}>Anlagen & Fertigungspläne</Link>
+                    <Link className="ui-button" data-tour="project-home-print" to={`${projectPath("Aufmas")}?view=expose`}>Exposé & Druckprofile</Link>
+                  </div>
+                </div>
+                {project.description && <p className="whitespace-pre-wrap break-words text-sm text-gray-300">{project.description}</p>}
+                <h3 className="font-medium">Projektbilder</h3>
+                {images.length > 0 ? <ImageGallery files={images} /> : <EmptyState>Keine Projektbilder vorhanden.</EmptyState>}
+              </section>
+            </>}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
