@@ -24,9 +24,11 @@ export const appointmentStatusLabels = {
   cancelled: "Abgesagt"
 };
 
+export const customerStatusLabels = { active: "Aktiv", inactive: "Inaktiv", lead: "Interessent" };
+
 export const customerDisplayName = customer =>
-  [customer?.firstName, customer?.lastName].filter(Boolean).join(" ")
-  || customer?.companyName
+  customer?.companyName
+  || [customer?.firstName, customer?.lastName].filter(Boolean).join(" ")
   || "Unbenannter Kunde";
 
 export const actorDisplayName = actor =>

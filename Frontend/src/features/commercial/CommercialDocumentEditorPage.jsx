@@ -1,3 +1,4 @@
+import { PageHeader, StatusIndicator } from "../../shared/components/ui/WorkspaceUi.jsx";
 import { useEditorCommands } from "../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../shared/workspace/editor-history.js";
 import WorkAssignmentModal from "../assignments/WorkAssignmentModal.jsx";
@@ -419,14 +420,31 @@ function CommercialDocumentEditor() {
   return <div className="flex h-dvh overflow-hidden bg-gray-900 text-white">
     <SideBar selected={5}/>
     <main ref={editorRef} {...editor.captureProps} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8"><div className="mx-auto max-w-[1500px]">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div><Link to={user?.role === "user" ? "/" : document?.customerId ? `/Kontakte/${document.customerId}` : "/Kontakte"} className="text-sm text-sky-400 hover:text-sky-300">{user?.role === "user" ? "Zur Startseite" : "Zur Kundenübersicht"}</Link><div className="mt-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">Belegeditor · {editing ? "Bearbeitung" : "festgesetzt"}</div><h1 className="mt-1 text-2xl font-bold">{commercialDocumentLabel(document?.documentType)} {document?.documentNumber}</h1><p className="mt-1 text-sm text-slate-400">{document?.project?.title || document?.commission?.title || customerName(document?.customer)}</p></div>
-        {document && <div className="flex flex-wrap gap-2">{!editing && canPlanIncome && <Link className="rounded-lg border border-sky-700 px-4 py-2 text-sm text-sky-200 hover:bg-sky-950" to={`/Management/Office?view=liquidity&source=commercial&document=${document.id}`}>Als Einnahme planen</Link>}{editing ? <><button type="button" title="Strg+S" onClick={saveDraft} disabled={saving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50">{saving ? "Speichert …" : "Entwurf speichern"}</button><button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-50">Eingaben festsetzen</button></> : <><button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-50">{saving ? "Speichert …" : "Status speichern"}</button><button type="button" onClick={() => { setEditing(true); setMessage(""); }} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500">Beleg bearbeiten</button>{canAssign && <button type="button" onClick={() => setAssigning(true)} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold hover:bg-violet-500">Bearbeitung zuweisen</button>}</>}</div>}
-      </header>
+      <PageHeader title={`${commercialDocumentLabel(document?.documentType)} ${document?.documentNumber ?? ""}`.trim()}
+        backTo={user?.role === "user" ? "/" : document?.customerId ? `/Kontakte/info/${document.customerId}/dokumente` : "/Kontakte"}
+        backLabel={user?.role === "user" ? "Startseite" : document?.customerId ? "Kundenbelege" : "Kontakte"}
+        description={document && (document.project?.title || document.commission?.title || customerName(document.customer))}
+        status={document && <StatusIndicator>{editing ? "In Bearbeitung" : "Festgesetzt"}</StatusIndicator>}
+        actions={document && <div className="flex flex-wrap gap-2">
+          {!editing && canPlanIncome && <Link className="ui-button" to={`/Management/Office?view=liquidity&source=commercial&document=${document.id}`}>Als Einnahme planen</Link>}
+          {editing ? <>
+            <button type="button" title="Strg+S" onClick={saveDraft} disabled={saving} className="ui-button ui-button--primary">
+              {saving ? "Wird gespeichert …" : "Entwurf speichern"}
+            </button>
+            <button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="ui-button">Eingaben festsetzen</button>
+          </> : <>
+            <button type="button" onClick={() => save({ lockDocument: true })} disabled={saving} className="ui-button ui-button--primary">
+              {saving ? "Wird gespeichert …" : "Status speichern"}
+            </button>
+            <button type="button" onClick={() => { setEditing(true); setMessage(""); }} className="ui-button">Beleg bearbeiten</button>
+            {canAssign && <button type="button" onClick={() => setAssigning(true)} className="ui-button">Bearbeitung zuweisen</button>}
+          </>}
+        </div>}
+      />
 
-      {dirty && !saving && <p role="status" className="mt-4 text-sm text-amber-300">Ungespeicherte Änderungen</p>}
+      {dirty && !saving && <p role="status" className="mt-4 text-sm text-[var(--ui-warning)]">Ungespeicherte Änderungen</p>}
       {message && <div role="status" className="mt-4 rounded-lg border border-emerald-800 bg-emerald-950/30 p-3 text-sm text-emerald-200">{message}</div>}
-      {error && <div role="alert" className="mt-4 rounded-lg border border-rose-800 bg-rose-950/30 p-3 text-sm text-rose-200">{error}</div>}
+      {error && <div role="alert" className="ui-alert mt-4 text-sm">{error}</div>}
 
       {document && <>
         {assigning && <WorkAssignmentModal

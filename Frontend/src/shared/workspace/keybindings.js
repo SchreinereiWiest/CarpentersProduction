@@ -54,7 +54,7 @@ export function focusNavigation(target) {
     const navigation = document.querySelector(`[data-keybinding-target="${target}"]`);
     if (!navigation) return false;
 
-    const focusTarget = navigation.querySelector("[aria-current='page'], a, button");
+    const focusTarget = navigation.querySelector("[aria-current='page']") ?? navigation.querySelector("a, button");
     focusTarget?.focus();
     return Boolean(focusTarget);
 }

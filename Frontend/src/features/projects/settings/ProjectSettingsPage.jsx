@@ -416,7 +416,7 @@ export default function ProjectSettings() {
 
         <main className="flex-1 flex flex-col">
           <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
-            <ProjectBar selected={7} />
+            <ProjectBar selected={8} />
           </div>
 
           <div className="flex-1 flex items-center justify-center">

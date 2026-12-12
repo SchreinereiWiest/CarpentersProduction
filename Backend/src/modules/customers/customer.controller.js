@@ -208,21 +208,27 @@ export const getCustomers = async (req, res) => {
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const limit = 20;
     const skip = (page - 1) * limit;
-    const customerWhere = { deletedAt: null };
-    const activeWhere = {
-      ...customerWhere,
-      ...createCustomerDisplayStatusWhere("active"),
-    };
-    const inactiveWhere = {
-      ...customerWhere,
-      ...createCustomerDisplayStatusWhere("inactive"),
-    };
+    const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
+    const status = req.query.status;
+    const type = req.query.type;
+    const company = { AND: [{ companyName: { not: null } }, { companyName: { not: "" } }] };
+    const contactFilters = search ? search.split(/\s+/).map(term => ({
+      OR: ["firstName", "lastName", "companyName", "customerNumber", "email"].map(field => ({
+        [field]: { contains: term, mode: "insensitive" },
+      })),
+    })) : [];
+    if (type === "company") contactFilters.push(company);
+    if (type === "person") contactFilters.push({ OR: [{ companyName: null }, { companyName: "" }] });
 
-    const [activeCustomersCount, totalCustomers] = await Promise.all([
-      prisma.customer.count({ where: activeWhere }),
-      prisma.customer.count({ where: customerWhere }),
+    const customerWhere = { deletedAt: null, AND: contactFilters };
+    const activeWhere = { ...customerWhere, ...createCustomerDisplayStatusWhere("active") };
+    const inactiveWhere = { ...customerWhere, ...createCustomerDisplayStatusWhere("inactive") };
+
+    const [activeCustomersCount, inactiveCustomersCount] = await Promise.all([
+      status === "inactive" ? 0 : prisma.customer.count({ where: activeWhere }),
+      status === "active" ? 0 : prisma.customer.count({ where: inactiveWhere }),
     ]);
-
+    const totalCustomers = activeCustomersCount + inactiveCustomersCount;
     const activeTake = skip < activeCustomersCount
       ? Math.min(limit, activeCustomersCount - skip)
       : 0;
@@ -236,7 +242,7 @@ export const getCustomers = async (req, res) => {
         })
       : [];
 
-    const inactiveTake = limit - activeCustomers.length;
+    const inactiveTake = Math.min(limit - activeCustomers.length, inactiveCustomersCount);
     const inactiveSkip = Math.max(skip - activeCustomersCount, 0);
     const inactiveCustomers = inactiveTake > 0
       ? await prisma.customer.findMany({
@@ -278,6 +284,19 @@ export const getCustomers = async (req, res) => {
 export const updateCustomer = async (req, res) => {
   try {
 
+    const address = {
+        street: req.body.street,
+        houseNumber: req.body.houseNumber,
+        postalCode: req.body.postalCode,
+        city: req.body.city,
+        country: req.body.country,
+        floor: req.body.floor,
+        elevatorAvailable: req.body.elevatorAvailable,
+        parkingInfo: req.body.parkingInfo
+    };
+    const addresses = req.body.addressId
+        ? { update: { where: { id: req.body.addressId, deletedAt: null }, data: address } }
+        : undefined;
     const customer = await prisma.customer.update({
       where: {
         id: req.params.id,
@@ -297,20 +316,7 @@ export const updateCustomer = async (req, res) => {
                 source: req.body.source,
                 notes: req.body.notes,
 
-                addresses: {
-                    update: {where: { id: req.body.addressId },
-                    data: {
-                        street: req.body.street,
-                        houseNumber: req.body.houseNumber,
-                        postalCode: req.body.postalCode,
-                        city: req.body.city,
-                        country: req.body.country,
-                        floor: req.body.floor,
-                        elevatorAvailable: req.body.elevatorAvailable,
-                        parkingInfo: req.body.parkingInfo
-                    }
-                    },
-                },
+                addresses,
             }, include: {
                 addresses: true
             }

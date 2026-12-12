@@ -2046,12 +2046,12 @@ export default function ExposeView({
     <DocumentMetadata.Provider value={metadata}>
     <DocumentSources.Provider value={manifest.sources}>
     <div className="flex h-full min-h-0 flex-col bg-[#0c1217]">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#2a3741] bg-[#152029] px-4">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#2a3741] bg-[#152029] px-4 py-2">
         <div>
           <div className="flex items-center gap-2"><AufmasIcon name="plan" className="size-4 text-[#79b6dc]" /><h2 className="text-sm font-semibold text-[#e5edf3]">{editing ? "Exposé-Druckeditor" : "Exposé-Vorschau"}</h2></div>
           <p className="mt-0.5 text-[10px] text-[#6f818e]">{activePage ? (editing ? `${activePage.label} · Einzelansicht` : `${activePage.label} · Vorschau · Seite ${activePageIndex + 1} von ${pages.length}`) : `${pages.length} Seiten · Gesamtansicht`}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onProfileChange && (
             <select aria-label="Druckprofil" value={profileId} disabled={printing}
               onChange={event => onProfileChange(event.target.value)} className="rounded border border-[#344957] bg-[#101920] px-2 py-1 text-xs text-[#dfe9ef]">
@@ -2081,13 +2081,13 @@ export default function ExposeView({
               <button type="button" onClick={() => setPageZoom(1)} className="ml-0.5 flex size-7 items-center justify-center rounded border-l border-[#344957] text-[#9eb3c0] hover:bg-[#223541] hover:text-white" aria-label="Seite einpassen" title="A4-Seite einpassen"><AufmasIcon name="fit" className="size-3.5" /></button>
             </div>
           )}
-          <span className={`rounded-md border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${saveStatus === "error" ? "border-[#70413f] bg-[#2d1c1d] text-[#f0aaa6]" : "border-[#34566b] bg-[#1d3442] text-[#acd5eb]"}`}>{saveLabel}</span>
+          {saveStatus && <span className={`rounded-md border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${saveStatus === "error" ? "border-[#70413f] bg-[#2d1c1d] text-[#f0aaa6]" : "border-[#34566b] bg-[#1d3442] text-[#acd5eb]"}`}>{saveLabel}</span>}
           {!readOnly && (editing ? (
             <button type="button" onClick={finishEditing} className="inline-flex items-center gap-2 rounded-md border border-[#47745f] bg-[#20382e] px-3 py-1.5 text-[11px] font-semibold text-[#c5e7d6] hover:bg-[#29493b]"><AufmasIcon name="check" className="size-4" /> Bearbeitung abschließen</button>
           ) : (
             <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-2 rounded-md border border-[#405d70] bg-[#203746] px-3 py-1.5 text-[11px] font-semibold text-[#cee6f4] hover:bg-[#29495d]"><AufmasIcon name="edit" className="size-4" /> Bearbeiten</button>
           ))}
-          <button type="button" onClick={() => setPrintDialogOpen(true)} disabled={printing} className="inline-flex items-center gap-2 rounded-md border border-[#466a7f] bg-[#234052] px-3 py-1.5 text-[11px] font-semibold text-[#d6ebf6] hover:bg-[#2d5268] disabled:opacity-50" title="Exposé als PDF drucken">
+          <button type="button" onClick={() => setPrintDialogOpen(true)} disabled={printing} className="ui-button ui-button--primary" title="Exposé als PDF drucken">
             <AufmasIcon name="print" className="size-4" /> {printing ? "PDF wird erstellt …" : "Drucken"}
           </button>
         </div>

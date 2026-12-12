@@ -305,6 +305,7 @@ export const getProject = async (req, res) => {
   },
   include: {
     managementStage,
+    customer: { select: { firstName: true, lastName: true, companyName: true } },
     files: true,
     paperlessDocuments: {
       orderBy: { linkedAt: "desc" }
@@ -312,9 +313,8 @@ export const getProject = async (req, res) => {
   },
 });
 
-    res.status(200).json({
-      project
-    });
+    const { customer, ...record } = project ?? {};
+    res.status(200).json({ project: project ? { ...record, customerSummary: customer } : null });
   } catch (error) {
     console.error(error);
 

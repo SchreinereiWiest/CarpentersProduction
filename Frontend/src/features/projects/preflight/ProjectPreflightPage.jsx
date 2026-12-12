@@ -1,3 +1,5 @@
+import { StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
+import { preflightStatuses } from "./preflight-status.js";
 import { findingExceptionKey } from "@Engine/contracts/project/preflight-exceptions.js";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -12,14 +14,6 @@ import PreflightProfile from "./PreflightProfile.jsx";
 import PreflightReport, { FindingSummary } from "./PreflightReport.jsx";
 import { formatDate, newProfile, panelClass, primaryClass, secondaryClass } from "./preflight-ui.js";
 
-const statusInfo = {
-  needsProfile: ["Soll-Profil fehlt", "Korpus- und Frontmaterial sowie das Fugenmaß festlegen.", "text-blue-200"],
-  unverified: ["Prüfung erforderlich", "Den gespeicherten Projektstand prüfen.", "text-blue-200"],
-  stale: ["Prüfung veraltet", "Der Projektstand hat sich geändert. Eine neue Prüfung ist erforderlich.", "text-amber-300"],
-  failed: ["Freigabe gesperrt", "Sperrende Befunde beheben und erneut prüfen.", "text-red-300"],
-  review: ["Geprüft · Freigabe offen", "Die Freigabe setzt das Projekt auf Aktiv und im Management auf Fertigung.", "text-amber-300"],
-  released: ["Für die Fertigung freigegeben", "Die Freigabe gilt für den aktuell gespeicherten Projektstand.", "text-green-300"]
-};
 const errorMessage = error => error.response?.data?.message ?? error.message ?? "Das Prüfprotokoll konnte nicht geladen werden.";
 
 function PreflightDashboard({ projectId }) {
@@ -214,7 +208,7 @@ function PreflightDashboard({ projectId }) {
     }, "Prüfprotokoll und Snapshot gelöscht.");
   };
 
-  const status = data ? statusInfo[data.status] : null;
+  const status = data ? preflightStatuses[data.status] : null;
   const requestsReason = data?.run?.summary.warning > 0 || data?.run?.summary.notCheckable > 0;
   return <div className="mx-auto max-w-6xl space-y-4 px-4 py-6 lg:px-7">
     <header className={panelClass}>
@@ -222,7 +216,7 @@ function PreflightDashboard({ projectId }) {
       <h1 className="text-2xl font-semibold">Prüfprotokoll</h1>
       {status && <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
         <div aria-live="polite">
-          <p className={`font-semibold ${status[2]}`}>{status[0]}</p>
+          <StatusIndicator tone={status[2]}>{status[0]}</StatusIndicator>
           <p className="text-sm text-gray-300">{status[1]}</p>
         </div>
         {data.status === "released" && data.projectStatus !== "active" &&
