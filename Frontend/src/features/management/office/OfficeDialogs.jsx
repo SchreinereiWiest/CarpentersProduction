@@ -1,6 +1,7 @@
+import { WorkspaceDialog as OfficeDialog } from "../../../shared/components/ui/WorkspaceDialog.jsx";
 import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useOfficeSave } from "./useOfficeSave.js";
 import { Link } from "react-router";
 import axios from "axios";
@@ -10,29 +11,7 @@ import {
   btn, card, customerLabel, euro, field, germanDate, officeApi, primary, problem, statuses
 } from "./officeApi.js";
 
-export function OfficeDialog({ title, children, onClose, busy = false }) {
-  const ref = useRef(null);
-  const titleId = useId();
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog.showModal) dialog.showModal();
-    else dialog.open = true;
-    return () => {
-      if (dialog.close) dialog.close();
-      else dialog.open = false;
-    };
-  }, []);
-  return <dialog ref={ref} aria-labelledby={titleId} onCancel={event => {
-    event.preventDefault();
-    if (!busy) onClose();
-  }} className="m-auto max-h-[90dvh] w-[min(94vw,42rem)] overflow-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 backdrop:bg-black/65">
-    <header className="mb-4 flex items-center justify-between gap-3">
-      <h2 id={titleId} className="text-xl font-semibold">{title}</h2>
-      <button type="button" className={btn} onClick={onClose} disabled={busy} aria-label="Schließen">✕</button>
-    </header>
-    {children}
-  </dialog>;
-}
+export { OfficeDialog };
 
 export function SourceLink({ href, children }) {
   const className = "text-sm text-sky-300 hover:underline";

@@ -70,3 +70,38 @@ Kürzel zum Anwenden.
   an `commit` übergeben. `reset` setzt die Grenze beim Laden eines Datensatzes.
   Beim Speichern bleibt der Verlauf erhalten. Behalte dafür die tatsächlich
   gespeicherte Revision getrennt vom aktuellen Formularzustand.
+
+## Oberflächen der Arbeitsbereiche
+
+- Seitenköpfe, Rücklinks, Leerzustände und Statusanzeigen kommen aus
+  `shared/components/ui/WorkspaceUi.jsx`. Für Aktionen auf demselben Datensatz
+  bleiben bestehende Links und Dialoge die gemeinsame Quelle, etwa
+  `WorkAssignmentModal`, `PaperlessDocumentViewer` und der Belegeditor.
+- `theme.css` verwendet den vorhandenen Theme-Akzent für Primäraktionen, Links
+  und die aktive Navigation. `--ui-success`, `--ui-warning` und `--ui-danger`
+  stehen für fachlichen Erfolg, Handlungsbedarf und Fehler oder Löschaktionen.
+  Neutrale Zustände verwenden die vorhandenen Text- und Rahmenfarben.
+- Die Farbprüfung umfasste insbesondere `sky` und `blue` bei Links und Toolbar-Aktionen,
+  `violet` bei CRM- und Paperless-Funktionen sowie `emerald` bei Belegaktionen.
+  Die Arbeitsbereiche übernehmen gemeinsame Klassen schrittweise. Fachliche
+  Warnfarben und Farben auf der druckbaren Dokumentfläche behalten ihre Bedeutung.
+- `ui-button ui-button--primary` markiert die wichtigste Aktion. Weitere Aktionen
+  verwenden `ui-button`, Löschaktionen zusätzlich `ui-button--danger`.
+  Editoren zeigen den Speichervorgang und ungespeicherte Änderungen als Text.
+  `useEditorForm` und `useEditorCommands` binden die vorhandenen Shortcuts an
+  denselben Speichervorgang. Festsetzen, Freigeben und PDF-Ausgabe werden weiterhin
+  über ihre eigenen Aktionen ausgelöst.
+- `WorkspaceDialog` verwendet einen nativen modalen Dialog mit Escape und
+  Fokusrückgabe. `ConfirmDialog` setzt „Abbrechen“ vor die bestätigende Aktion.
+  Listen verwenden beschriftete Filter und Links auf die Originaldatensätze
+  sowie unterscheidbare Lade-, Fehler- und Leerzustände.
+- Die Projektleiste bleibt kompakt und horizontal scrollbar. Die Projekt- und
+  Kontaktübersichten verwenden die verfügbare Breite im jeweiligen Arbeitsfeld.
+  `MobileWorkspaceGuard` schützt komplexe Produktionseditoren im schmalen
+  Hauptfenster. Eingebettete Desktop-Arbeitsfelder behalten ihre Projektnavigation.
+  Die gesonderte Projekt-Druckvorschau nutzt denselben Manifest- und PDF-Workflow
+  wie das Aufmaß-Exposé und ist auch auf schmalen Bildschirmen zugänglich.
+- Ein späterer globaler Schnellwechsel benötigt eine berechtigungsgeprüfte
+  Suche über die betroffenen Entitäten, Ergebnislimits und stabile Links auf die
+  vorhandenen Datensätze. Die Kontakt- und Projektfilter arbeiten bereits mit
+  den jeweiligen Listenquellen.
