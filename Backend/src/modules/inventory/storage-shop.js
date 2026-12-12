@@ -11,7 +11,12 @@ const STORAGE_ENTRY_NAMESPACE = "8e10fd76-f055-47c2-9d6d-60dd812593b6";
 const storageEntryId = (materialId, kind, supplierId, sku) =>
     uuidV5(JSON.stringify([materialId, kind, supplierId, sku]), STORAGE_ENTRY_NAMESPACE);
 
+const hasArticleKind = (material, kind) => kind === "edge"
+    ? !material.edgeMaterialId
+    : material.kind !== "edge";
+
 export const materialShopEntries = material => Object.entries(articleFields).flatMap(([kind, fields]) => {
+    if (!hasArticleKind(material, kind)) return [];
     const sku = material[fields.sku]?.trim();
     const supplierId = material[fields.supplier];
     if (!sku || !supplierId) return [];
@@ -49,7 +54,7 @@ export const readStorageShopEntries = async transaction => {
             ]
         },
         select: {
-            id: true, name: true, supplierId: true, edgeSupplierId: true,
+            id: true, name: true, kind: true, edgeMaterialId: true, supplierId: true, edgeSupplierId: true,
             plateArticleNumber: true, edgeArticleNumber: true, pricePerSquareMeter: true, edgePricePerMeter: true
         },
         orderBy: [{ name: "asc" }, { id: "asc" }]
@@ -93,7 +98,7 @@ export const storagePriceUpdate = (material, kind, data) => ({
 export const persistStoragePrice = async (transaction, entry, data) => {
     const material = await transaction.material.findFirst({ where: { id: entry.materialId } });
     const fields = articleFields[entry.kind];
-    if (!material || material[fields.sku]?.trim() !== entry.sku || material[fields.supplier] !== entry.supplierId) {
+    if (!material || !hasArticleKind(material, entry.kind) || material[fields.sku]?.trim() !== entry.sku || material[fields.supplier] !== entry.supplierId) {
         throw new Error("Der Lagerartikel wurde während des Abrufs geändert");
     }
     const { count } = await transaction.material.updateMany({
@@ -102,4 +107,23 @@ export const persistStoragePrice = async (transaction, entry, data) => {
     });
     if (count === 0) throw new Error("Der Lagerartikel wurde während des Abrufs geändert");
     return { materialId: material.id, created: false };
+};
+
+export const materialPurchaseData = (material, quantity) => {
+    const isEdge = material.kind === "edge";
+    const fields = articleFields[isEdge ? "edge" : "plate"];
+    const size = isEdge ? material.edgePurchaseLength : material.width * material.height / 1_000_000;
+    const price = material[fields.price];
+    return {
+        listName: "Lagerbedarf",
+        name: material.name,
+        sku: material[fields.sku] || material.materialNumber,
+        category: isEdge ? "Kanten" : "Platten",
+        description: isEdge ? `${size} m pro Rolle` : `${material.width} × ${material.height} mm`,
+        quantity,
+        unit: isEdge ? "Rolle" : "Stk.",
+        netPrice: price == null || !(size > 0) ? null : (Number(price) * size).toFixed(2),
+        supplierId: material[fields.supplier],
+        status: "released"
+    };
 };

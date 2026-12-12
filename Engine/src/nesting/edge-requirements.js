@@ -30,22 +30,22 @@ export function calculateEdgeRequirements(sheets = [], materialNumber, storageMa
     const requirements = new Map();
     const edgeNumbersByReference = new Map();
 
-    (Array.isArray(storageMaterials) ? storageMaterials : []).forEach((material) => {
+    const materials = Array.isArray(storageMaterials) ? storageMaterials : [];
+    const standaloneEdges = new Map(materials.filter(material => material?.kind === "edge")
+        .map(material => [material.id, material]));
+    const addEdgeReferences = material => {
         const materialNumber = String(material?.materialNumber ?? "").trim();
         const edgeArticleNumber = String(material?.edgeArticleNumber ?? "").trim();
-        const canonicalNumber = edgeArticleNumber || materialNumber;
+        const linkedNumber = standaloneEdges.get(material?.edgeMaterialId)?.materialNumber;
+        const canonicalNumber = linkedNumber || (material?.kind === "edge" ? materialNumber : edgeArticleNumber || materialNumber);
         if (!canonicalNumber) return;
 
-        if (material?.id) {
-            edgeNumbersByReference.set(normalizeMaterialNumber(material.id), canonicalNumber);
+        for (const reference of [material?.id, materialNumber, edgeArticleNumber].filter(Boolean)) {
+            edgeNumbersByReference.set(normalizeMaterialNumber(reference), canonicalNumber);
         }
-        if (materialNumber) {
-            edgeNumbersByReference.set(normalizeMaterialNumber(materialNumber), canonicalNumber);
-        }
-        if (edgeArticleNumber) {
-            edgeNumbersByReference.set(normalizeMaterialNumber(edgeArticleNumber), canonicalNumber);
-        }
-    });
+    };
+    materials.filter(material => material?.kind !== "edge").forEach(addEdgeReferences);
+    standaloneEdges.forEach(addEdgeReferences);
 
     if (!Array.isArray(sheets)) {
         return { totalMeters: 0, byEdgeMaterial: [] };

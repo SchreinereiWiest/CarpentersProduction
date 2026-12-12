@@ -21,8 +21,10 @@ export default function CabinetProperties({
 }) {
 
     const edgeMaterials = useMemo(
-        () => getEdgeMaterials(materials),
-        [materials]
+        () => getEdgeMaterials(materials, [
+            activeCabinet?.edgeTopMaterialId, activeCabinet?.edgeBottomMaterialId, activeCabinet?.frontEdgeMaterialId
+        ]),
+        [materials, activeCabinet?.edgeTopMaterialId, activeCabinet?.edgeBottomMaterialId, activeCabinet?.frontEdgeMaterialId]
     );
     const transferDialog = useRef(null);
     const transferTitleId = useId();
@@ -168,6 +170,7 @@ export default function CabinetProperties({
 
                     <MaterialSelect
                         label="Kante oben"
+                        includeEdges
                         value={
                             activeCabinet.edgeTopMaterialId
                         }
@@ -191,6 +194,7 @@ export default function CabinetProperties({
 
                     <MaterialSelect
                         label="Kante unten"
+                        includeEdges
                         value={
                             activeCabinet.edgeBottomMaterialId
                         }
@@ -214,6 +218,7 @@ export default function CabinetProperties({
 
                     <MaterialSelect
                         label="Frontkante"
+                        includeEdges
                         value={
                             activeCabinet.frontEdgeMaterialId
                         }

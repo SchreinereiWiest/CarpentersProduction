@@ -1,7 +1,13 @@
+enum MaterialKind {
+  plate
+  edge
+}
+
 model Material {
   id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId String @map("tenant_id") @db.Uuid
 
+  kind           MaterialKind @default(plate)
   materialNumber String? @map("material_number")
   name           String  @map("name")
   manufacturer   String? @map("manufacturer")
@@ -33,6 +39,10 @@ model Material {
   edgeSupplierId String?   @map("edge_supplier_id") @db.Uuid
   edgeSupplier   Supplier? @relation("MaterialEdgeSupplier", fields: [edgeSupplierId], references: [id], onDelete: SetNull)
 
+  edgeMaterialId String?    @map("edge_material_id") @db.Uuid
+  edgeMaterial   Material?  @relation("MaterialEdge", fields: [tenantId, edgeMaterialId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  parentPlates   Material[] @relation("MaterialEdge")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -40,6 +50,7 @@ model Material {
   @@index([materialNumber])
   @@index([name])
   @@index([edgeSupplierId])
+  @@index([tenantId, edgeMaterialId])
   @@map("materials")
 }
 

@@ -21,13 +21,16 @@ function Millimeters({ label, value, onChange, required = false, min = 0, max = 
 }
 
 function MaterialSelect({ label, value, onChange, materials, isEdge = false }) {
+  const options = materials.filter(material => isEdge
+    ? material.kind === "edge" || material.id === value || !material.edgeMaterialId && material.edgeArticleNumber
+    : material.kind !== "edge");
   return <Field label={label}>
     <select className={inputClass} value={value ?? (isEdge && value === null ? "none" : "")}
       onChange={event => onChange(event.target.value)}>
       <option value="">Aus Konstruktion übernehmen</option>
       {isEdge && <option value="none">Ohne Kante</option>}
-      {value && value !== "none" && !materials.some(material => material.id === value) && <option value={value}>Gelöschtes Material ({value})</option>}
-      {materials.map(material => <option key={material.id} value={material.id}>{materialLabel(material)}</option>)}
+      {value && value !== "none" && !options.some(material => material.id === value) && <option value={value}>Gelöschtes Material ({value})</option>}
+      {options.map(material => <option key={material.id} value={material.id}>{materialLabel(material)}</option>)}
     </select>
   </Field>;
 }

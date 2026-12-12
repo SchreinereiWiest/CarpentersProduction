@@ -42,13 +42,18 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
             const resolveEdge = value => {
                 if (!value) return "";
                 const matches = matching(value);
-                return catalog.find(material => material.edgeArticleNumber === value)?.id ??
-                    matches.find(material => material.edgeArticleNumber)?.id ??
-                    (matches.length === 1 ? matches[0].id : value);
+                const candidate = catalog.find(material => material.id === value) ??
+                    matches.find(material => material.kind === "edge") ??
+                    catalog.find(material => material.kind === "edge" && material.edgeArticleNumber === value) ??
+                    catalog.find(material => material.edgeArticleNumber === value) ??
+                    matches.find(material => material.edgeArticleNumber || material.edgeMaterialId) ??
+                    (matches.length === 1 ? matches[0] : null);
+                return candidate?.edgeMaterialId ?? candidate?.id ?? value;
             };
-            const boards = matching(part.MID);
+            const boards = matching(part.MID).filter(material => material.kind !== "edge");
             const byThickness = boards.filter(material => Number(part.T) > 0 && Number(material.thickness) === Number(part.T));
-            const board = catalog.find(material => material.id === part.materialId || String(material.id) === String(part.MID)) ??
+            const board = catalog.find(material => material.kind !== "edge" &&
+                (material.id === part.materialId || String(material.id) === String(part.MID))) ??
                 (byThickness.length === 1 ? byThickness[0] : null) ?? (boards.length === 1 ? boards[0] : null);
             setMaterials(catalog);
             editor.sync(previous => ({ ...previous, MID: board?.id ?? part.MID ?? "", ...importPlateEdges(part, resolveEdge) }));

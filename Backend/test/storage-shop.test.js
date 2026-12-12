@@ -52,7 +52,7 @@ test("Material- und Shop-Controller aktualisieren Lagerpreise mandantenbezogen",
 
     const { default: prisma, systemPrisma } = await import("../src/infrastructure/database/prisma.js");
     const { runWithTenant } = await import("../src/infrastructure/database/tenant-context.js");
-    const { createMaterial, updateMaterial } = await import("../src/modules/inventory/storage.controller.js");
+    const { createMaterial, getMaterials, releaseMaterial, updateMaterial } = await import("../src/modules/inventory/storage.controller.js");
     const { fetchArticleCatalog, getArticleCatalog, saveArticleCatalog, saveBrowserArticleCatalogResults } =
         await import("../src/modules/purchasing/article-catalog.controller.js");
 
@@ -128,9 +128,46 @@ test("Material- und Shop-Controller aktualisieren Lagerpreise mandantenbezogen",
         await call(tenantId, updateMaterial, { edgeArticleNumber: null }, { id });
         assert.equal((await call(tenantId, saveBrowserArticleCatalogResults, { results: [browserResult] })).data.failed, 1);
         assert.deepEqual((await call(tenantId, getArticleCatalog)).data.storageEntries.map(entry => entry.id), [plate.id]);
+
+        const newPlatePayload = {
+            kind: "plate", name: "Korpusplatte", materialNumber: "P01", width: 2500, height: 1200,
+            plateArticleNumber: "PL-001", supplierId: plateSupplier.id,
+            edge: {
+                materialNumber: "P01-K", name: "Korpuskante", edgeArticleNumber: "KA-42", edgePurchaseLength: 50,
+                edgePricePerMeter: 0.8, edgeSupplierId: edgeSupplier.id
+            }
+        };
+        assert.equal((await call(tenantId, createMaterial, { kind: "edge", name: "Kante ohne Nummer" })).statusCode, 400);
+        const createdTogether = await call(tenantId, createMaterial, newPlatePayload);
+        assert.equal(createdTogether.statusCode, 201);
+        const { material: linkedPlate, linkedEdge } = createdTogether.data;
+        assert.equal(linkedPlate.edgeMaterialId, linkedEdge.id);
+        assert.equal(linkedEdge.kind, "edge");
+        assert.equal(linkedEdge.width, 0);
+        const duplicateEdge = await call(tenantId, createMaterial, { ...newPlatePayload.edge, kind: "edge", materialNumber: "p01-k" });
+        assert.equal(duplicateEdge.statusCode, 409);
+
+        const linkedEntries = (await call(tenantId, getArticleCatalog)).data.storageEntries.filter(entry => entry.sku === "KA-42");
+        assert.deepEqual(linkedEntries.map(entry => entry.materialId), [linkedEdge.id]);
+        await call(tenantId, updateMaterial, { edgePricePerMeter: 1.2 }, { id: linkedEdge.id });
+        const catalog = (await call(tenantId, getMaterials)).data.materials;
+        assert.equal(Number(catalog.find(item => item.id === linkedPlate.id).edgePricePerMeter), 1.2);
+
+        assert.equal((await call(tenantId, releaseMaterial, { quantity: 0.5 }, { id: linkedEdge.id })).statusCode, 400);
+        assert.equal((await call(otherTenantId, releaseMaterial, { quantity: 2 }, { id: linkedEdge.id })).statusCode, 404);
+        assert.equal((await call(tenantId, releaseMaterial, { quantity: 2 }, { id: linkedEdge.id })).statusCode, 201);
+        assert.equal((await call(tenantId, releaseMaterial, { quantity: 3 }, { id: linkedPlate.id })).statusCode, 201);
+        const purchases = await runWithTenant({ tenantId }, () => prisma.nonProjectPurchase.findMany({ orderBy: { unit: "asc" } }));
+        assert.deepEqual(purchases.map(item => [item.status, item.unit, Number(item.quantity), Number(item.netPrice), item.supplierId]), [
+            ["released", "Rolle", 2, 60, edgeSupplier.id],
+            ["released", "Stk.", 3, 90, plateSupplier.id]
+        ]);
+        assert.equal(await runWithTenant({ tenantId }, () => prisma.material.findFirst({ where: { id: linkedEdge.id } })).then(item => item.quantity), null);
+
     } finally {
         for (const tenantId of tenants) {
             await runWithTenant({ tenantId }, async () => {
+                await prisma.nonProjectPurchase.deleteMany();
                 await prisma.material.deleteMany();
                 await prisma.supplier.deleteMany();
             });

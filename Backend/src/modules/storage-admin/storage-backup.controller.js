@@ -331,6 +331,8 @@ async function replaceTenantDatabase(database, req, backupType, { validateOnly =
             shop_catalog_entries: [],
             supplier_catalog_articles: [],
             ...database.tables,
+            // Older snapshots stored every material as a plate and have no kind column.
+            materials: database.tables.materials.map(material => ({ kind: "plate", ...material })),
             s3_objects: database.tables.s3_objects.map(object => ({
                 ...object,
                 tenant_id: tenantId,

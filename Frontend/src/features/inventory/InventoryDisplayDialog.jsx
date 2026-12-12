@@ -104,6 +104,10 @@ export default function InventoryDisplayDialog({ settings, options, onApply, onC
                     <input type="checkbox" checked={draft.showZeroStock} onChange={event => update({ showZeroStock: event.target.checked })} className="accent-blue-500" />
                     Materialien ohne Lagerbestand anzeigen
                 </label>
+                <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={draft.showEdges} onChange={event => update({ showEdges: event.target.checked })} className="accent-blue-500" />
+                    Kanten als eigene Artikel anzeigen
+                </label>
                 <div className="grid gap-4 sm:grid-cols-2">
                     <VisibilityOptions
                         label="Materialstärken anzeigen"

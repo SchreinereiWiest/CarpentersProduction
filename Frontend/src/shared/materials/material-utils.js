@@ -30,12 +30,14 @@ export function hasEdgeMaterialData(material) {
     const purchaseLength = material?.edgePurchaseLength;
     const hasCustomPurchaseLength = hasValue(purchaseLength) && Number(purchaseLength) !== 75;
 
-    return Boolean(articleNumber) ||
+    return material?.kind === "edge" || Boolean(articleNumber) ||
         hasValue(material?.edgePricePerMeter) ||
         hasCustomPurchaseLength;
 }
 
 
-export function getEdgeMaterials(materials = []) {
-    return materials.filter(hasEdgeMaterialData);
+export function getEdgeMaterials(materials = [], selectedIds = []) {
+    return materials.filter(material =>
+        selectedIds.includes(material.id) || !material.edgeMaterialId && hasEdgeMaterialData(material)
+    );
 }

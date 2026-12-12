@@ -24,6 +24,7 @@ export default function MaterialSelect({
     ariaLabel,
     value,
     materials = [],
+    includeEdges = false,
     loading = false,
     error = null,
     emptyLabel = "Kein Material",
@@ -50,6 +51,7 @@ export default function MaterialSelect({
 
         return materials
             .filter(material => {
+                if (!includeEdges && material.kind === "edge") return false;
                 if (!normalizedQuery) return true;
 
                 return [
@@ -67,7 +69,7 @@ export default function MaterialSelect({
             })
             .sort(compareMaterialsByThicknessAndCategory)
             .slice(0, 10);
-    }, [getOptionLabel, materials, query]);
+    }, [getOptionLabel, includeEdges, materials, query]);
 
     const selectMaterial = material => {
         if (isOptionDisabled(material)) return;

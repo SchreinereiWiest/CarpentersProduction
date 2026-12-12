@@ -5,7 +5,7 @@ import {
     groupCatalogEntriesBySupplier,
     runShopDataFetch
 } from "../src/procurement/shop-data-fetch.js";
-import { normalizeShopSettings } from "../src/procurement/procurement.js";
+import { buildEdgeItems, normalizeShopSettings } from "../src/procurement/procurement.js";
 
 const suppliers = [
     { id: "wuerth", name: "Würth", procurementType: "datanorm" },
@@ -57,3 +57,23 @@ test("Shop-Einstellungen bewahren die konfigurierten Herstellerwebsites", () => 
     ]);
 });
 
+
+test("Kantenbedarf nutzt den eigenen Kantenartikel auch bei einer alten Plattenreferenz", async () => {
+    const { buildEdgeItems } = await import("../src/procurement/procurement.js");
+    const storage = [
+        { id: "board", kind: "plate", materialNumber: "P01", edgeMaterialId: "edge", edgeArticleNumber: "OLD" },
+        {
+            id: "edge", kind: "edge", materialNumber: "P01-K", name: "Eiche",
+            edgeArticleNumber: "KA-42", edgePricePerMeter: 1.2, edgePurchaseLength: 50, edgeSupplierId: "edge-supplier"
+        }
+    ];
+    const items = buildEdgeItems([{ plates: [{ width: 1000, height: 1000, EdgeT: "board", EdgeB: "P01-K" }] }], storage, {
+        edgeWastePercentage: 0,
+        suppliers: [{ id: "edge-supplier", name: "Kantenlieferant" }]
+    });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].sku, "KA-42");
+    assert.equal(items[0].quantity, 2);
+    assert.equal(items[0].purchaseLength, 50);
+    assert.equal(items[0].supplierId, "edge-supplier");
+});

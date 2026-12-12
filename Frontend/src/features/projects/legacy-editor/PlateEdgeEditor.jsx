@@ -37,6 +37,7 @@ export default function PlateEdgeEditor({ plate, materials, onChange, disabled =
                             key={slot}
                             label={label}
                             value={edgeMaterials[slot]}
+                            includeEdges
                             materials={optionsForSlot(edgeMaterials[slot])}
                             emptyLabel="Kantenmaterial auswählen..."
                             getOptionLabel={formatPlateMaterial}

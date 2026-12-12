@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readMaterialCatalog } from "../inventory/material-catalog.js";
 import prisma from "../../infrastructure/database/prisma.js";
 import {s3Upload} from "../../infrastructure/storage/s3.js"
 import {
@@ -764,9 +765,7 @@ export const getOfflineProjects = async (req, res) => {
         orderBy: { title: "asc" }
     });
 
-    const materials = await prisma.material.findMany({
-        orderBy: { name: "asc" }
-    });
+    const materials = await readMaterialCatalog(prisma);
 
     return res.json({
         schemaVersion: 1,

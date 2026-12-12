@@ -3,11 +3,13 @@ import { asNumber, EDGE_SIDES, overridesFor } from "./profile.js";
 const key = value => String(value ?? "").trim();
 const unique = values => [...new Set(values)];
 
+const edgeSku = material => key(material?.edgeMaterial ? material.edgeMaterial.edgeArticleNumber : material?.edgeArticleNumber);
+
 export function materialCatalog(materials) {
   const keys = new Set();
   const byKey = new Map();
   for (const material of materials) {
-    for (const value of unique([material.id, key(material.materialNumber), key(material.edgeArticleNumber)]).filter(Boolean)) {
+    for (const value of unique([material.id, key(material.materialNumber), edgeSku(material)]).filter(Boolean)) {
       if (!byKey.has(value)) byKey.set(value, []);
       byKey.get(value).push(material);
     }
@@ -18,14 +20,17 @@ export function materialCatalog(materials) {
       const term = key(value);
       if (!term) return [];
       keys.add(term);
-      const candidates = byKey.get(term) ?? [];
+      const candidates = (byKey.get(term) ?? []).filter(material => kind !== "plate" || material.kind !== "edge");
       const exact = candidates.find(material => material.id === term);
       if (exact) return [exact];
       if (kind === "id") return [];
       if (kind === "edge") {
-        const articles = candidates.filter(material => key(material.edgeArticleNumber) === term);
+        const standalone = candidates.filter(material => material.kind === "edge" && key(material.materialNumber) === term);
+        if (standalone.length) return standalone;
+        const articles = candidates.filter(material => edgeSku(material) === term);
         if (articles.length) return articles;
-        const assignedEdges = candidates.filter(material => key(material.materialNumber) === term && key(material.edgeArticleNumber));
+        const assignedEdges = candidates.filter(material => key(material.materialNumber) === term &&
+          (edgeSku(material) || material.edgeMaterialId));
         if (assignedEdges.length) return assignedEdges;
       }
       return candidates.filter(material => key(material.materialNumber) === term);
@@ -37,7 +42,8 @@ const thicknessOf = material => {
   const thickness = asNumber(material?.thickness);
   return thickness > 0 ? thickness : null;
 };
-const edgeCode = material => key(material?.edgeArticleNumber) || key(material?.materialNumber) || key(material?.id);
+const edgeCode = material => edgeSku(material) || key(material?.edgeMaterialId) ||
+  key(material?.materialNumber) || key(material?.id);
 const present = material => material
   ? `${material.name || material.materialNumber || material.id}${thicknessOf(material) != null ? ` · ${material.thickness} mm` : ""} [${material.id}]`
   : null;
@@ -47,7 +53,7 @@ function partMaterials(ctx, part, object, slot, source) {
   const byNumber = ctx.catalog.find(number, "plate");
   if (part.materialId) {
     const byId = ctx.catalog.find(part.materialId, "id")[0];
-    if (!byId || key(number) && !byNumber.some(material => material.id === byId.id)) {
+    if (!byId || byId.kind === "edge" || key(number) && !byNumber.some(material => material.id === byId.id)) {
       ctx.add("Materialien", "MAT-08", "error", object, "Material-ID und Materialnummer der Partlist passen nicht zusammen",
         present(byId) ?? part.materialId, number, "Material in der Partlist erneut zuordnen.");
       return null;

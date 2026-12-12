@@ -55,15 +55,13 @@ function createInitialMaterialMappings(references, materials) {
   return references.map((reference) => {
     const source = normalizeMaterialReference(reference.source);
     const usesMainMaterial = reference.fields.includes("MID");
-    const material = materials.find((candidate) => {
-      const materialNumber = normalizeMaterialReference(candidate.materialNumber);
-      const edgeArticleNumber = normalizeMaterialReference(
-        candidate.edgeArticleNumber
-      );
-      return usesMainMaterial
-        ? materialNumber === source
-        : edgeArticleNumber === source || materialNumber === source;
-    });
+    const matchesReference = (candidate) =>
+      normalizeMaterialReference(candidate.materialNumber) === source ||
+      normalizeMaterialReference(candidate.edgeArticleNumber) === source;
+    const material = usesMainMaterial
+      ? materials.find(candidate => candidate.kind !== "edge" && normalizeMaterialReference(candidate.materialNumber) === source)
+      : materials.find(candidate => candidate.kind === "edge" && matchesReference(candidate))
+        ?? materials.find(matchesReference);
     return { source: reference.source, materialId: material?.id || "" };
   });
 }
@@ -594,6 +592,7 @@ export default function ProjectImportDialog({
                             value={mapping?.materialId || ""}
                             ariaLabel={`Materialzuordnung für ${reference.source}`}
                             materials={materials}
+                            includeEdges={!reference.fields.includes("MID")}
                             loading={materialsLoading}
                             emptyLabel="Originalwert beibehalten"
                             getOptionLabel={material => (

@@ -5,7 +5,9 @@ import {MaterialModal} from "./materialModal.jsx"
 import { updateQuantity } from './updateMaterial.jsx';
 import { getMaterialThickness } from "../../shared/materials/material-utils.js";
 import InventoryDisplayDialog from "./InventoryDisplayDialog.jsx";
-import { DEFAULT_INVENTORY_DISPLAY, getInventoryFilterOptions, getStock, groupInventoryMaterials, thicknessLabel } from "./inventoryDisplay.js";
+import InventoryReleaseForm from "./InventoryReleaseForm.jsx";
+import { useAuth } from "../../app/providers/AuthContext.js";
+import { DEFAULT_INVENTORY_DISPLAY, getInventoryFilterOptions, getStock, groupInventoryMaterials, loadInventoryDisplay, saveInventoryDisplay, thicknessLabel } from "./inventoryDisplay.js";
 
 function increaseQuantity(material, setMaterials) {
 
@@ -33,6 +35,10 @@ function decreaseQuantity(material, setMaterials) {
 
 function ShowStorage() {
 
+const user = useAuth()?.user;
+const canRelease = user?.features?.includes("shop");
+const tenantId = user?.tenant?.id ?? null;
+const columnCount = canRelease ? 7 : 6;
 const [materials, setMaterials] =
 useState([]);
 
@@ -83,14 +89,23 @@ loadMaterials();
 const [showMaterialModal, setShowMaterialModal] = useState(false);
 const [selectedMaterial, setSelectedMaterial] = useState(null);
 const [searchQuery, setSearchQuery] = useState("");
-const [displaySettings, setDisplaySettings] = useState(DEFAULT_INVENTORY_DISPLAY);
+const [display, setDisplay] = useState(null);
 const [showDisplayDialog, setShowDisplayDialog] = useState(false);
+const displayReady = display?.tenantId === tenantId;
+const displaySettings = displayReady ? display.settings : DEFAULT_INVENTORY_DISPLAY;
+useEffect(() => {
+    let active = true;
+    loadInventoryDisplay(tenantId).then(settings => {
+        if (active) setDisplay({ tenantId, settings });
+    });
+    return () => { active = false; };
+}, [tenantId]);
 const materialGroups = useMemo(
     () => groupInventoryMaterials(materials, searchQuery, displaySettings),
     [materials, searchQuery, displaySettings]
 );
 const filterOptions = useMemo(() => getInventoryFilterOptions(materials), [materials]);
-const hasFilters = !displaySettings.showZeroStock || displaySettings.hiddenThicknesses.length > 0 || displaySettings.hiddenCategories.length > 0;
+const hasFilters = !displaySettings.showEdges || !displaySettings.showZeroStock || displaySettings.hiddenThicknesses.length > 0 || displaySettings.hiddenCategories.length > 0;
 const hasCustomSort = displaySettings.sort.some((rule, index) => {
     const defaultRule = DEFAULT_INVENTORY_DISPLAY.sort[index];
     return rule.field !== defaultRule.field || rule.direction !== defaultRule.direction;
@@ -177,7 +192,8 @@ return (
                 options={filterOptions}
                 onClose={() => setShowDisplayDialog(false)}
                 onApply={settings => {
-                    setDisplaySettings(settings);
+                    setDisplay({ tenantId, settings });
+                    void saveInventoryDisplay(settings, tenantId);
                     setShowDisplayDialog(false);
                 }}
             />
@@ -191,20 +207,19 @@ return (
                 setShowMaterialModal(false);
                 setSelectedMaterial(null);
             }}
-            onSaved={(material) => {
-                setMaterials(previous => {
-                    const exists = previous.some(item => item.id === material.id);
-                    return exists
-                        ? previous.map(item => item.id === material.id ? material : item)
-                        : [...previous, material];
-                });
+            onSaved={(material, linkedEdge) => {
+                setMaterials(previous => [
+                    ...previous.filter(item => item.id !== material.id),
+                    material,
+                    ...(linkedEdge ? [linkedEdge] : [])
+                ]);
             }}
 
             />
 
             )}
 
-            {loading && (
+            {(loading || !displayReady) && (
 
             <div className="
                             text-gray-400
@@ -229,7 +244,7 @@ return (
 
             )}
 
-            {!loading && !error && (
+            {!loading && displayReady && !error && (
                 <div className="mb-4">
                     <label htmlFor="material-search" className="sr-only">
                         Materialien suchen
@@ -272,7 +287,7 @@ return (
                 </div>
             )}
 
-            {!loading &&
+            {!loading && displayReady &&
             !error && (
 
             <div className="
@@ -309,16 +324,17 @@ return (
                             </th>
 
                             <th className="px-6 py-4">
-                                Stärke
+                                Stärke / Länge
                             </th>
 
                             <th className="px-6 py-4">
-                                Preis / m²
+                                Nettopreis
                             </th>
 
                             <th className="px-6 py-4 text-left">
                                 Lagerbestand
                             </th>
+                            {canRelease && <th className="px-6 py-4">Bestellmenge</th>}
 
                         </tr>
 
@@ -327,12 +343,12 @@ return (
                     <tbody>
 
                         {materialGroups.map(group => {
-                        const showThicknessDividers = displaySettings.sort[0].field === "thickness" &&
+                        const showThicknessDividers = group.key !== "edge" && displaySettings.sort[0].field === "thickness" &&
                             getMaterialThickness(group.materials[0]) !== getMaterialThickness(group.materials.at(-1));
                         return (
                         <Fragment key={group.key}>
                         <tr className="inventory-category-divider bg-gray-900/70">
-                            <td colSpan={6} className="px-6 py-3">
+                            <td colSpan={columnCount} className="px-6 py-3">
                                 <div className="flex items-center gap-4">
                                     <span className="whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-blue-300">
                                         {group.label}
@@ -347,12 +363,14 @@ return (
 
                         {group.materials.map((material, index) => {
                         const thickness = getMaterialThickness(material);
+                        const isEdge = material.kind === "edge";
+                        const price = isEdge ? material.edgePricePerMeter : material.pricePerSquareMeter;
                         const thicknessChanged = index > 0 && thickness !== getMaterialThickness(group.materials[index - 1]);
                         return (
                         <Fragment key={material.id}>
                         {showThicknessDividers && (index === 0 || thicknessChanged) && (
                             <tr className="inventory-thickness-divider bg-gray-800/70 text-gray-400">
-                                <td colSpan={6} className="px-6 py-1.5">
+                                <td colSpan={columnCount} className="px-6 py-1.5">
                                     <div className="flex items-center gap-3">
                                         <span className="shrink-0 text-xs tabular-nums">{thicknessLabel(thickness)}</span>
                                         <span aria-hidden="true" className="h-px flex-1 bg-gray-700" />
@@ -421,19 +439,12 @@ return (
 
                             </td>
 
-                            <td data-label="Stärke" className="px-6 py-4">
-
-                                {thickness === null ? "–" : thicknessLabel(thickness)}
-
+                            <td data-label="Stärke / Länge" className="px-6 py-4">
+                                {isEdge ? `${material.edgePurchaseLength} m / Rolle` : thickness === null ? "–" : thicknessLabel(thickness)}
                             </td>
 
-                            <td data-label="Preis / m²" className="px-6 py-4">
-
-                                {material.pricePerSquareMeter != null
-                                ? `${material.pricePerSquareMeter} €`
-                                : "-"
-                                }
-
+                            <td data-label="Nettopreis" className="px-6 py-4">
+                                {price != null ? `${price} € / ${isEdge ? "m" : "m²"}` : "–"}
                             </td>
 
                             <td data-label="Lagerbestand" className="px-6 py-4">
@@ -476,7 +487,7 @@ return (
                                         text-center
                                         font-semibold
                                     ">
-                                        {getStock(material)}
+                                        {getStock(material)}{isEdge && <span className="ml-1 text-xs text-gray-400">Rollen</span>}
                                     </span>
 
 
@@ -507,6 +518,11 @@ return (
 
                             </td>
 
+                            {canRelease && (
+                                <td data-label="Bestellmenge" className="px-6 py-4">
+                                    <InventoryReleaseForm material={material} />
+                                </td>
+                            )}
                         </tr>
                         </Fragment>
                         );
@@ -517,7 +533,7 @@ return (
 
                         {visibleMaterialCount === 0 && (
                             <tr>
-                                <td colSpan={6} className="px-6 py-10 text-center text-gray-400">
+                                <td colSpan={columnCount} className="px-6 py-10 text-center text-gray-400">
                                     {searchQuery
                                         ? `Keine Materialien für „${searchQuery}“ gefunden.`
                                         : hasFilters ? "Keine Materialien entsprechen den Filtern." : "Keine Materialien vorhanden."}

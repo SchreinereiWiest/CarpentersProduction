@@ -29,7 +29,8 @@ const runFields = {
 };
 const runOrder = [{ createdAt: "desc" }, { id: "desc" }];
 const materialFields = {
-  id: true, name: true, materialNumber: true, edgeArticleNumber: true, thickness: true, category: true, updatedAt: true
+  id: true, name: true, kind: true, materialNumber: true, edgeArticleNumber: true, thickness: true, category: true, updatedAt: true,
+  edgeMaterialId: true, edgeMaterial: { select: { edgeArticleNumber: true, materialNumber: true } }
 };
 const transactionOptions = { timeout: 60_000 };
 const pick = (source, fields) => Object.fromEntries(Object.keys(fields).map(field => [field, source[field]]));
@@ -74,7 +75,10 @@ function materialsForKeys(db, keys) {
   if (!keys?.length) return [];
   return db.material.findMany({
     where: { OR: [
-      { id: { in: keys.filter(isUuid) } }, { materialNumber: { in: keys } }, { edgeArticleNumber: { in: keys } }
+      { id: { in: keys.filter(isUuid) } },
+      { materialNumber: { in: keys } },
+      { edgeMaterialId: null, edgeArticleNumber: { in: keys } },
+      { edgeMaterial: { is: { edgeArticleNumber: { in: keys } } } }
     ] },
     select: materialFields, orderBy: sortIds
   });
@@ -82,7 +86,10 @@ function materialsForKeys(db, keys) {
 
 function matchingMaterials(catalog, keys) {
   const search = new Set(keys);
-  return catalog.filter(material => [material.id, material.materialNumber, material.edgeArticleNumber].some(value => search.has(value)));
+  return catalog.filter(material => [
+    material.id, material.materialNumber,
+    material.edgeMaterial ? material.edgeMaterial.edgeArticleNumber : material.edgeArticleNumber
+  ].some(value => search.has(value)));
 }
 
 async function currentState(db, projectId, inputs) {
@@ -165,7 +172,7 @@ export function getPreflight(projectId, user) {
     const [state, history, materials] = await Promise.all([
       currentState(db, projectId, inputs),
       db.projectPreflightRun.findMany({ where: { projectId }, select: runFields, orderBy: runOrder }),
-      db.material.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, materialNumber: true, thickness: true } })
+      db.material.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, kind: true, materialNumber: true, thickness: true, edgeMaterialId: true, edgeArticleNumber: true } })
     ]);
     return { ...state, profile: inputs.project.preflightProfile, projectStatus: inputs.project.status,
       projectTitle: inputs.project.title, history, materials, restoreRevision: revision(inputs, []) };

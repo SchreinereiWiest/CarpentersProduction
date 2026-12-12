@@ -196,10 +196,11 @@ export const buildEdgeItems = (nestingData = [], storageMaterials = [], shopSett
                 String(requirement.materialNumber).trim().toLocaleLowerCase("de")
             ))
         ));
-        const material = matchingMaterials.find(candidate => (
-            candidate?.edgeArticleNumber ||
-            candidate?.edgePricePerMeter !== null && candidate?.edgePricePerMeter !== undefined
-        )) ?? matchingMaterials[0] ?? null;
+        const material = matchingMaterials.find(candidate => candidate.kind === "edge" &&
+            String(candidate.materialNumber).trim().toLocaleLowerCase("de") === String(requirement.materialNumber).trim().toLocaleLowerCase("de")) ??
+            matchingMaterials.find(candidate => candidate.kind === "edge") ??
+            matchingMaterials.find(candidate => candidate.edgeArticleNumber || candidate.edgePricePerMeter != null) ??
+            matchingMaterials[0] ?? null;
         const edgeSupplierId = material && Object.prototype.hasOwnProperty.call(material, "edgeSupplierId")
             ? material.edgeSupplierId
             : material?.supplierId;

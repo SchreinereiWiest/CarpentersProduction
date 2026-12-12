@@ -25,3 +25,7 @@ Projektbezogene Listendaten werden als `list.json` gespeichert. Wie bei Nesting 
 Für Platten und Kanten lassen sich im Lager jeweils Lieferant und Lieferantenartikelnummer hinterlegen. Die interne Materialnummer bleibt für die Arbeitsvorbereitung erhalten. Verknüpfte Artikel erscheinen im Shop unter **Lagerartikel**, im **Archiv** und in der Auswahl für **Shop-Daten fetchen**.
 
 Beim Anlegen oder Ändern einer Verknüpfung übernimmt das Lager verfügbare Nettopreise aus dem DATANORM-Import. Für Lieferanten mit Firefox-Erweiterung läuft der Abruf über **Shop-Daten fetchen**. Bei einem erneuten Abruf werden die Lagerpreise aktualisiert. Stückpreise für Platten werden über Breite und Höhe in €/m² umgerechnet. Stück- und Rollenpreise für Kanten werden über die hinterlegte Einkaufsmenge in €/m umgerechnet. Fehlt ein Nettopreis oder ist die Einheit unbekannt, bleibt der gespeicherte Lagerpreis erhalten.
+
+Kanten haben eine eigene Materialnummer und einen eigenen Lagerbestand in Rollen. Beim Erstellen einer Platte lässt sich eine passende Kante mit vorbereiteter Materialnummer anlegen und gemeinsam mit der Platte speichern. Vorhandene Kantendaten werden übernommen. Ob Kanten in der Lagerliste erscheinen, lässt sich im Filter einstellen. Die Ansicht wird in IndexedDB auf dem Gerät gespeichert.
+
+Über **Bestellmenge** lassen sich Platten in Stück und Kanten in Rollen direkt für den Einkauf freigeben. Die Positionen erscheinen im Shop unter **Freigegebene Artikel** als **Lagerbedarf**. Der Lagerbestand wird dabei nicht verändert.

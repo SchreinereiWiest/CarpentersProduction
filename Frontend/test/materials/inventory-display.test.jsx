@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "axios";
 import InventoryPage from "../../src/features/inventory/home.jsx";
+import { AuthContext } from "../../src/app/providers/AuthContext.js";
+import { getMetadata, setMetadata } from "../../src/shared/cache/indexed-db.js";
 
-vi.mock("axios", () => ({ default: { get: vi.fn(), patch: vi.fn() } }));
+vi.mock("axios", () => ({ default: { get: vi.fn(), patch: vi.fn(), post: vi.fn() } }));
 vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: () => null }));
 vi.mock("../../src/features/inventory/materialModal.jsx", () => ({ MaterialModal: () => null }));
 
@@ -26,7 +28,8 @@ function openFilters() {
 }
 
 describe("Filter und Sortierung in der Lagerverwaltung", () => {
-    beforeEach(() => {
+    beforeEach(async () => {
+        await setMetadata("inventory:display", null);
         axios.get.mockResolvedValue({ data: { materials } });
         Object.defineProperties(HTMLDialogElement.prototype, {
             showModal: { configurable: true, value() { this.open = true; } },
@@ -74,5 +77,39 @@ describe("Filter und Sortierung in der Lagerverwaltung", () => {
         fireEvent.click(reopened.getByRole("button", { name: "Zurücksetzen" }));
         fireEvent.click(reopened.getByRole("button", { name: "Anwenden" }));
         expect(materialNames()).toEqual(["Dekor dünn", "Eiche Z", "Eiche A", "Dekor leer", "Dekor dick", "MDF roh"]);
+    });
+
+    it("zeigt Kanten standardmäßig und speichert die Filterauswahl auf dem Gerät", async () => {
+        const edge = { id: "edge", kind: "edge", name: "Kante Eiche", materialNumber: "E-1", edgePurchaseLength: 50 };
+        axios.get.mockResolvedValue({ data: { materials: [...materials, edge] } });
+        const { unmount } = render(<InventoryPage />);
+        await screen.findByText(edge.name);
+        const modal = openFilters();
+        const checkbox = modal.getByRole("checkbox", { name: "Kanten als eigene Artikel anzeigen" });
+        expect(checkbox).toBeChecked();
+        fireEvent.click(checkbox);
+        fireEvent.click(modal.getByRole("button", { name: "Anwenden" }));
+        expect(screen.queryByText(edge.name)).not.toBeInTheDocument();
+        await waitFor(async () => expect(await getMetadata("inventory:display")).toMatchObject({ showEdges: false }));
+        unmount();
+
+        render(<InventoryPage />);
+        await screen.findByText("Dekor dünn");
+        expect(screen.queryByText(edge.name)).not.toBeInTheDocument();
+        expect(openFilters().getByRole("checkbox", { name: "Kanten als eigene Artikel anzeigen" })).not.toBeChecked();
+    });
+
+    it("gibt eine Bestellmenge frei, ohne den Lagerbestand zu ändern", async () => {
+        axios.post.mockResolvedValue({ data: { id: "purchase" } });
+        render(<AuthContext.Provider value={{ user: { features: ["shop"] } }}><InventoryPage /></AuthContext.Provider>);
+        const row = within((await screen.findByText("Eiche A")).closest("tr"));
+        const quantity = row.getByRole("spinbutton", { name: "Bestellmenge für Eiche A in Stück" });
+        const button = row.getByRole("button", { name: "Eiche A zur Bestellung freigeben" });
+        expect(button).toBeDisabled();
+        fireEvent.change(quantity, { target: { value: "3" } });
+        fireEvent.click(button);
+        await row.findByRole("status");
+        expect(axios.post).toHaveBeenCalledWith("/api/materials/low/release", { quantity: 3 });
+        expect(row.getByText("8")).toBeInTheDocument();
     });
 });
