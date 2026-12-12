@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import ArticleCatalogView from "../../src/features/purchasing/articleCatalog.jsx";
+import ArticleCatalogView, { StorageArticleCatalogView } from "../../src/features/purchasing/articleCatalog.jsx";
 
 const suppliers = [{ id: "supplier-1", name: "Häfele" }];
 const entries = [
@@ -45,3 +45,17 @@ describe("schlanker Artikelkatalog", () => {
     });
 });
 
+
+it("zeigt Lagerartikel mit Lieferantenartikelnummer und Nettopreis je Lagereinheit", () => {
+    const storageEntries = [
+        { id: "plate", sku: "PL-123", name: "Dekor weiß", kind: "plate", supplierId: "supplier-1", netPrice: 21.5, unit: "m²" },
+        { id: "edge", sku: "KA-123", name: "Dekor weiß", kind: "edge", supplierId: "supplier-1", netPrice: 0, unit: "m" }
+    ];
+    const { rerender } = render(<StorageArticleCatalogView entries={storageEntries} suppliers={suppliers} search="" />);
+    expect(screen.getByText("PL-123")).toBeInTheDocument();
+    expect(screen.getByText(/21,50.*€ \/ m²/)).toBeInTheDocument();
+    expect(screen.getByText(/0,00.*€ \/ m$/)).toBeInTheDocument();
+    rerender(<StorageArticleCatalogView entries={storageEntries} suppliers={suppliers} search="KA-123" />);
+    expect(screen.queryByText("PL-123")).not.toBeInTheDocument();
+    expect(screen.getByText("KA-123")).toBeInTheDocument();
+});

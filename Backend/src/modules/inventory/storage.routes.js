@@ -1,5 +1,4 @@
 import express from "express";
-import prisma from "../../infrastructure/database/prisma.js";
 
 import { getMaterials, createMaterial, updateMaterial, updateMaterialQuantity } from "./storage.controller.js";
 import { authenticate, authorizeRoles, requireFeature } from "../../middleware/auth.middleware.js";

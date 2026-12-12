@@ -16,6 +16,7 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
         category: material?.category ?? "",
         thickness: material?.thickness ?? "",
         pricePerSquareMeter: material?.pricePerSquareMeter ?? "",
+        plateArticleNumber: material?.plateArticleNumber ?? "",
         edgeArticleNumber: material?.edgeArticleNumber ?? "",
         edgePricePerMeter: material?.edgePricePerMeter ?? "",
         edgePurchaseLength: material?.edgePurchaseLength ?? 75,
@@ -114,14 +115,14 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
                                 : null,
 
                         pricePerSquareMeter:
-                            formData.pricePerSquareMeter
-                                ? Number(
-                                    formData.pricePerSquareMeter
-                                )
+                            formData.pricePerSquareMeter !== ""
+                                ? Number(formData.pricePerSquareMeter)
                                 : null,
 
+                        plateArticleNumber: formData.plateArticleNumber.trim() || null,
+
                         edgeArticleNumber:
-                            formData.edgeArticleNumber || null,
+                            formData.edgeArticleNumber.trim() || null,
 
                         edgePricePerMeter:
                             formData.edgePricePerMeter !== ""
@@ -661,7 +662,22 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
                             </div>
                         </div>
 
-                        <div className="md:col-span-2">
+                        <div>
+                            <label htmlFor="plate-article-number" className="mb-2 block text-sm font-medium text-gray-300">
+                                Lieferantenartikelnummer Platte
+                            </label>
+                            <input
+                                id="plate-article-number"
+                                type="text"
+                                name="plateArticleNumber"
+                                maxLength={120}
+                                value={formData.plateArticleNumber}
+                                onChange={handleChange}
+                                className="w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-white outline-none focus:border-blue-500"
+                            />
+                        </div>
+
+                        <div>
                             <label className="mb-2 block text-sm font-medium text-gray-300">
                                 Lieferant Platte
                             </label>
@@ -695,6 +711,7 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
                             <input
                                 type="text"
                                 name="edgeArticleNumber"
+                                maxLength={120}
                                 value={formData.edgeArticleNumber}
                                 onChange={handleChange}
                                 placeholder="z. B. K-W980"

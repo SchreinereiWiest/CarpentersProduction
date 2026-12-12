@@ -1,4 +1,5 @@
 import prisma from "../../infrastructure/database/prisma.js";
+import { fillMaterialShopPrices } from "../purchasing/article-catalog.service.js";
 
 export async function getMaterials(req, res) {
 
@@ -36,103 +37,62 @@ export async function getMaterials(req, res) {
 }
 
 
-export async function createMaterial(req, res) {
+const materialData = body => {
+    const {
+        materialNumber, name, width, height, minimumStorage, maser, manufacturer, category,
+        thickness, pricePerSquareMeter, plateArticleNumber, edgeArticleNumber, edgePricePerMeter,
+        edgePurchaseLength, supplierId, edgeSupplierId
+    } = body;
+    return {
+        materialNumber, name, width, height, minimumStorage, maser, manufacturer, category,
+        thickness, pricePerSquareMeter, edgePricePerMeter, edgePurchaseLength, supplierId, edgeSupplierId,
+        plateArticleNumber: plateArticleNumber === undefined ? undefined : plateArticleNumber?.trim() || null,
+        edgeArticleNumber: edgeArticleNumber === undefined ? undefined : edgeArticleNumber?.trim() || null
+    };
+};
 
-    try {
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-        const {
-
-            materialNumber,
-            name,
-            width,
-            height,
-            minimumStorage,
-            maser,
-            manufacturer,
-            category,
-            thickness,
-            pricePerSquareMeter,
-            edgeArticleNumber,
-            edgePricePerMeter,
-            edgePurchaseLength,
-            supplierId,
-            edgeSupplierId
-
-        } = req.body;
-
-
-        const material =
-            await prisma.material.create({
-
-                data: {
-
-                    materialNumber,
-                    name,
-                    width,
-                    height,
-                    minimumStorage,
-                    maser,
-                    manufacturer,
-                    category,
-                    thickness,
-                    pricePerSquareMeter,
-                    edgeArticleNumber,
-                    edgePricePerMeter,
-                    edgePurchaseLength,
-                    supplierId,
-                    edgeSupplierId
-
-                }
-
-            });
-
-
-        res.status(201).json({
-            material
-        });
-
-
-    } catch (error) {
-
-        console.error(
-            "Fehler beim Erstellen des Materials:",
-            error
-        );
-
-
-        res.status(500).json({
-            error: "Internal server error"
-        });
-
+const saveMaterial = async (req, res) => {
+    const { id } = req.params;
+    const { plateArticleNumber, edgeArticleNumber, supplierId, edgeSupplierId } = req.body;
+    if ([plateArticleNumber, edgeArticleNumber].some(value =>
+        value != null && (typeof value !== "string" || value.trim().length > 120)
+    )) {
+        return res.status(400).json({ error: "Artikelnummer darf höchstens 120 Zeichen enthalten." });
     }
-
-}
-
-export async function updateMaterial(req, res) {
-    try {
-        const { id } = req.params;
-        const {
-            materialNumber, name, width, height, minimumStorage, maser,
-            manufacturer, category, thickness, pricePerSquareMeter,
-            edgeArticleNumber, edgePricePerMeter, edgePurchaseLength, supplierId, edgeSupplierId
-        } = req.body;
-
-        const material = await prisma.material.update({
-            where: { id },
-            data: {
-                materialNumber, name, width, height, minimumStorage, maser,
-                manufacturer, category, thickness, pricePerSquareMeter,
-                edgeArticleNumber, edgePricePerMeter, edgePurchaseLength, supplierId, edgeSupplierId
-            }
-        });
-
-        res.status(200).json({ material });
-    } catch (error) {
-        console.error("Fehler beim Aktualisieren des Materials:", error);
-        res.status(500).json({ error: "Internal server error" });
+    const supplierIds = [...new Set([supplierId, edgeSupplierId].filter(value => value != null))];
+    if (supplierIds.some(value => typeof value !== "string" || !UUID_PATTERN.test(value))) {
+        return res.status(400).json({ error: "Ungültiger Lieferant." });
     }
-}
+    try {
+        const material = await prisma.$transaction(async transaction => {
+            const suppliers = supplierIds.length
+                ? await transaction.supplier.findMany({ where: { id: { in: supplierIds } } })
+                : [];
+            if (suppliers.length !== supplierIds.length) return null;
 
+            const hasShop = req.license?.features.includes("shop");
+            const previous = hasShop && id
+                ? await transaction.material.findFirst({ where: { id } })
+                : null;
+            const data = materialData(req.body);
+            const saved = id
+                ? await transaction.material.update({ where: { id }, data })
+                : await transaction.material.create({ data });
+
+            return hasShop ? fillMaterialShopPrices(transaction, saved, previous) : saved;
+        });
+        if (!material) return res.status(400).json({ error: "Lieferant wurde nicht gefunden." });
+        return res.status(id ? 200 : 201).json({ material });
+    } catch (error) {
+        console.error("Fehler beim Speichern des Materials:", error);
+        return res.status(500).json({ error: "Internal server error" });
+    }
+};
+
+export const createMaterial = saveMaterial;
+export const updateMaterial = saveMaterial;
 
 export const updateMaterialQuantity = async (req, res) => {
 

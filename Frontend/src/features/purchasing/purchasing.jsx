@@ -49,7 +49,7 @@ import {
     PurchaseListModal,
     PurchaseListsView
 } from "./purchasingExtensions.jsx";
-import ArticleCatalogView from "./articleCatalog.jsx";
+import ArticleCatalogView, { StorageArticleCatalogView } from "./articleCatalog.jsx";
 import ShopFetchSelectionModal from "./shopFetchSelectionModal.jsx";
 import { formatShopFetchFailures } from "./shopFetchReport.js";
 import {
@@ -336,6 +336,7 @@ export default function Purchasing() {
     const [articles, setArticles] = useState([]);
     const [articleGroups, setArticleGroups] = useState([]);
     const [articleCatalogEntries, setArticleCatalogEntries] = useState([]);
+    const [storageEntries, setStorageEntries] = useState([]);
     const [suppliers, setSuppliers] = useState([]);
     const [purchaseLists, setPurchaseLists] = useState([]);
     const [archiveEntries, setArchiveEntries] = useState([]);
@@ -428,6 +429,7 @@ export default function Purchasing() {
                 setArticles(normalizedCatalog.articles);
                 setArticleGroups(normalizedCatalog.groups);
                 setArticleCatalogEntries(Array.isArray(articleCatalogResponse?.entries) ? articleCatalogResponse.entries : []);
+                setStorageEntries(articleCatalogResponse?.storageEntries ?? []);
                 setSuppliers(normalizedSettings.suppliers);
                 setPurchaseLists(loadedLists);
                 setArchiveEntries(loadedArchive);
@@ -463,6 +465,7 @@ export default function Purchasing() {
             setArticles(normalizedCatalog.articles);
             setArticleGroups(normalizedCatalog.groups);
             setArticleCatalogEntries(Array.isArray(articleCatalogResponse?.entries) ? articleCatalogResponse.entries : []);
+            setStorageEntries(articleCatalogResponse?.storageEntries ?? []);
             setMessage(`${report.updated} Artikel aktualisiert, ${report.created} neu im internen Shop und Katalog angelegt.`);
             setError(report.failed > 0 ? formatShopFetchFailures(report, suppliers) : "");
         } catch (importError) {
@@ -555,6 +558,7 @@ export default function Purchasing() {
             await saveProcurementCatalog(createCatalogPayload(articles, articleGroups));
             const refreshedArticleCatalog = await loadArticleCatalog();
             setArticleCatalogEntries(Array.isArray(refreshedArticleCatalog?.entries) ? refreshedArticleCatalog.entries : []);
+            setStorageEntries(refreshedArticleCatalog?.storageEntries ?? []);
             setMessage("Shop-Katalog wurde gespeichert.");
         } catch (saveError) {
             console.error("Katalog konnte nicht gespeichert werden", saveError);
@@ -599,8 +603,9 @@ export default function Purchasing() {
             const saved = await saveArticleCatalog(articleCatalogEntries);
             const nextEntries = Array.isArray(saved?.entries) ? saved.entries : [];
             setArticleCatalogEntries(nextEntries);
+            setStorageEntries(saved?.storageEntries ?? []);
             if (!quiet) setMessage("Katalog wurde gespeichert.");
-            return nextEntries;
+            return [...nextEntries, ...(saved?.storageEntries ?? [])];
         } catch (saveError) {
             console.error("Artikelkatalog konnte nicht gespeichert werden", saveError);
             setError("Der Katalog konnte nicht gespeichert werden.");
@@ -658,6 +663,7 @@ export default function Purchasing() {
             setArticles(normalizedCatalog.articles);
             setArticleGroups(normalizedCatalog.groups);
             setArticleCatalogEntries(Array.isArray(articleCatalogResponse?.entries) ? articleCatalogResponse.entries : []);
+            setStorageEntries(articleCatalogResponse?.storageEntries ?? []);
             setMessage(`${report.updated} Artikel aktualisiert, ${report.created} neu im internen Shop angelegt.`);
             const fetchFailure = report.failed > 0 ? formatShopFetchFailures(report, suppliers) : "";
             setError([fetchFailure, browserError && `Firefox-Erweiterung: ${browserError}`].filter(Boolean).join(" · "));
@@ -963,6 +969,9 @@ export default function Purchasing() {
                         <div className="flex min-w-0 flex-1 overflow-x-auto [&>button]:shrink-0 [&>button]:whitespace-nowrap">
                             <button data-tour="shop-tab-released" type="button" onClick={() => setActiveTab("released")} className={`border-b-2 px-5 py-3 font-medium ${activeTab === "released" ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>Freigegebene Artikel</button>
                             <button data-tour="shop-tab-shop" type="button" onClick={() => setActiveTab("shop")} className={`border-b-2 px-5 py-3 font-medium ${activeTab === "shop" ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>Interner Shop</button>
+                            {user?.features?.includes("work-preparation") && (
+                                <button type="button" onClick={() => setActiveTab("storage")} className={`border-b-2 px-5 py-3 font-medium ${activeTab === "storage" ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>Lagerartikel</button>
+                            )}
                             <button data-tour="shop-tab-catalog" type="button" onClick={() => setActiveTab("catalog")} className={`border-b-2 px-5 py-3 font-medium ${activeTab === "catalog" ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>Katalog</button>
                             <button data-tour="shop-tab-purchased" type="button" onClick={() => setActiveTab("purchased")} className={`border-b-2 px-5 py-3 font-medium ${activeTab === "purchased" ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>Gekaufte Artikel</button>
                             <button data-tour="shop-tab-lists" type="button" onClick={() => setActiveTab("lists")} className={`border-b-2 px-5 py-3 font-medium ${activeTab === "lists" ? "border-blue-500 text-white" : "border-transparent text-gray-400 hover:text-white"}`}>Listen</button>
@@ -1017,6 +1026,16 @@ export default function Purchasing() {
                                     </div>
                                 </div>
                                 <ReleasedPurchases groups={releasedGroups} suppliers={suppliers} view={releasedView} loading={loading} selectedKeys={selectedReleaseKeys} processing={Boolean(processingAction)} onToggle={toggleReleasedSelection} />
+                            </>
+                        ) : activeTab === "storage" ? (
+                            <>
+                                <label className="mb-6 block rounded-xl border border-gray-700 bg-gray-800 p-4">
+                                    <span className="mb-1.5 block text-xs uppercase tracking-wide text-gray-500">Lagerartikel suchen</span>
+                                    <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Artikelnummer, Material oder Lieferant" className="w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 outline-none focus:border-blue-500" />
+                                </label>
+                                {loading
+                                    ? <div className="rounded-xl border border-gray-700 bg-gray-800 p-10 text-center text-gray-400">Lagerartikel werden geladen …</div>
+                                    : <StorageArticleCatalogView entries={storageEntries} suppliers={suppliers} search={search} />}
                             </>
                         ) : activeTab === "catalog" ? (
                             <>
@@ -1080,6 +1099,12 @@ export default function Purchasing() {
                                     </label>
                                     {canEdit && <button type="button" onClick={() => { setEditingArchiveEntry(null); setShowArchiveModal(true); }} disabled={articles.length === 0 || suppliers.length === 0} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40">+ Lieferantenvariante</button>}
                                 </div>
+                                {storageEntries.length > 0 && (
+                                    <section className="mb-6">
+                                        <h2 className="mb-3 text-lg font-semibold">Lagerartikel</h2>
+                                        <StorageArticleCatalogView entries={storageEntries} suppliers={suppliers} search={search} />
+                                    </section>
+                                )}
                                 {loading ? (
                                     <div className="rounded-xl border border-gray-700 bg-gray-800 p-10 text-center text-gray-400">Archiv wird geladen …</div>
                                 ) : (
@@ -1204,7 +1229,7 @@ export default function Purchasing() {
 
             {showShopFetchModal && (
                 <ShopFetchSelectionModal
-                    entries={articleCatalogEntries}
+                    entries={[...articleCatalogEntries, ...storageEntries]}
                     suppliers={suppliers}
                     articles={articles}
                     groups={articleGroups}

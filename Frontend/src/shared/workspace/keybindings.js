@@ -1,6 +1,30 @@
+export const EDITOR_ACTIONS = ["save", "undo", "redo"];
+export const EDITOR_KEYBINDINGS = { save: "Ctrl+S", undo: "Ctrl+Z", redo: "Ctrl+Y" };
+const LEGACY_ACTIONS = ["sidebar", "projectBar", "apply"];
+
+export function bindingsForAction(action, keybindings) {
+    const configured = keybindings?.[action] ?? EDITOR_KEYBINDINGS[action];
+    const bindings = configured ? [configured] : [];
+    if (action === "redo") bindings.push("Ctrl+Shift+Z");
+    if (EDITOR_ACTIONS.includes(action)) {
+        bindings.push(...bindings.filter(binding => binding.startsWith("Ctrl+"))
+            .map(binding => binding.replace("Ctrl+", "") + "+Meta"));
+    }
+    return bindings;
+}
+
+export function getKeybindingAction(event, keybindings) {
+    const actions = [...LEGACY_ACTIONS, ...EDITOR_ACTIONS];
+    // Explicit, previously configured bindings retain priority over defaults and aliases.
+    return actions.find(action => matchesKeybinding(event, keybindings?.[action]))
+        ?? EDITOR_ACTIONS.find(action => bindingsForAction(action, keybindings)
+            .some(binding => matchesKeybinding(event, binding)));
+}
+
 const MODIFIER_ORDER = ["Ctrl", "Alt", "Shift", "Meta"];
 
 function normalizedKeyName(key) {
+    if (!key) return "";
     if (key === " ") return "Space";
     if (key === "Control") return "Ctrl";
     if (key === "Esc") return "Escape";
@@ -10,7 +34,7 @@ function normalizedKeyName(key) {
 
 export function eventToKeybinding(event) {
     const key = normalizedKeyName(event.key);
-    if (MODIFIER_ORDER.includes(key)) return "";
+    if (!key || MODIFIER_ORDER.includes(key)) return "";
 
     const parts = [];
     if (event.ctrlKey) parts.push("Ctrl");
@@ -22,7 +46,7 @@ export function eventToKeybinding(event) {
 }
 
 export function matchesKeybinding(event, binding) {
-    return eventToKeybinding(event).toLowerCase() === String(binding || "").toLowerCase();
+    return Boolean(binding) && eventToKeybinding(event).toLowerCase() === String(binding).toLowerCase();
 }
 
 export function focusNavigation(target) {
@@ -51,6 +75,8 @@ export function triggerApplyAction() {
 }
 
 export function isEditableTarget(target) {
-    return target instanceof Element
-        && Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
+    if (target?.nodeType !== 1) return false;
+    const editable = target.closest("[contenteditable]");
+    return Boolean(target.closest("input, textarea, select")
+        || (editable && editable.getAttribute("contenteditable").toLowerCase() !== "false"));
 }

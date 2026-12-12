@@ -62,7 +62,8 @@ export function groupInventoryMaterials(materials, query, settings) {
         if (hiddenCategories.has(category) || hiddenThicknesses.has(getMaterialThickness(material))) continue;
         if (!settings.showZeroStock && getStock(material) === 0) continue;
         if (normalizedQuery && ![
-            material.name, material.materialNumber, material.manufacturer, material.category, material.thickness
+            material.name, material.materialNumber, material.plateArticleNumber, material.edgeArticleNumber,
+            material.manufacturer, material.category, material.thickness
         ].some(value => normalizeText(value).includes(normalizedQuery))) continue;
 
         const group = groups.get(category) ?? { key: category, label: categoryLabel(material), materials: [] };

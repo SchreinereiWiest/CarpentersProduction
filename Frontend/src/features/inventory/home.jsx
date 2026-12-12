@@ -429,8 +429,8 @@ return (
 
                             <td data-label="Preis / m²" className="px-6 py-4">
 
-                                {material.pricePerSquareMeter
-                                ? `${material.pricePerSquareMeter} $`
+                                {material.pricePerSquareMeter != null
+                                ? `${material.pricePerSquareMeter} €`
                                 : "-"
                                 }
 

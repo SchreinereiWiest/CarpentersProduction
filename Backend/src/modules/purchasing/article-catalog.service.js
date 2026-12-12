@@ -1,5 +1,8 @@
 import { runShopDataFetch } from "../../../../Engine/src/procurement/shop-data-fetch.js";
 import prisma from "../../infrastructure/database/prisma.js";
+import {
+    changedMaterialShopEntries, persistStoragePrice, readStorageShopEntries, storagePriceUpdate
+} from "../inventory/storage-shop.js";
 import { isWuerthSupplier } from "./datanorm/datanorm-sku.js";
 import { shopFetchPlugins } from "./shop-fetch/plugins/index.js";
 
@@ -71,13 +74,20 @@ const readEntries = transaction => transaction.shopCatalogEntry.findMany({
     orderBy: [{ name: "asc" }, { sku: "asc" }]
 });
 
-export const readArticleCatalog = async () => prisma.$transaction(async transaction => {
+const catalogResponse = async (transaction, includeStorage) => {
+    const [entries, storageEntries] = await Promise.all([
+        readEntries(transaction),
+        includeStorage ? readStorageShopEntries(transaction) : []
+    ]);
+    return { version: 1, entries: entries.map(serializeEntry), storageEntries };
+};
+
+export const readArticleCatalog = async (includeStorage = false) => prisma.$transaction(async transaction => {
     await syncInternalShopArticles(transaction);
-    const entries = await readEntries(transaction);
-    return { version: 1, entries: entries.map(serializeEntry) };
+    return catalogResponse(transaction, includeStorage);
 });
 
-export const saveArticleCatalogEntries = async entries => prisma.$transaction(async transaction => {
+export const saveArticleCatalogEntries = async (entries, includeStorage = false) => prisma.$transaction(async transaction => {
     await syncInternalShopArticles(transaction);
     const existing = await transaction.shopCatalogEntry.findMany();
     const existingById = new Map(existing.map(entry => [entry.id, entry]));
@@ -105,8 +115,7 @@ export const saveArticleCatalogEntries = async entries => prisma.$transaction(as
             ...(retainedIds.length > 0 ? { id: { notIn: retainedIds } } : {})
         }
     });
-    const saved = await readEntries(transaction);
-    return { version: 1, entries: saved.map(serializeEntry) };
+    return catalogResponse(transaction, includeStorage);
 });
 
 const validHttpUrl = value => {
@@ -148,7 +157,7 @@ const findShopArticle = async (transaction, entry) => {
     });
 };
 
-const persistFetchResults = async (results, requiredProcurementType = null) => {
+const persistFetchResults = async (results, storageEntries, requiredProcurementType = null) => {
     const completed = [];
     for (const result of results) {
         if (!result.ok) {
@@ -157,6 +166,16 @@ const persistFetchResults = async (results, requiredProcurementType = null) => {
         }
         try {
             const persisted = await prisma.$transaction(async transaction => {
+                const storageEntry = storageEntries.get(result.entryId);
+                if (storageEntry) {
+                    if (requiredProcurementType) {
+                        const supplier = await transaction.supplier.findFirst({
+                            where: { id: storageEntry.supplierId, procurementType: requiredProcurementType }
+                        });
+                        if (!supplier) throw new Error("Lagerartikel gehört nicht zum erwarteten Händler-Plugin");
+                    }
+                    return persistStoragePrice(transaction, storageEntry, result.data);
+                }
                 const entry = await transaction.shopCatalogEntry.findFirst({
                     where: { id: result.entryId },
                     include: { supplier: true }
@@ -193,13 +212,19 @@ const summarizeResults = (completed, groups = []) => ({
     results: completed
 });
 
-export const persistBrowserArticleCatalogResults = async results => {
-    const entries = await prisma.shopCatalogEntry.findMany({
-        where: { id: { in: results.map(result => result.entryId) } },
-        include: { supplier: true }
-    });
+export const persistBrowserArticleCatalogResults = async (results, includeStorage = false) => {
+    const [entries, storageEntries] = await Promise.all([
+        prisma.shopCatalogEntry.findMany({
+            where: { id: { in: results.map(result => result.entryId) } },
+            include: { supplier: true }
+        }),
+        includeStorage ? readStorageShopEntries(prisma) : []
+    ]);
+    const storageById = new Map(storageEntries.map(entry => [entry.id, entry]));
     const byId = new Map(entries.map(entry => [entry.id, entry]));
-    const supplierIds = [...new Set(results.map(result => result.supplierId).filter(Boolean))];
+    const supplierIds = [...new Set(results
+        .map(result => storageById.get(result.entryId)?.supplierId || result.supplierId)
+        .filter(Boolean))];
     const suppliers = supplierIds.length > 0
         ? await prisma.supplier.findMany({ where: { id: { in: supplierIds } } })
         : [];
@@ -207,6 +232,16 @@ export const persistBrowserArticleCatalogResults = async results => {
     const verified = [];
 
     for (const result of results) {
+        const storageEntry = storageById.get(result.entryId);
+        if (storageEntry) {
+            const supplier = suppliersById.get(storageEntry.supplierId);
+            if (supplier?.procurementType !== "av-firefox-extension") {
+                verified.push({ ...result, ok: false, error: "Lagerartikel gehört nicht zur AV Firefox-Erweiterung" });
+            } else {
+                verified.push({ ...result, supplierId: storageEntry.supplierId, sku: storageEntry.sku });
+            }
+            continue;
+        }
         let entry = byId.get(result.entryId);
         if (!entry && result.newEntry) {
             const supplier = suppliersById.get(result.supplierId);
@@ -237,18 +272,19 @@ export const persistBrowserArticleCatalogResults = async results => {
         }
         verified.push({ ...result, entryId: entry.id, supplierId: entry.supplierId, sku: entry.sku });
     }
-    return summarizeResults(await persistFetchResults(verified, "av-firefox-extension"));
+    return summarizeResults(await persistFetchResults(verified, storageById, "av-firefox-extension"));
 };
 
-export const fetchArticleCatalogData = async ({ supplierIds = null, entryIds = null } = {}) => {
-    const { entries, suppliers } = await prisma.$transaction(async transaction => {
+export const fetchArticleCatalogData = async ({ supplierIds = null, entryIds = null, includeStorage = false } = {}) => {
+    const { entries, suppliers, storageEntries } = await prisma.$transaction(async transaction => {
         await syncInternalShopArticles(transaction);
-        const [catalogEntries, configuredSuppliers] = await Promise.all([
-            readEntries(transaction),
+        const [{ entries, storageEntries }, configuredSuppliers] = await Promise.all([
+            catalogResponse(transaction, includeStorage),
             transaction.supplier.findMany({ orderBy: { name: "asc" } })
         ]);
         return {
-            entries: catalogEntries.map(serializeEntry),
+            entries: [...entries, ...storageEntries],
+            storageEntries,
             suppliers: configuredSuppliers.map(serializeSupplier)
         };
     });
@@ -262,9 +298,19 @@ export const fetchArticleCatalogData = async ({ supplierIds = null, entryIds = n
         suppliers.filter(supplier => supplier.procurementType === "av-firefox-extension").map(supplier => supplier.id)
     );
     const serverEntries = selectedEntries.filter(entry => !browserSupplierIds.has(entry.supplierId));
+    const execution = await fetchServerArticles(prisma, serverEntries, suppliers);
+    const storageById = new Map(storageEntries.map(entry => [entry.id, entry]));
+    const completed = await persistFetchResults(execution.results, storageById);
+    return {
+        ...summarizeResults(completed, execution.groups),
+        browserExtensionEntries: selectedEntries.filter(entry => browserSupplierIds.has(entry.supplierId)).length
+    };
+};
+
+const fetchServerArticles = async (database, entries, suppliers) => {
     const datanormSuppliers = suppliers.filter(supplier => supplier.procurementType === "datanorm");
     const datanormArticleConditions = datanormSuppliers.flatMap(supplier => {
-        const normalizedSkus = [...new Set(serverEntries
+        const normalizedSkus = [...new Set(entries
             .filter(entry => entry.supplierId === supplier.id)
             .map(entry => normalizeSku(entry.sku))
             .filter(Boolean))];
@@ -281,16 +327,39 @@ export const fetchArticleCatalogData = async ({ supplierIds = null, entryIds = n
     });
     const datanormArticles = datanormArticleConditions.length === 0
         ? []
-        : await prisma.supplierCatalogArticle.findMany({ where: { OR: datanormArticleConditions } });
+        : await database.supplierCatalogArticle.findMany({ where: { OR: datanormArticleConditions } });
     const suppliersWithCatalog = suppliers.map(supplier => ({
         ...supplier,
         datanormArticles: datanormArticles.filter(article => article.supplierId === supplier.id)
     }));
-    const execution = await runShopDataFetch({ entries: serverEntries, suppliers: suppliersWithCatalog, plugins: shopFetchPlugins });
-    const completed = await persistFetchResults(execution.results);
-    return {
-        ...summarizeResults(completed, execution.groups),
-        browserExtensionEntries: selectedEntries.filter(entry => browserSupplierIds.has(entry.supplierId)).length
-    };
+    return runShopDataFetch({ entries, suppliers: suppliersWithCatalog, plugins: shopFetchPlugins });
 };
 
+export const fillMaterialShopPrices = async (transaction, material, previous) => {
+    const changedEntries = changedMaterialShopEntries(material, previous);
+    if (changedEntries.length === 0) return material;
+    const suppliers = await transaction.supplier.findMany({
+        where: {
+            id: { in: changedEntries.map(entry => entry.supplierId) },
+            procurementType: { in: Object.keys(shopFetchPlugins) }
+        }
+    });
+    const supplierIds = new Set(suppliers.map(supplier => supplier.id));
+    const entries = changedEntries.filter(entry => supplierIds.has(entry.supplierId));
+    if (entries.length === 0) return material;
+
+    const { results } = await fetchServerArticles(transaction, entries, suppliers.map(serializeSupplier));
+    const entriesById = new Map(entries.map(entry => [entry.id, entry]));
+    const prices = {};
+    for (const result of results) {
+        if (!result.ok) continue;
+        try {
+            const entry = entriesById.get(result.entryId);
+            Object.assign(prices, storagePriceUpdate(material, entry.kind, result.data));
+        } catch {
+            // The saved manual price stays available when the supplier has no usable price.
+        }
+    }
+    if (Object.keys(prices).length === 0) return material;
+    return transaction.material.update({ where: { id: material.id }, data: prices });
+};

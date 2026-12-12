@@ -19,3 +19,9 @@ Das CRM stützt sich auf die Prisma-Modelle `Customer`, `CustomerAddress`, `Proj
 ## Listen
 
 Projektbezogene Listendaten werden als `list.json` gespeichert. Wie bei Nesting und Cabinet liefert der GET-Endpunkt eine signierte URL statt den JSON-Inhalt direkt auszuliefern.
+
+## Lager und Shop
+
+Für Platten und Kanten lassen sich im Lager jeweils Lieferant und Lieferantenartikelnummer hinterlegen. Die interne Materialnummer bleibt für die Arbeitsvorbereitung erhalten. Verknüpfte Artikel erscheinen im Shop unter **Lagerartikel**, im **Archiv** und in der Auswahl für **Shop-Daten fetchen**.
+
+Beim Anlegen oder Ändern einer Verknüpfung übernimmt das Lager verfügbare Nettopreise aus dem DATANORM-Import. Für Lieferanten mit Firefox-Erweiterung läuft der Abruf über **Shop-Daten fetchen**. Bei einem erneuten Abruf werden die Lagerpreise aktualisiert. Stückpreise für Platten werden über Breite und Höhe in €/m² umgerechnet. Stück- und Rollenpreise für Kanten werden über die hinterlegte Einkaufsmenge in €/m umgerechnet. Fehlt ein Nettopreis oder ist die Einheit unbekannt, bleibt der gespeicherte Lagerpreis erhalten.

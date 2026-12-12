@@ -24,9 +24,11 @@ const validateEntries = value => {
     return entries;
 };
 
-export const getArticleCatalog = async (_req, res) => {
+const canAccessStorage = req => req.license?.features.includes("work-preparation") === true;
+
+export const getArticleCatalog = async (req, res) => {
     try {
-        res.json(await readArticleCatalog());
+        res.json(await readArticleCatalog(canAccessStorage(req)));
     } catch (error) {
         console.error("Artikelkatalog konnte nicht geladen werden:", error);
         res.status(500).json({ error: "Article catalog could not be loaded" });
@@ -37,7 +39,7 @@ export const saveArticleCatalog = async (req, res) => {
     const entries = validateEntries(req.body?.entries);
     if (!entries) return res.status(400).json({ error: "Invalid article catalog entries" });
     try {
-        res.json(await saveArticleCatalogEntries(entries));
+        res.json(await saveArticleCatalogEntries(entries, canAccessStorage(req)));
     } catch (error) {
         console.error("Artikelkatalog konnte nicht gespeichert werden:", error);
         res.status(400).json({ error: "Article catalog could not be saved" });
@@ -55,7 +57,7 @@ export const fetchArticleCatalog = async (req, res) => {
     const entryIds = validateIdSelection(req.body?.entryIds);
     if (supplierIds === false || entryIds === false) return res.status(400).json({ error: "Invalid shop fetch selection" });
     try {
-        res.json(await fetchArticleCatalogData({ supplierIds, entryIds }));
+        res.json(await fetchArticleCatalogData({ supplierIds, entryIds, includeStorage: canAccessStorage(req) }));
     } catch (error) {
         console.error("Shop-Daten konnten nicht geladen werden:", error);
         res.status(502).json({ error: "Supplier shop data could not be fetched" });
@@ -95,7 +97,7 @@ export const saveBrowserArticleCatalogResults = async (req, res) => {
     const results = validateBrowserResults(req.body?.results);
     if (!results) return res.status(400).json({ error: "Invalid browser extension results" });
     try {
-        res.json(await persistBrowserArticleCatalogResults(results));
+        res.json(await persistBrowserArticleCatalogResults(results, canAccessStorage(req)));
     } catch (error) {
         console.error("Browser-Ergebnisse konnten nicht gespeichert werden:", error);
         res.status(400).json({ error: "Browser extension results could not be saved" });

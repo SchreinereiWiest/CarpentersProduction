@@ -27,7 +27,9 @@ export default function ShopFetchSelectionModal({ entries, suppliers, articles, 
     const entriesByGroup = useMemo(() => {
         const result = new Map();
         for (const entry of eligibleEntries) {
-            const groupId = articlesById.get(entry.shopArticleId)?.groupId || "__ungrouped__";
+            const groupId = entry.origin === "storage"
+                ? "__storage__"
+                : articlesById.get(entry.shopArticleId)?.groupId || "__ungrouped__";
             if (!result.has(groupId)) result.set(groupId, []);
             result.get(groupId).push(entry);
         }
@@ -112,7 +114,8 @@ export default function ShopFetchSelectionModal({ entries, suppliers, articles, 
                                     const selectable = groupEntries.filter(entry => supplierIds.has(entry.supplierId));
                                     if (selectable.length === 0) return null;
                                     const selected = selectable.every(entry => entryIds.has(entry.id));
-                                    const label = groupId === "__ungrouped__" ? "Ohne Gruppe" : groupsById.get(groupId)?.name || "Unbekannte Gruppe";
+                                    const label = { "__storage__": "Lagerartikel", "__ungrouped__": "Ohne Gruppe" }[groupId]
+                                        || groupsById.get(groupId)?.name || "Unbekannte Gruppe";
                                     return <button key={groupId} type="button" onClick={() => toggleGroup(groupEntries)} className={`rounded-full border px-3 py-1.5 text-xs ${selected ? "border-blue-500 bg-blue-950 text-blue-200" : "border-gray-600 text-gray-400 hover:bg-gray-800"}`}>{label} · {selectable.length}</button>;
                                 })}
                             </div>
@@ -122,12 +125,15 @@ export default function ShopFetchSelectionModal({ entries, suppliers, articles, 
                             {visibleEntries.map(entry => {
                                 const supplier = fetchSuppliers.find(item => item.id === entry.supplierId);
                                 const group = groupsById.get(articlesById.get(entry.shopArticleId)?.groupId);
+                                const groupLabel = entry.origin === "storage"
+                                    ? (entry.kind === "plate" ? "Lager · Platte" : "Lager · Kante")
+                                    : group?.name || "Ohne Gruppe";
                                 return (
                                     <label key={entry.id} className="flex cursor-pointer items-start gap-3 border-b border-gray-800 px-3 py-2.5 last:border-0 hover:bg-gray-800/70">
                                         <input type="checkbox" checked={entryIds.has(entry.id)} onChange={() => setEntryIds(current => toggleSetValue(current, entry.id))} className="mt-0.5 size-4 accent-blue-600" />
                                         <span className="min-w-0 flex-1">
                                             <strong className="block truncate text-sm">{entry.sku} · {entry.name}</strong>
-                                            <span className="block truncate text-xs text-gray-500">{supplier?.name || "Ohne Lieferant"}{group ? ` · ${group.name}` : " · Ohne Gruppe"}</span>
+                                            <span className="block truncate text-xs text-gray-500">{supplier?.name || "Ohne Lieferant"} · {groupLabel}</span>
                                         </span>
                                     </label>
                                 );

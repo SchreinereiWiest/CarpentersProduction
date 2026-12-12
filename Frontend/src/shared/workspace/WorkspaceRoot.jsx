@@ -146,14 +146,17 @@ export default function WorkspaceRoot({ children }) {
             }, window.location.origin);
             const handleNavigation = event => {
                 if (event.origin !== window.location.origin
+                    || event.source !== window.parent
                     || event.data?.type !== "carpenters-workspace-navigate"
                     || !event.data.path) return;
                 navigate(event.data.path);
             };
             window.addEventListener("pointerdown", activate, true);
+            window.addEventListener("focus", activate);
             window.addEventListener("message", handleNavigation);
             return () => {
                 window.removeEventListener("pointerdown", activate, true);
+                window.removeEventListener("focus", activate);
                 window.removeEventListener("message", handleNavigation);
             };
         }

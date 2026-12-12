@@ -15,6 +15,7 @@ model Material {
   thickness Float? @map("thickness")
 
   pricePerSquareMeter Decimal? @map("price_per_square_meter") @db.Decimal(10, 2)
+  plateArticleNumber  String?  @map("plate_article_number")
 
   edgeArticleNumber  String?  @map("edge_article_number")
   edgePricePerMeter  Decimal? @map("edge_price_per_meter") @db.Decimal(10, 2)

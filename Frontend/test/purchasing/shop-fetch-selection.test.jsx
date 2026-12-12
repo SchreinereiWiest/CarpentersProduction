@@ -42,4 +42,28 @@ describe("Shop-Fetch-Auswahl", () => {
             entryIds: ["entry-1", "entry-2"]
         });
     });
+
+    it("nimmt Lagerartikel in dieselbe Abrufauswahl auf", () => {
+        const onStart = vi.fn();
+        render(
+            <ShopFetchSelectionModal
+                entries={[entries[0], {
+                    id: "storage-edge", supplierId: "supplier-1", sku: "KA-123", name: "Dekor weiß", origin: "storage", kind: "edge"
+                }]}
+                suppliers={suppliers}
+                articles={[]}
+                groups={[]}
+                onClose={vi.fn()}
+                onStart={onStart}
+            />
+        );
+
+        expect(screen.getByRole("button", { name: "Lagerartikel · 1" })).toBeInTheDocument();
+        expect(screen.getByText("Häfele · Lager · Kante")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "2 Artikel fetchen" }));
+        expect(onStart).toHaveBeenCalledWith({
+            supplierIds: ["supplier-1", "supplier-2"],
+            entryIds: ["entry-1", "storage-edge"]
+        });
+    });
 });

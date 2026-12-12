@@ -98,3 +98,53 @@ export default function ArticleCatalogView({ entries, suppliers, search, canEdit
     );
 }
 
+
+const euro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+
+export function StorageArticleCatalogView({ entries, suppliers, search }) {
+    const supplierNames = new Map(suppliers.map(supplier => [supplier.id, supplier.name]));
+    const needle = search.trim().toLocaleLowerCase("de");
+    const rows = entries.map(entry => ({
+        ...entry,
+        type: entry.kind === "plate" ? "Platte" : "Kante",
+        supplierName: supplierNames.get(entry.supplierId) || "Ohne Lieferant"
+    })).filter(entry => [entry.sku, entry.name, entry.type, entry.supplierName]
+        .some(value => value.toLocaleLowerCase("de").includes(needle)));
+
+    if (!rows.length) {
+        return (
+            <p className="rounded-xl border border-dashed border-gray-700 bg-gray-800/60 p-8 text-center text-gray-400">
+                {entries.length
+                    ? "Keine passenden Lagerartikel gefunden."
+                    : "Lagerartikel erscheinen hier, sobald im Lager Lieferant und Artikelnummer hinterlegt sind."}
+            </p>
+        );
+    }
+
+    return (
+        <div className="overflow-x-auto rounded-xl border border-gray-700 bg-gray-800">
+            <table className="responsive-card-table w-full min-w-[640px] text-left text-sm">
+                <thead className="bg-gray-900/60 text-xs uppercase tracking-wide text-gray-400">
+                    <tr>
+                        {["Artikelnummer", "Material", "Art", "Lieferant", "Nettopreis"].map(label => (
+                            <th key={label} scope="col" className="px-4 py-3">{label}</th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-700">
+                    {rows.map(entry => (
+                        <tr key={entry.id}>
+                            <td data-label="Artikelnummer" className="px-4 py-3 font-mono">{entry.sku}</td>
+                            <td data-label="Material" className="px-4 py-3">{entry.name}</td>
+                            <td data-label="Art" className="px-4 py-3">{entry.type}</td>
+                            <td data-label="Lieferant" className="px-4 py-3">{entry.supplierName}</td>
+                            <td data-label="Nettopreis" className="px-4 py-3">
+                                {entry.netPrice == null ? "–" : `${euro.format(entry.netPrice)} / ${entry.unit}`}
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
