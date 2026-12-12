@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
@@ -58,4 +58,20 @@ describe('CustomersPage-Suche', () => {
       );
     });
   });
+  it("öffnet den Kontakt über eine andere Zelle der Zeile und erhält den Listenfilter", async () => {
+    function Contact() {
+      return <output>{useLocation().state.contactsList}</output>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/Kontakte?type=person"]}>
+        <Routes>
+          <Route path="/Kontakte" element={<CustomersPage />} />
+          <Route path="/Kontakte/info/customer-1" element={<Contact />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole("cell", { name: "Stuttgart" }));
+    expect(screen.getByText("/Kontakte?type=person")).toBeInTheDocument();
+  });
+
 });

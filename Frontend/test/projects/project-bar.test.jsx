@@ -30,6 +30,8 @@ describe("Projektnavigation", () => {
     expect(nav.getAllByRole("group").map(group => group.getAttribute("aria-label"))).toEqual([
       "Projekt", "Planung", "Fertigung", "Organisation"
     ]);
+    const production = within(nav.getByRole("group", { name: "Fertigung" }));
+    expect(production.getByRole("link", { name: "Prüfprotokoll" })).toHaveAttribute("href", "/Projects/Preflight/p1");
     for (const [label, path] of [["Schrankkonfigurator", "Cabinet"], ["Nesting", "Nesting"], ["Prüfprotokoll", "Preflight"], ["CNC", "Cnc"]]) {
       const link = nav.getByRole("link", { name: label });
       fireEvent.click(link);

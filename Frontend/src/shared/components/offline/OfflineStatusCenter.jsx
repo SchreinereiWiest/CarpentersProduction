@@ -135,6 +135,8 @@ export default function OfflineStatusCenter() {
                     : "Synchronisiert";
 
     const waitingForBrowserResponse = status.online && status.pendingRequests > 0;
+    const synchronized = label === "Synchronisiert" && !waitingForBrowserResponse;
+    const statusText = waitingForBrowserResponse ? "Browserantwort wird erwartet" : label;
 
     const handleStatusClick = () => {
         if (waitingForBrowserResponse) {
@@ -165,15 +167,19 @@ export default function OfflineStatusCenter() {
                     type="button"
                     onClick={handleStatusClick}
                     disabled={!waitingForBrowserResponse && (status.syncing || (!status.online && queue.conflicts === 0))}
-                    title={actionLabel}
+                    title={synchronized ? `${label} · ${actionLabel}` : actionLabel}
                     aria-label={actionLabel}
-                    className="pointer-events-auto hidden items-center gap-2 rounded-full border border-gray-700 bg-gray-900/95 px-3 py-2 text-xs text-gray-200 shadow-xl backdrop-blur transition-colors enabled:hover:border-blue-500 enabled:hover:bg-gray-800 disabled:cursor-default sm:flex"
+                    aria-description={statusText}
+                    className={`pointer-events-auto hidden items-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] sm:flex ${synchronized
+                        ? "size-8 justify-center"
+                        : "gap-2 border border-gray-700 bg-gray-900/95 px-3 py-2 text-xs text-gray-200 shadow-xl backdrop-blur transition-colors enabled:hover:border-blue-500 enabled:hover:bg-gray-800 disabled:cursor-default"
+                    }`}
                 >
                     {(status.pendingRequests > 0 || status.syncing) && (
                         <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-gray-500 border-t-blue-400" aria-label="Browserantwort wird erwartet" />
                     )}
-                    <span className={`h-2 w-2 rounded-full ${!status.online ? "bg-amber-400" : queue.conflicts ? "bg-red-400" : queue.pending ? "bg-blue-400" : "bg-green-400"}`} />
-                    <span>{!status.online ? "Offline" : status.pendingRequests > 0 ? "Browserantwort wird erwartet" : label}</span>
+                    <span aria-hidden="true" className={`h-2 w-2 rounded-full ${!status.online ? "bg-amber-400" : queue.conflicts ? "bg-red-400" : queue.pending ? "bg-blue-400" : "bg-green-400"}`} />
+                    {!synchronized && <span>{statusText}</span>}
                 </button>
 
                 {status.notices.slice(-4).map(notice => (

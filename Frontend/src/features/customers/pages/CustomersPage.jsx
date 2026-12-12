@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import axios from "axios";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import { EmptyState, PageHeader, StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
@@ -8,12 +8,14 @@ import { customerDisplayName, customerStatusLabels } from "../crm/customerCrmUti
 const fieldClass = "min-h-10 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)]";
 
 export default function ContactsPage() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const search = params.get("search") || "";
   const type = params.get("type") || "";
   const status = params.get("status") || "";
   const page = Math.max(1, Number.parseInt(params.get("page"), 10) || 1);
   const [result, setResult] = useState(null);
+  const contactLinkState = { contactsList: `/Kontakte${params.size ? `?${params}` : ""}` };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -82,9 +84,14 @@ export default function ContactsPage() {
                   {customers.map(customer => {
                     const path = `/Kontakte/info/${customer.id}`;
                     const person = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
-                    return <tr key={customer.id} data-tour-contact-route={path} className="border-t border-gray-700 bg-gray-800 hover:bg-gray-700">
+                    return <tr key={customer.id} data-tour-contact-route={path}
+                      className="cursor-pointer border-t border-gray-700 bg-gray-800 hover:bg-gray-700"
+                      onClick={event => {
+                        if (event.defaultPrevented || event.target.closest("a, button")) return;
+                        navigate(path, { state: contactLinkState });
+                      }}>
                       <td data-label="Kontakt" className="break-words px-4 py-3">
-                        <Link className="ui-link font-semibold" to={path} state={{ contactsList: `/Kontakte${params.size ? `?${params}` : ""}` }}>{customerDisplayName(customer)}</Link>
+                        <Link className="ui-link font-semibold" to={path} state={contactLinkState}>{customerDisplayName(customer)}</Link>
                         {customer.companyName && person && <span className="block text-xs text-gray-400">{person}</span>}
                       </td>
                       <td data-label="E-Mail" className="break-all px-4 py-3">{customer.email || "—"}</td>
