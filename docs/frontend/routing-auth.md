@@ -42,6 +42,7 @@ Die Rollenstufen der Guards sind:
 | `/Projects/Cabinet/:projectId` | Korpus-Editor | angemeldet |
 | `/Projects/List/:projectId` | Stückliste | angemeldet |
 | `/Projects/Nesting/:projectId` | Nesting | angemeldet |
+| `/Fertigung/Praxis/:jobId?` | Projektfreie Fertigung, optional mit `mode=nesting` oder `mode=cut` | angemeldet mit `work-preparation` |
 | `/Projects/Cut/:projectId` | Zuschnitt | angemeldet |
 | `/Projects/Cnc/:projectId` | CNC-Editor | angemeldet |
 | `/Projects/Time/:projectId` | Projektzeiten | angemeldet |

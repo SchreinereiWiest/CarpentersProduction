@@ -23,7 +23,10 @@ export const WORK_AREAS = [
   },
   {
     id: "production", label: "Fertigung", icon: "production", to: "/Fertigung",
-    items: [{ id: "projects", label: "Projekte", icon: "projects", to: "/Projects?bereich=fertigung&phase=fertigung", ...projectAccess }]
+    items: [
+      { id: "projects", label: "Projekte", icon: "projects", to: "/Projects?bereich=fertigung&phase=fertigung", ...projectAccess },
+      { id: "praxis", label: "Praxis", icon: "praxis", to: "/Fertigung/Praxis", ...projectAccess }
+    ]
   }
 ];
 

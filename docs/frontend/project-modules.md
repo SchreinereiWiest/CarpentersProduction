@@ -40,6 +40,14 @@ Die Nesting-Pipeline verarbeitet die Teileliste zu Platten und Streifen:
 
 `nestPlates2D` bewertet Reihenfolgen und freie Rechtecke deterministisch anhand Flächennutzung, Schnittmetriken und Restflächen. Die Ergebnisdaten werden als `nesting.json` projektbezogen gecacht und gespeichert.
 
+## Fertigung → Praxis
+
+Praxis-Vorgänge sind unter `/Fertigung/Praxis` erreichbar und haben eine eigene Historie. Der Modus steht als `mode=nesting` oder `mode=cut` im Link. Der Bauteileditor verwendet dieselbe Part List wie im Projekt. In der Schnelleingabe führt Enter von Länge über Breite und Dicke zur Menge. „Hinzufügen und weiter“ übernimmt das zuletzt ausgewählte Plattenmaterial für den Folgeeintrag.
+
+Alle Mitglieder desselben Mandanten mit dem Feature `work-preparation` und einer aktiven Anwendungsrolle dürfen die gemeinsamen Vorgänge öffnen, bearbeiten und ausdrücklich löschen. Die API unter `/api/praxis` speichert Teileliste, Nesting, Einstellungen und Fertigmarkierungen atomar in PostgreSQL. Die Migration aktiviert die Mandantenprüfung per Row-Level Security. Jeder Schreib- oder Löschvorgang braucht die aktuelle Revision. Bei einem Konflikt lässt sich der Serverstand erneut laden.
+
+Bauteile werden beim Bestätigen des Dialogs gespeichert. Änderungen am Nesting-Layout und an den Einstellungen werden über „Speichern“ bestätigt. Eine Teilelistenänderung markiert die vorhandene Belegung als veraltet. Die gespeicherte Anordnung wird erst bei ausdrücklicher Neuberechnung ersetzt. Etiketten und Fertigmeldungen setzen eine aktuelle, vollständig platzierte Belegung voraus. Ein Praxis-QR-Code öffnet das Bauteil im gespeicherten Cut-Modus.
+
 ## Zuschnitt
 
 `CutScene` zeigt den aktuell abzuarbeitenden Plattenstapel. Teile lassen sich auswählen und als erledigt markieren; Kamera und Geometrien werden auf Plattenmaß angepasst. Eingangsdaten sind die gespeicherten Nesting-Ergebnisse.

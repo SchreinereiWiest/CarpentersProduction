@@ -1,16 +1,19 @@
 const value = input => String(input ?? "").trim();
 
-export function createPartCodePayload({ projectId, pid, instanceId, scanBaseUrl, baseUrl }) {
+export function createPartCodePayload({ projectId, praxisId, pid, instanceId, scanBaseUrl, baseUrl }) {
   const project = value(projectId);
+  const praxis = value(praxisId);
   const part = value(pid);
-  if (!project || !part) throw new Error("Eticket benötigt projectId und PID.");
+  if ((!project && !praxis) || !part) throw new Error("Eticket benötigt eine Projekt- oder Vorgangs-ID und eine PID.");
 
   const webBase = value(scanBaseUrl ?? baseUrl);
   if (webBase) {
     try {
       const origin = new URL(webBase);
       if (["http:", "https:"].includes(origin.protocol)) {
-        const target = new URL(`/Projects/Cnc/${encodeURIComponent(project)}`, origin.origin);
+        const path = praxis ? `/Fertigung/Praxis/${encodeURIComponent(praxis)}` : `/Projects/Cnc/${encodeURIComponent(project)}`;
+        const target = new URL(path, origin.origin);
+        if (praxis) target.searchParams.set("mode", "cut");
         target.searchParams.set("pid", part);
         if (value(instanceId)) target.searchParams.set("instance", value(instanceId));
         return target.toString();
@@ -20,26 +23,26 @@ export function createPartCodePayload({ projectId, pid, instanceId, scanBaseUrl,
     }
   }
 
-  const query = new URLSearchParams({ project, pid: part });
+  const query = new URLSearchParams(praxis ? { job: praxis, pid: part } : { project, pid: part });
   if (value(instanceId)) query.set("instance", value(instanceId));
-  return `carpenters://part/v1?${query.toString()}`;
+  return `carpenters://${praxis ? "praxis" : "part"}/v1?${query.toString()}`;
 }
 
 export function parsePartCodePayload(payload) {
   const parsed = new URL(value(payload));
-  const nativeCode = parsed.protocol === "carpenters:" && parsed.hostname === "part" && parsed.pathname === "/v1";
-  const webMatch = ["http:", "https:"].includes(parsed.protocol)
-    ? parsed.pathname.match(/^\/Projects\/Cnc\/([^/]+)\/?$/i)
-    : null;
-  if (!nativeCode && !webMatch) throw new Error("Unbekanntes Eticket-Codeformat.");
-  const projectId = nativeCode
-    ? value(parsed.searchParams.get("project"))
-    : decodeURIComponent(webMatch[1]);
+  const native = parsed.protocol === "carpenters:" && parsed.pathname === "/v1";
+  const web = ["http:", "https:"].includes(parsed.protocol);
+  const webProject = web && parsed.pathname.match(/^\/Projects\/Cnc\/([^/]+)\/?$/i);
+  const webPraxis = web && parsed.pathname.match(/^\/Fertigung\/Praxis\/([^/]+)\/?$/i);
+  const projectId = native && parsed.hostname === "part" ? value(parsed.searchParams.get("project"))
+    : webProject ? decodeURIComponent(webProject[1]) : "";
+  const praxisId = native && parsed.hostname === "praxis" ? value(parsed.searchParams.get("job"))
+    : webPraxis ? decodeURIComponent(webPraxis[1]) : "";
   const pid = value(parsed.searchParams.get("pid"));
-  if (!projectId || !pid) throw new Error("Eticket-Code enthält keine Projekt- oder PID-Information.");
+  if ((!projectId && !praxisId) || !pid) throw new Error("Eticket-Code enthält keine gültige Projekt- oder Vorgangs-ID und PID.");
   return {
     version: 1,
-    projectId,
+    ...(praxisId ? { praxisId } : { projectId }),
     pid,
     instanceId: value(parsed.searchParams.get("instance")) || null
   };
@@ -49,6 +52,11 @@ export function normalizeEticketData(value = {}) {
   const short = (input, max = 100) => String(input ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
   const data = {
     projectId: short(value.projectId, 100),
+    ...(value.praxisId && {
+      praxisId: short(value.praxisId, 100),
+      praxisRevision: value.praxisRevision,
+      displayPid: short(value.displayPid, 20)
+    }),
     pid: short(value.pid, 100),
     instanceId: short(value.instanceId, 100),
     project: short(value.project, 100),
@@ -83,7 +91,8 @@ export function getEticketInformationRows(data, settings) {
   return settings.fieldOrder.flatMap(key => {
     if (!settings.information[key]) return [];
     const dataKey = key === "instance" ? "instanceId" : key;
-    const content = String(data[dataKey] ?? "").trim();
-    return content ? [{ key, label: LABELS[key], value: content }] : [];
+    const shown = key === "pid" && data.praxisId ? (data.displayPid || data.pid) : data[dataKey];
+    const content = String(shown ?? "").trim();
+    return content ? [{ key, label: key === "project" && data.praxisId ? "Vorgang" : LABELS[key], value: content }] : [];
   });
 }

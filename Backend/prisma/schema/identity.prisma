@@ -28,6 +28,7 @@ model Tenant {
   documentTemplates           DocumentTemplate[]
   commercialDocuments         CommercialDocument[]
   workAssignments             WorkAssignment[]
+  praxisNestingJobs           PraxisNestingJob[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -133,6 +134,7 @@ model User {
 
   customersCreated Customer[] @relation("CustomerCreatedBy")
   projectsCreated  Project[]  @relation("ProjectCreatedBy")
+  praxisNestingJobs PraxisNestingJob[]
 
   communications               Communication[]
   appointments                 Appointment[]

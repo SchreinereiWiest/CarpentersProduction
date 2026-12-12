@@ -68,8 +68,10 @@ export default function ProductionHome() {
     });
   }
 
-  return <WorkAreaLayout title="Fertigung" actions={<Link className="ui-button ui-button--primary"
-    to="/Projects?bereich=fertigung&phase=fertigung">Projekte öffnen</Link>}>
+  return <WorkAreaLayout title="Fertigung" actions={<div className="flex flex-wrap gap-2">
+    <Link className="ui-button ui-button--primary" to="/Projects?bereich=fertigung&phase=fertigung">Projekte öffnen</Link>
+    <Link className="ui-button" to="/Fertigung/Praxis">Praxis öffnen</Link>
+  </div>}>
     <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr))]">
       <section className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

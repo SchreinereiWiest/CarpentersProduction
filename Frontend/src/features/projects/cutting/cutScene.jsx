@@ -60,7 +60,7 @@ function CutPart({ entry, itemLayout, itemIndex, cncSettings, isFinished, onPoin
             {labelFits && (
                 <g pointerEvents="none" fill="#07111f" textAnchor="middle">
                     <text x={width / 2} y={height / 2 - 20} fontSize="52" fontWeight="700">
-                        PID {plate.original?.PID ?? plate.id}
+                        PID {plate.original?.praxisPartNumber ?? plate.original?.PID ?? plate.id}
                     </text>
                     <text x={width / 2} y={height / 2 + 42} fontSize="38">
                         {plate.original?.Objektname ?? `${height} × ${width}`}

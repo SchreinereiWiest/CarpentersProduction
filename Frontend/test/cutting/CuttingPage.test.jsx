@@ -39,7 +39,10 @@ vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: () => null 
 vi.mock("../../src/shared/components/projectBar.jsx", () => ({ default: () => null }));
 vi.mock("../../src/shared/components/MobileWorkspaceGuard.jsx", () => ({ default: () => null }));
 vi.mock("../../src/shared/cache/project-cache.js", () => ({
-    getProjectFile: vi.fn(async () => nesting),
+    getProjectFile: vi.fn(async ({ file, includeCalculationSource }) => {
+        if (file !== "nesting.json") return null;
+        return includeCalculationSource ? { data: nesting } : nesting;
+    }),
     uploadProjectFile: vi.fn()
 }));
 vi.mock("../../src/shared/cache/global-cache.js", () => ({

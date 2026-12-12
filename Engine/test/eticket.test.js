@@ -118,3 +118,12 @@ test("bestehende Nestings migrieren mehrdeutige Basis-PIDs konsistent", () => {
   assert.deepEqual(migrated[0].strips[0].plates.map(part => part.original.PID), ["000042-L", "000042-R"]);
   assert.equal(migrated[0].nestingPlates[0].strips[0].plates[0].original.PID, "000042-L");
 });
+
+test("Praxis-Etiketten verlinken den gespeicherten Zuschnitt", () => {
+  const part = { praxisId: "zuschnitt-a", pid: "platte-7", instanceId: 0 };
+  const expected = { version: 1, praxisId: "zuschnitt-a", pid: "platte-7", instanceId: "0" };
+  assert.deepEqual(parsePartCodePayload(createPartCodePayload(part)), expected);
+  const target = createPartCodePayload({ ...part, scanBaseUrl: "https://carpenters.example.com" });
+  assert.equal(target, "https://carpenters.example.com/Fertigung/Praxis/zuschnitt-a?mode=cut&pid=platte-7&instance=0");
+  assert.deepEqual(parsePartCodePayload(target), expected);
+});

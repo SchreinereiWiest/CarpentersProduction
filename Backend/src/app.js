@@ -6,6 +6,7 @@ import { allowedOrigins } from "./config/security.js";
 import { verifyCsrfToken, verifyRequestOrigin } from "./middleware/csrf.middleware.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import projectRoutes from "./modules/projects/project.routes.js";
+import praxisRoutes from "./modules/praxis/praxis.routes.js";
 import customerRoutes from "./modules/customers/customer.routes.js";
 import fileRoutes from "./modules/files/file.routes.js";
 import inventoryRoutes from "./modules/inventory/storage.routes.js";
@@ -62,6 +63,7 @@ export function createApp() {
   app.use("/api/auth", authRoutes);
   app.use("/api/customers", customerRoutes);
   app.use("/api/projects", projectRoutes);
+  app.use("/api/praxis", praxisRoutes);
   app.use("/api/files", fileRoutes);
   app.use("/api/materials", inventoryRoutes);
   app.use("/api/time", timeRoutes);

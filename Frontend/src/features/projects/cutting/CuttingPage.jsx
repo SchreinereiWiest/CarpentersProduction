@@ -1,16 +1,14 @@
 import { isNestingStale } from "@Engine/nesting/partListFreshness.js";
 import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
-import { readProjectDocument } from "../part-list/projectPartList.js";
-import { useEffect, useMemo, useState } from "react";
+import { countUnplacedParts, setCutPartFinished } from "@Engine/nesting/cutStatus.js";
+import { createProjectProductionSource, loadProductionCncSettings } from "../productionSource.js";
+import { useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { useParams } from "react-router";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
 import MobileWorkspaceGuard from "../../../shared/components/MobileWorkspaceGuard.jsx";
-import { getProjectFile, uploadProjectFile } from "../../../shared/cache/project-cache.js";
-import { getGlobalFile } from "../../../shared/cache/global-cache.js";
-import { downloadFile, uploadJSONFile } from "../../../shared/api/file-api.js";
-import { getProjectRecord } from "../../../shared/projects/project-records.js";
 import CutScene from "./cutScene.jsx";
 import EticketPrintDialog from "../nesting/EticketPrintDialog.jsx";
 import { createNestingEticketData } from "../nesting/eticketData.js";
@@ -34,22 +32,6 @@ function getCutStripLayout(strip, settings) {
 
     // Die Cut-Ansicht zeigt die Außenbreite quer und die Strip-Länge längs.
     return getStripLayout(strip, { ...settings, rotation: cutRotation });
-}
-
-function updatePlateFinishedTag(value, plateId, finished) {
-    if (Array.isArray(value)) {
-        return value.map((item) => updatePlateFinishedTag(item, plateId, finished));
-    }
-    if (!value || typeof value !== "object") return value;
-
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => {
-        if (key === "plates" && Array.isArray(child)) {
-            return [key, child.map((plate) => plate?.id === plateId
-                ? { ...plate, finished }
-                : updatePlateFinishedTag(plate, plateId, finished))];
-        }
-        return [key, updatePlateFinishedTag(child, plateId, finished)];
-    }));
 }
 
 function getFinishedPartKeys(nestingData = []) {
@@ -107,25 +89,56 @@ function getStripStacks(strips = [], settings = {}) {
         .sort((left, right) => left.width - right.width);
 }
 
-function CuttingView() {
-    const { projectId } = useParams();
-    return <ProjectCutting key={projectId} projectId={projectId} />;
+function makePartSelection(stripEntry, itemLayout, itemIndex) {
+    const { strip, originalIndex } = stripEntry;
+    const { plate, width, height } = itemLayout;
+    return {
+        key: `${strip.id}-${plate.id ?? itemIndex}-${itemIndex}`,
+        stripId: strip.id, stripOriginalIndex: originalIndex, plate, width, height
+    };
 }
 
-function ProjectCutting({ projectId }) {
+function findCutSelection(nesting, pid, instance) {
+    for (const [sheetIndex, sheet] of nesting.entries()) {
+        const stacks = getStripStacks(sheet.strips ?? [], sheet.settings);
+        for (const [stackIndex, stack] of stacks.entries()) {
+            for (const entry of stack.strips) {
+                const index = entry.layout.items.findIndex(({ plate }) =>
+                    String(plate.original?.PID) === pid && (!instance || String(plate.id) === instance));
+                if (index >= 0) return { sheetIndex, stackIndex, part: makePartSelection(entry, entry.layout.items[index], index) };
+            }
+        }
+    }
+    return null;
+}
+
+function CuttingView() {
+    const { projectId } = useParams();
+    const source = useMemo(() => createProjectProductionSource(projectId), [projectId]);
+    return <div className="flex h-screen overflow-hidden bg-gray-900 text-white">
+        <SideBar selected={2} />
+        <MobileWorkspaceGuard title="Zuschnittansicht" />
+        <CuttingEditor key={projectId} source={source} header={<ProjectBar selected={5} />} />
+    </div>;
+}
+
+export function CuttingEditor({ source, header, pid, instance, revision, title }) {
+    const praxis = source.kind === "praxis";
     const [nestingResult, setNestingResult] = useState(null);
     const [parts, setParts] = useState(null);
-    const [loadingGeneratedData, setLoadingGeneratedData] = useState(false);
+    const [storedStale, setStoredStale] = useState(false);
+    const [loadingGeneratedData, setLoadingGeneratedData] = useState(true);
+    const [loadError, setLoadError] = useState("");
     const [activeSheetIndex, setActiveSheetIndex] = useState(0);
     const [activeStackIndex, setActiveStackIndex] = useState(0);
     const [selectedPart, setSelectedPart] = useState(null);
-    const [finishedPartKeys, setFinishedPartKeys] = useState(() => new Set());
     const [savingFinishedPart, setSavingFinishedPart] = useState(false);
+    const saving = useRef(false);
+    useUnsavedEditorWarning(praxis && savingFinishedPart, { guardHistory: true });
     const [finishedSaveError, setFinishedSaveError] = useState("");
     const [materialCatalog, setMaterialCatalog] = useState(null);
     const [materialLoadError, setMaterialLoadError] = useState("");
-    const [project, setProject] = useState(null);
-    const [customer, setCustomer] = useState(null);
+    const [metadata, setMetadata] = useState(() => praxis ? null : { projectId: source.id });
     const [showEticket, setShowEticket] = useState(false);
     const [cncSettings, setCncSettings] = useState(() => ({
         eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), enabled: false, printerConfigured: false }
@@ -156,103 +169,39 @@ function ProjectCutting({ projectId }) {
     }, []);
 
     useEffect(() => {
-        let isCurrentRequest = true;
-        Promise.allSettled([
-            getGlobalFile({
-                file: "settings-cnc.json",
-                loadFromServer: { download: downloadFile, path: "/api/settings/cnc" }
-            }),
-            axios.get("/api/etickets/settings")
-        ]).then(([cncResult, eticketResult]) => {
-            if (!isCurrentRequest) return;
-            const data = cncResult.status === "fulfilled" ? cncResult.value : null;
-            const publicEticket = eticketResult.status === "fulfilled" ? eticketResult.value.data : null;
-            const source = publicEticket ?? data?.eticket ?? (data ? DEFAULT_ETICKET_SETTINGS : { enabled: false });
-            setCncSettings({
-                ...(data ?? {}),
-                eticket: {
-                    ...normalizeEticketSettings(source),
-                    printerConfigured: publicEticket?.printerConfigured ?? Boolean(data?.eticket?.printer?.host)
-                }
-            });
-        });
-        return () => {
-            isCurrentRequest = false;
-        };
-    }, []);
+        let active = true;
+        source.loadMetadata().then(result => { if (active) setMetadata(result); }).catch(() => {});
+        loadProductionCncSettings({ allowDefaultTicket: praxis }).then(result => { if (active) setCncSettings(result); });
 
-    useEffect(() => {
-        if (!projectId) return undefined;
-        let isCurrentRequest = true;
-
-        const loadProject = async () => {
-            try {
-                const loadedProject = await getProjectRecord(projectId);
-                if (!isCurrentRequest) return;
-                setProject(loadedProject);
-                if (loadedProject?.customer) {
-                    setCustomer(loadedProject.customer);
-                } else if (loadedProject?.customerId) {
-                    const response = await axios.get(`/api/customers/get/${loadedProject.customerId}`);
-                    if (isCurrentRequest) setCustomer(response.data.customer ?? null);
+        source.loadNesting().then(({ data, stale }) => {
+            if (!active) return;
+            setStoredStale(Boolean(stale));
+            const nesting = data && migrateNestingPartIdentities(data);
+            setNestingResult(nesting);
+            if (pid && nesting) {
+                const found = findCutSelection(nesting, pid, instance);
+                if (found) {
+                    setActiveSheetIndex(found.sheetIndex);
+                    setActiveStackIndex(found.stackIndex);
+                    setSelectedPart(found.part);
                 } else {
-                    setCustomer(null);
-                }
-            } catch (error) {
-                console.error("Projektinformationen für das Eticket konnten nicht geladen werden", error);
-                if (isCurrentRequest) {
-                    setProject(null);
-                    setCustomer(null);
+                    setLoadError("Das Etikett gehört zu keinem platzierten Bauteil im aktuellen Zuschnitt.");
                 }
             }
-        };
+        }).catch(error => {
+            if (active) setLoadError(error.message || "Das gespeicherte Nesting konnte nicht geladen werden.");
+        }).finally(() => { if (active) setLoadingGeneratedData(false); });
 
-        loadProject();
-        return () => {
-            isCurrentRequest = false;
-        };
-    }, [projectId]);
-
-    useEffect(() => {
-        if (!projectId) return undefined;
-
-        let isCurrentRequest = true;
-        const loadGeneratedData = async () => {
-            setLoadingGeneratedData(true);
-
-            try {
-                const data = await getProjectFile({
-                    projectId,
-                    file: "nesting.json",
-                    loadFromServer: {
-                        download: downloadFile,
-                        path: `/api/projects/generated/${projectId}/nesting`
-                    }
-                });
-
-                if (isCurrentRequest && data) {
-                    setNestingResult(data);
-                    setFinishedPartKeys(getFinishedPartKeys(data));
-                }
-            } catch (error) {
-                console.error("Generated data konnte nicht geladen werden", error);
-            } finally {
-                if (isCurrentRequest) setLoadingGeneratedData(false);
-            }
-        };
-
-        loadGeneratedData();
-        readProjectDocument(projectId, "list").then(data => {
-            if (isCurrentRequest) setParts(data);
-        }).catch(() => {});
-        return () => {
-            isCurrentRequest = false;
-        };
-    }, [projectId]);
+        source.loadParts().then(data => { if (active) setParts(data); }).catch(() => {});
+        return () => { active = false; };
+    }, [source, praxis, pid, instance]);
 
     const activeSheet = nestingResult?.[activeSheetIndex];
-    const nestingStale = useMemo(() => isNestingStale(parts, migrateNestingPartIdentities(nestingResult)), [parts, nestingResult]);
-    const settings = activeSheet?.settings ?? {};
+    const finishedPartKeys = useMemo(() => getFinishedPartKeys(activeSheet ? [activeSheet] : []), [activeSheet]);
+    const nestingStale = storedStale || isNestingStale(parts, nestingResult);
+    const unplaced = praxis ? countUnplacedParts(nestingResult) : 0;
+    const productionBlocked = praxis && (nestingStale || unplaced > 0);
+    const settings = activeSheet?.settings;
     const stacks = useMemo(
         () => getStripStacks(activeSheet?.strips ?? [], settings),
         [activeSheet, settings]
@@ -281,11 +230,11 @@ function ProjectCutting({ projectId }) {
         });
         return references;
     }, [materialCatalog]);
-    const activeEticketData = cncSettings.eticket.enabled && selectedPart?.plate?.original?.PID
+    const activeEticketData = metadata && !productionBlocked && cncSettings.eticket.enabled && selectedPart?.plate?.original?.PID
         ? createNestingEticketData({
-            projectId,
-            project,
-            customer,
+            ...metadata,
+            praxisRevision: revision,
+            title,
             plate: selectedPart.plate,
             productionPath: selectedStripEntry?.strip?.packingMode === "2d" ? "2d" : "1d"
         })
@@ -301,19 +250,8 @@ function ProjectCutting({ projectId }) {
         return UUID_PATTERN.test(normalizedReference) ? "Material nicht gefunden" : normalizedReference;
     };
 
-    const selectStripPart = (stripEntry, itemLayout, itemIndex) => {
-        const { strip, originalIndex } = stripEntry;
-        const { plate, width, height } = itemLayout;
-
-        setSelectedPart({
-            key: `${strip.id}-${plate.id ?? itemIndex}-${itemIndex}`,
-            stripId: strip.id,
-            stripOriginalIndex: originalIndex,
-            plate,
-            width,
-            height
-        });
-    };
+    const selectStripPart = (stripEntry, itemLayout, itemIndex) =>
+        setSelectedPart(makePartSelection(stripEntry, itemLayout, itemIndex));
 
     const changeSheet = (index) => {
         setActiveSheetIndex(index);
@@ -329,51 +267,41 @@ function ProjectCutting({ projectId }) {
     };
 
     const toggleSelectedPartFinished = async () => {
-        if (!selectedPart?.key || selectedPart.plate.id == null || savingFinishedPart) return;
-
+        if (!selectedPart?.key || selectedPart.plate.id == null || saving.current || productionBlocked) return;
         const finished = !finishedPartKeys.has(selectedPart.key);
-        const updatedResult = updatePlateFinishedTag(
-            nestingResult,
-            selectedPart.plate.id,
-            finished
-        );
+        const partId = selectedPart.plate.id;
+        const data = setCutPartFinished(nestingResult, activeSheetIndex, partId, finished);
 
+        saving.current = true;
         setSavingFinishedPart(true);
         setFinishedSaveError("");
         try {
-            await uploadProjectFile({
-                projectId,
-                file: "nesting.json",
-                data: updatedResult,
-                uploadFunction: {
-                    upload: uploadJSONFile,
-                    path: `/api/projects/generated/${projectId}/nesting`
-                }
-            });
-
-            setNestingResult(updatedResult);
-            setFinishedPartKeys(getFinishedPartKeys(updatedResult));
+            const response = await source.saveCutStatus({ data, sheetIndex: activeSheetIndex, partId, finished });
+            setNestingResult(response?.data ?? data);
         } catch (error) {
-            console.error("Fertig-Status konnte nicht gespeichert werden", error);
-            setFinishedSaveError("Fertig-Status konnte nicht gespeichert werden.");
+            setFinishedSaveError(error.response?.data?.message || error.message || "Fertig-Status konnte nicht gespeichert werden.");
         } finally {
+            saving.current = false;
             setSavingFinishedPart(false);
         }
     };
 
     return (
-        <div className="bg-gray-900 text-white h-screen flex overflow-hidden">
-            <SideBar selected={2} />
-            <MobileWorkspaceGuard title="Zuschnittansicht" />
-
-            <main className="flex-1 flex flex-col overflow-hidden">
-                <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
-                    <ProjectBar selected={5} />
-                    {nestingStale && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
-                        Der Zuschnitt basiert auf einem älteren Stand der Teileliste. Prüfe das Nesting vor dem Zuschnitt.
-                    </p>}
-                </div>
-
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {header && <div className="z-20 border-b border-gray-700 bg-gray-900">{header}</div>}
+                {nestingStale && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
+                    Der Zuschnitt basiert auf einem älteren Stand der Teileliste. {praxis
+                        ? "Berechne das Nesting neu, um Etiketten zu drucken und Bauteile fertigzumelden."
+                        : "Prüfe das Nesting vor dem Zuschnitt."}
+                </p>}
+                {unplaced > 0 && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
+                    {unplaced} {unplaced === 1 ? "Bauteil ist" : "Bauteile sind"} auf keiner Platte platziert.
+                    Vervollständige das Nesting vor dem Zuschnitt.
+                </p>}
+                {loadError && <p role="alert" className="px-4 py-2 text-sm text-red-300">{loadError}</p>}
+                {praxis && !loadingGeneratedData && !nestingResult?.length && <p className="px-4 py-2 text-sm text-gray-300">
+                    Für diesen Vorgang ist noch kein Nesting gespeichert.
+                </p>}
                 <div className="relative flex-1 overflow-hidden">
                     <div data-tour="project-cut-sheets" className="absolute top-2 xl:top-4 left-2 xl:left-4 right-2 xl:right-4 z-20">
                         <div className="bg-gray-800/95 backdrop-blur border border-gray-700 rounded-xl shadow-xl p-2 xl:p-3">
@@ -490,7 +418,7 @@ function ProjectCutting({ projectId }) {
                                         <button
                                             type="button"
                                             onClick={toggleSelectedPartFinished}
-                                            disabled={savingFinishedPart}
+                                            disabled={savingFinishedPart || productionBlocked}
                                             className={`mt-3 w-full rounded border px-3 py-2 text-sm transition ${finishedPartKeys.has(selectedPart.key)
                                                 ? "border-gray-500 bg-gray-700 text-gray-200 hover:bg-gray-600"
                                                 : "border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-600"
@@ -548,7 +476,7 @@ function ProjectCutting({ projectId }) {
                                                 </div>
                                                 {selectedPart.plate.original?.PID && (
                                                     <div className="text-xs text-gray-400 mt-1">
-                                                        PID: {selectedPart.plate.original.PID}
+                                                        PID: {selectedPart.plate.original.praxisPartNumber ?? selectedPart.plate.original.PID}
                                                     </div>
                                                 )}
                                                 <div className="text-xs text-gray-400 mt-2 space-y-1">
@@ -592,7 +520,6 @@ function ProjectCutting({ projectId }) {
                         />
                     </div>
                 </div>
-            </main>
             {showEticket && activeEticketData && (
                 <EticketPrintDialog
                     ticket={activeEticketData}
@@ -600,7 +527,7 @@ function ProjectCutting({ projectId }) {
                     onClose={() => setShowEticket(false)}
                 />
             )}
-        </div>
+        </section>
     );
 }
 

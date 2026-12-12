@@ -107,12 +107,13 @@ function PartRow({ part, onEdit, highlighted, actions }) {
 
 export default function PartListEditor({
     parts, onChange, materials, loadingMaterials = false, materialError = "",
-    focusedPid, readOnly = false, busy = false
+    focusedPid, readOnly = false, busy = false, quickEntry = false
 }) {
     const [selectedId, setSelectedId] = useState(null);
     const [collapsed, setCollapsed] = useState(() => new Set());
     const [dialog, setDialog] = useState(null);
     const [error, setError] = useState("");
+    const [recentMaterial, setRecentMaterial] = useState(null);
     const items = visiblePartList(parts);
     const groups = items.filter(isPartGroup);
     const selection = groups.find(group => group.PID === selectedId);
@@ -137,7 +138,17 @@ export default function PartListEditor({
         if (window.confirm(impact)) void apply(removePosition(parts, parent, part));
     }
 
-    function openPart(parent, part) {
+    function partForEntry(parent, latestMaterial) {
+        const part = newPart(parent);
+        if (!quickEntry) return part;
+        const previous = latestMaterial ?? recentMaterial ?? items.flatMap(root => isPartGroup(root) ? (root.Children ?? []) : [root])
+            .findLast(row => row.MID);
+        if (!previous) return part;
+        const { MID, T, Maserung, materialId } = previous;
+        return { ...part, MID, T, Maserung, ...(materialId && { materialId }) };
+    }
+
+    function openPart(parent, part, latestMaterial) {
         if (parent) {
             setCollapsed(previous => {
                 if (!previous.has(parent.PID)) return previous;
@@ -146,7 +157,7 @@ export default function PartListEditor({
                 return next;
             });
         }
-        setDialog({ kind: "part", part: part ?? newPart(parent), parent, creating: !part });
+        setDialog({ kind: "part", part: part ?? partForEntry(parent, latestMaterial), parent, creating: !part });
     }
 
     function actions(part, parent, edit) {
@@ -161,11 +172,15 @@ export default function PartListEditor({
             highlighted={String(part.PID) === focusedPid} actions={actions(part, parent, onEdit)} />;
     }
 
-    async function persist(value) {
+    async function persist(value, repeat = false) {
         const { part, parent, creating } = dialog;
         if (creating) {
             await onChange(addPosition(parts, parent, value));
             if (dialog.kind === "group") setSelectedId(value.PID);
+            else if (quickEntry) {
+                if (value.MID) setRecentMaterial(value);
+                if (repeat) openPart(parent, null, value.MID ? value : null);
+            }
         } else {
             await onChange(value ? updatePosition(parts, parent, part, value) : removePosition(parts, parent, part));
         }
@@ -237,7 +252,7 @@ export default function PartListEditor({
                     })}
                 </table>
             </div>}
-        {dialog?.kind === "part" && <PartEditDialog part={dialog.part} mode={dialog.creating ? "create" : "edit"}
+        {dialog?.kind === "part" && <PartEditDialog key={dialog.part.PID} part={dialog.part} mode={dialog.creating ? "create" : "edit"} quickEntry={quickEntry}
             materials={materials} loading={loadingMaterials} materialError={materialError}
             onPersist={persist} onClose={() => setDialog(null)} />}
         {dialog?.kind === "group" && <GroupEditDialog group={dialog.part} creating={dialog.creating}

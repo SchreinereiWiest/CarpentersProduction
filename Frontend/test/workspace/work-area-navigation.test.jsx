@@ -63,6 +63,13 @@ describe("Arbeitsbereichs-Sidebar", () => {
     expect(link("Projekte")).toHaveAttribute("href", "/Projects?bereich=fertigung&phase=fertigung");
   });
 
+  it("markiert Praxis innerhalb der Fertigung bei einem direkten Zuschnittlink", () => {
+    open("/Fertigung/Praxis/example?mode=cut");
+    expect(link("Fertigung")).toHaveAttribute("aria-expanded", "true");
+    expect(link("Praxis")).toHaveAttribute("aria-current", "page");
+    expect(link("Praxis")).toHaveAttribute("href", "/Fertigung/Praxis");
+  });
+
   it("leitet über die vorhandene Workspace-Schnittstelle weiter", () => {
     const navigatePane = vi.fn();
     open("/Arbeitsvorbereitung", navigatePane);
@@ -76,7 +83,7 @@ describe("Arbeitsbereichs-Sidebar", () => {
     open("/Purchasing");
     const nav = within(screen.getByRole("navigation", { name: "Sidebar" }));
     expect(nav.getByRole("link", { name: "Einkauf" })).toHaveAttribute("aria-current", "page");
-    for (const name of ["Fertigung", "Büro", "Lager", "Projekte", "Mitarbeiter"]) {
+    for (const name of ["Fertigung", "Praxis", "Büro", "Lager", "Projekte", "Mitarbeiter"]) {
       expect(nav.queryByRole("link", { name })).not.toBeInTheDocument();
     }
     expect(nav.getByRole("link", { name: "Meine Aufträge" })).toHaveAttribute("href", "/Aufgaben");

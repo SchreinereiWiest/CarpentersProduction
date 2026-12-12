@@ -14,11 +14,14 @@ import { resizePartQuantity } from "@Engine/shared/part-list.js";
 import { protectPart } from "./partListActions.js";
 
 const dimensions = [["L", "Länge"], ["B", "Breite"], ["T", "Dicke"]];
+const nextField = { L: "B", B: "T", T: "Anzahl" };
 
-export default function PartEditDialog({ part, mode, materials, loading, materialError, onClose, onPersist }) {
+export default function PartEditDialog({ part, mode, materials, loading, materialError, onClose, onPersist, quickEntry = false }) {
     const dialogRef = useRef(null);
     const titleId = useId();
     const isNew = mode === "create";
+    const enteringQuickly = isNew && quickEntry;
+    const lengthRef = useRef(null);
     const original = useRef(part);
     const editor = useEditorHistory(() => ({ ...part, protected: part.manual === true, ...importPlateEdges(part, value => value ?? "") }));
     const draft = editor.history.present;
@@ -34,8 +37,12 @@ export default function PartEditDialog({ part, mode, materials, loading, materia
     useEffect(() => {
         const dialog = dialogRef.current;
         if (!dialog.open) dialog.showModal();
+        if (enteringQuickly) {
+            lengthRef.current?.focus();
+            lengthRef.current?.select();
+        }
         return () => { if (dialog.open) dialog.close(); };
-    }, []);
+    }, [enteringQuickly]);
 
     useEffect(() => {
         const part = original.current;
@@ -67,14 +74,14 @@ export default function PartEditDialog({ part, mode, materials, loading, materia
         ? [...materials, { id: draft.MID, materialNumber: draft.MID }]
         : materials;
 
-    const persist = async nextPart => {
+    const persist = async (nextPart, repeat = false) => {
         if (savePending.current) return;
         savePending.current = true;
         setSaving(true);
         setError("");
         try {
-            await onPersist(nextPart);
-            onClose();
+            await onPersist(nextPart, repeat);
+            if (!repeat) onClose();
         } catch (saveError) {
             setError(saveError?.message || "Das Bauteil konnte nicht gespeichert werden.");
         } finally {
@@ -117,7 +124,7 @@ export default function PartEditDialog({ part, mode, materials, loading, materia
         } else if (isNew || (!sourced && changed) || draft.protected) {
             Object.assign(next, { manual: true, _manualOrigin: protectPart(part)._manualOrigin });
         }
-        persist(next);
+        persist(next, enteringQuickly && event.nativeEvent.submitter?.value === "repeat");
     };
 
     return (
@@ -152,6 +159,15 @@ export default function PartEditDialog({ part, mode, materials, loading, materia
                                 {label} (mm)
                                 <input
                                     type="number"
+                                    name={field}
+                                    ref={field === "L" ? lengthRef : undefined}
+                                    onKeyDown={event => {
+                                        if (!enteringQuickly || event.key !== "Enter") return;
+                                        event.preventDefault();
+                                        const next = event.currentTarget.form?.elements.namedItem(nextField[field]);
+                                        next?.focus();
+                                        next?.select();
+                                    }}
                                     min="0"
                                     step="any"
                                     required
@@ -165,7 +181,7 @@ export default function PartEditDialog({ part, mode, materials, loading, materia
                     <div className="flex flex-wrap items-end gap-4">
                         <label className="text-xs text-gray-300">
                             Menge gesamt
-                            <input type="number" min="1" step="1" required value={draft.Anzahl ?? 1}
+                            <input name="Anzahl" type="number" min="1" step="1" required value={draft.Anzahl ?? 1}
                                 onChange={event => updateDraft({ Anzahl: event.target.value })}
                                 className="mt-1 block w-28 rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" />
                         </label>
@@ -209,8 +225,12 @@ export default function PartEditDialog({ part, mode, materials, loading, materia
                     >
                         Platte löschen
                     </button>}
+                    {enteringQuickly && <button type="submit" value="repeat" data-editor-save disabled={saving || loading}
+                        className="ui-button ui-button--primary">
+                        {saving ? "Speichert …" : "Hinzufügen und weiter"}
+                    </button>}
                     <button
-                        type="submit" data-editor-save
+                        type="submit" data-editor-save={!enteringQuickly || undefined}
                         disabled={saving || loading}
                         className="rounded-lg bg-green-700 px-4 py-2 text-sm font-semibold hover:bg-green-600 disabled:opacity-50"
                     >

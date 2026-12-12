@@ -1,12 +1,13 @@
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import NestingSettingsRemaining from "./nestingSettingsRemaining.jsx";
 
 function NestingSettingsModal({
     settings,
     activeSheet,
     rotationLocked = false,
+    saveLabel = "Speichern",
     setSettings,
     onClose
 }) {
@@ -14,6 +15,7 @@ function NestingSettingsModal({
     const editor = useEditorHistory({ localSettings: settings, remainingPlates: settings?.remainingPlates ?? [] });
     const { localSettings, remainingPlates } = editor.history.present;
     const editorRef = useRef(null);
+    const fieldId = useId();
     const setLocalSettings = update => editor.commit(current => ({ ...current, localSettings: update(current.localSettings) }));
     const setRemainingPlates = update => editor.commit(current => ({
         ...current,
@@ -71,7 +73,6 @@ function NestingSettingsModal({
         ...localSettings,
         remainingPlates: remainingPlates
     };
-    console.log(newSettings);
     return newSettings;
 });
 
@@ -95,7 +96,9 @@ function NestingSettingsModal({
         ">
 
             <div className="
-                w-[700px]
+                w-[min(700px,calc(100%-2rem))]
+                max-h-[90dvh]
+                overflow-y-auto
                 rounded-2xl
                 border
                 border-white/10
@@ -114,8 +117,9 @@ function NestingSettingsModal({
                 </h2>
 
                 <div className="grid
-    grid-cols-2
-    gap-6">
+    grid-cols-1
+    gap-6
+    sm:grid-cols-2">
                     <div className="
                         space-y-4
                     ">
@@ -123,7 +127,7 @@ function NestingSettingsModal({
                         {/* Margin */}
 
                         <div>
-                            <label className="
+                            <label htmlFor={`${fieldId}-margin`} className="
                                 mb-1
                                 block
                                 text-sm
@@ -134,6 +138,7 @@ function NestingSettingsModal({
 
                             <input
                                 type="number"
+                                id={`${fieldId}-margin`}
                                 name="margin"
                                 value={localSettings.margin}
                                 onChange={handleChange}
@@ -154,7 +159,7 @@ function NestingSettingsModal({
                         {/* Gap */}
 
                         <div>
-                            <label className="
+                            <label htmlFor={`${fieldId}-gap`} className="
                                 mb-1
                                 block
                                 text-sm
@@ -165,6 +170,7 @@ function NestingSettingsModal({
 
                             <input
                                 type="number"
+                                id={`${fieldId}-gap`}
                                 name="gap"
                                 value={localSettings.gap}
                                 onChange={handleChange}
@@ -185,7 +191,7 @@ function NestingSettingsModal({
                         {/* Cut Gap */}
 
                         <div>
-                            <label className="
+                            <label htmlFor={`${fieldId}-stripDifference`} htmlFor={`${fieldId}-cutGap`} className="
                                 mb-1
                                 block
                                 text-sm
@@ -196,6 +202,7 @@ function NestingSettingsModal({
 
                             <input
                                 type="number"
+                                id={`${fieldId}-cutGap`}
                                 name="cutGap"
                                 value={localSettings.cutGap}
                                 onChange={handleChange}
@@ -228,6 +235,7 @@ function NestingSettingsModal({
 
                             <input
                                 type="number"
+                                id={`${fieldId}-stripDifference`}
                                 name="stripDifference"
                                 value={localSettings.stripDifference}
                                 onChange={handleChange}
@@ -248,11 +256,12 @@ function NestingSettingsModal({
 
                         {/* Number of 2D placement orderings to compare. */}
                         <div>
-                            <label className="mb-1 block text-sm text-gray-300">
+                            <label htmlFor={`${fieldId}-optimizationPasses`} className="mb-1 block text-sm text-gray-300">
                                 Optimierungspässe (2D)
                             </label>
                             <input
                                 type="number"
+                                id={`${fieldId}-optimizationPasses`}
                                 name="optimizationPasses"
                                 min="0"
                                 max="8"
@@ -266,7 +275,7 @@ function NestingSettingsModal({
                         {/* Sheet Offset */}
 
                         <div>
-                            <label className="
+                            <label htmlFor={`${fieldId}-sheetOffset`} className="
                                 mb-1
                                 block
                                 text-sm
@@ -277,6 +286,7 @@ function NestingSettingsModal({
 
                             <input
                                 type="number"
+                                id={`${fieldId}-sheetOffset`}
                                 name="sheetOffset"
                                 value={localSettings.sheetOffset}
                                 onChange={handleChange}
@@ -414,7 +424,7 @@ function NestingSettingsModal({
                             hover:bg-blue-500
                         "
                     >
-                        Speichern
+                        {saveLabel}
                     </button>
 
                 </div>

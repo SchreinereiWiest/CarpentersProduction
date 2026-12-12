@@ -98,7 +98,8 @@ export const isProjectOffline = async projectId => {
 export const shouldCacheApiResponse = async url => {
     if (String(url).includes("/generated/")
         || String(url).includes("/files/download/")
-        || String(url).includes("/api/settings/")) return false;
+        || String(url).includes("/api/settings/")
+        || String(url).includes("/api/praxis")) return false;
     // Alle normalen GET-Antworten werden automatisch lokal vorgehalten. Beim
     // nächsten Online-Abruf bleibt der Server die Quelle der Wahrheit; der
     // Cache dient als sofort verfügbare Rückfallebene.

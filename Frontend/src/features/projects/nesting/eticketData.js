@@ -6,7 +6,7 @@ const dimension = input => {
   return Number.isFinite(number) ? new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(number) : value(input);
 };
 
-export function createNestingEticketData({ projectId, project, customer, plate, productionPath }) {
+export function createNestingEticketData({ projectId, project, customer, praxisId, praxisRevision, title, plate, productionPath }) {
   const part = plate?.original ?? {};
   const edgeEntries = [
     ["U", part.EBID ?? plate?.EdgeB],
@@ -20,9 +20,12 @@ export function createNestingEticketData({ projectId, project, customer, plate, 
 
   return normalizeEticketData({
     projectId,
+    praxisId,
+    praxisRevision,
+    displayPid: part.praxisPartNumber,
     pid,
     instanceId: plate?.id,
-    project: project?.title ?? project?.name ?? project?.projectName ?? projectId,
+    project: title ?? project?.title ?? project?.name ?? project?.projectName ?? projectId,
     customer: customer?.companyName ?? customer?.name ?? [customer?.firstName, customer?.lastName].filter(Boolean).join(" "),
     partName: part.Objektname ?? part.name,
     cabinet: part.cabinetName ?? part.korpusName ?? part.CabinetName ?? part.parentName,

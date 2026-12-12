@@ -1,3 +1,4 @@
+import PraxisPage from "../features/praxis/PraxisPage.jsx";
 import ProductionHome from "../features/work-areas/ProductionHome.jsx";
 import { Navigate, Route, Routes, useParams } from "react-router";
 
@@ -101,6 +102,7 @@ export default function AppRouter() {
 
           <Route path="/Arbeitsvorbereitung" element={protectedPage(<WorkAreaAccess areaId="preparation"><PreparationHome /></WorkAreaAccess>)} />
           <Route path="/Fertigung" element={protectedPage(<ProductionHome />, "user", ["work-preparation"])} />
+          <Route path="/Fertigung/Praxis/:jobId?" element={protectedPage(<PraxisPage />, "user", ["work-preparation"])} />
           <Route path="/Projects" element={protectedPage(<ProjectOverviewPage />)} />
           <Route path="/Calendar" element={protectedPage(<CalendarPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/:projectId" element={protectedPage(<ProjectHomePage />, "user", ["work-preparation"])} />

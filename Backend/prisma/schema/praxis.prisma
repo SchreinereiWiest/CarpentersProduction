@@ -1,0 +1,20 @@
+model PraxisNestingJob {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId             String   @map("tenant_id") @db.Uuid
+  createdById          String?  @map("created_by") @db.Uuid
+  title                String
+  parts                Json     @default("[]")
+  nesting              Json     @default("[]")
+  settings             Json     @default("[]")
+  revision             Int      @default(1)
+  partsRevision        Int      @default(1) @map("parts_revision")
+  nestingPartsRevision Int?     @map("nesting_parts_revision")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at")
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy User?  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, updatedAt(sort: Desc), id])
+  @@map("praxis_nesting_jobs")
+}

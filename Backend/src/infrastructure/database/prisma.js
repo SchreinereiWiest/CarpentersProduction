@@ -26,6 +26,7 @@ const TENANT_DELEGATES = new Set([
     "customer",
     "customerAddress",
     "project",
+    "praxisNestingJob",
     "projectPreflightRun",
     "projectPreflightFile",
     "communication",

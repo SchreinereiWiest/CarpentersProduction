@@ -15,7 +15,7 @@ function SvgPart({ item, strip, offsetX, cncSettings, onPointerDown }) {
   return <g transform={`translate(${left} ${top})`} onPointerDown={event => onPointerDown(event, strip, plate)} className="cursor-pointer">
     <rect data-nesting-part={plate.id} width={width} height={height} fill={plate.color || "#60a5fa"} />
     <CncPartOverlay plate={plate} width={width} height={height} cncSettings={cncSettings} />
-    {labelFits && <g pointerEvents="none" fill="#07111f" textAnchor="middle"><text x={width / 2} y={height / 2 - 20} fontSize="52" fontWeight="700">PID {plate.original?.PID ?? plate.id}</text><text x={width / 2} y={height / 2 + 42} fontSize="38">{plate.original?.Objektname ?? "Bauteil"}</text></g>}
+    {labelFits && <g pointerEvents="none" fill="#07111f" textAnchor="middle"><text x={width / 2} y={height / 2 - 20} fontSize="52" fontWeight="700">PID {plate.original?.praxisPartNumber ?? plate.original?.PID ?? plate.id}</text><text x={width / 2} y={height / 2 + 42} fontSize="38">{plate.original?.Objektname ?? "Bauteil"}</text></g>}
   </g>;
 }
 

@@ -1,3 +1,5 @@
+import { countUnplacedParts } from "@Engine/nesting/cutStatus.js";
+import { isPartGroup } from "@Engine/shared/part-list.js";
 import { isNestingStale } from "@Engine/nesting/partListFreshness.js";
 import { visiblePartList } from "@Engine/shared/part-list.js";
 import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
@@ -27,16 +29,13 @@ import {
     saveStripPositions
 } from '@Engine/nesting/placement/rebuildStripPositions.js';
 import NestingSettingsModal from "./nestingSettingsModal.jsx"
-import {getProjectFile, uploadProjectFile} from "../../../shared/cache/project-cache.js";
-import { getGlobalFile } from "../../../shared/cache/global-cache.js";
-import {downloadFile, uploadJSONFile} from "../../../shared/api/file-api.js";
 import { calculateEdgeRequirements } from "@Engine/nesting/edge-requirements.js";
 import { CALCULATION_SOURCES } from "@Engine/contracts/project/calculation-source.js";
 import {
     filterPartListByMaterial,
     replaceNestingMaterial
 } from "./recalculateMaterial.js";
-import { getProjectRecord } from "../../../shared/projects/project-records.js";
+import { createProjectProductionSource, loadProductionCncSettings } from "../productionSource.js";
 import CutPlanPanel from "./CutPlanPanel.jsx";
 import EticketPrintDialog from "./EticketPrintDialog.jsx";
 import { createNestingEticketData } from "./eticketData.js";
@@ -44,6 +43,7 @@ import { DEFAULT_ETICKET_SETTINGS, normalizeEticketSettings } from "@Engine/etic
 import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
 
 const RECALCULATE_LONG_PRESS_MS = 650;
+const ACTIVE_SHEET_PANEL_TOP = "top-20 xl:top-24";
 
 const edgeLengthFormatter = new Intl.NumberFormat("de-DE", {
     minimumFractionDigits: 2,
@@ -52,424 +52,273 @@ const edgeLengthFormatter = new Intl.NumberFormat("de-DE", {
 
 function NestingView() {
     const { projectId } = useParams();
-    return <NestingEditor key={projectId} projectId={projectId} />;
+    const source = useMemo(() => createProjectProductionSource(projectId), [projectId]);
+    return <div className="flex h-screen overflow-hidden bg-gray-900 text-white">
+        <SideBar selected={2} />
+        <MobileWorkspaceGuard title="Nesting-Editor" />
+        <NestingEditor key={projectId} source={source} header={<ProjectBar selected={4} />} />
+    </div>;
 }
 
-function NestingEditor({ projectId }) {
+function validatePraxisParts(parts, materials) {
+    const rows = visiblePartList(parts).flatMap(root => isPartGroup(root) ? (root.Children ?? []) : [root]);
+    if (!rows.length) throw new Error("Lege mindestens ein Bauteil an, bevor du das Nesting berechnest.");
+    const available = new Set(materials.filter(material => material.kind !== "edge")
+        .map(material => String(material.materialNumber ?? "").trim().toLowerCase()).filter(Boolean));
+    const invalid = rows.find(row => !available.has(String(row.MID ?? "").trim().toLowerCase()));
+    if (invalid) throw new Error(`Wähle für „${invalid.Objektname}“ ein gültiges Plattenmaterial.`);
+    const invalidSize = rows.find(row => ["L", "B", "T"].some(field => !Number.isFinite(Number(row[field])) || Number(row[field]) <= 0));
+    if (invalidSize) throw new Error(`Prüfe die Maße von „${invalidSize.Objektname}“.`);
+}
 
-    const [customer, setCustomer] = useState(null);
-    const [project, setProject] = useState(null);
+function alignMaterialSettings(parts, oldNesting, settings) {
+    if (!oldNesting?.length) return settings;
+    const key = row => JSON.stringify([row.MID, Number(row.T)]);
+    const old = new Map(oldNesting.map((sheet, index) => [key(sheet), settings[index] ?? sheet.settings]));
+    const rows = visiblePartList(parts).flatMap(root => isPartGroup(root) ? (root.Children ?? []) : [root]);
+    return [...new Set(rows.map(key))].map(material => old.get(material) ?? {});
+}
+
+export function NestingEditor({ source, header, revision, title }) {
+    const praxis = source.kind === "praxis";
+    const [metadata, setMetadata] = useState(() => praxis ? null : { projectId: source.id });
     const [cncSettings, setCncSettings] = useState(() => ({
         eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), printerConfigured: false }
     }));
-
     const [content, setContent] = useState(null);
     const [storageMaterials, setStorageMaterials] = useState([]);
+    const [catalogError, setCatalogError] = useState(false);
 
     const editor = useEditorHistory({ nestingResult: undefined, settings: [defaultSettings] });
     const { nestingResult, settings } = editor.history.present;
+    const { reset } = editor;
     const setNestingResult = update => editor.commit(current => {
         const next = typeof update === "function" ? update(current.nestingResult) : update;
         return next === current.nestingResult ? current : { ...current, nestingResult: next };
     });
-    const setSettings = update => editor.sync(current => ({
-        ...current,
-        settings: typeof update === "function" ? update(current.settings) : update
-    }));
+    const setSettings = update => {
+        const action = praxis ? editor.commit : editor.sync;
+        action(current => ({ ...current, settings: update(current.settings) }));
+    };
     const editorRef = useRef(null);
     const savePending = useRef(false);
     const [savingLayout, setSavingLayout] = useState(false);
     const [savedLayout, setSavedLayout] = useState(null);
+    const [savedSettings, setSavedSettings] = useState(null);
+    const [storedStale, setStoredStale] = useState(false);
     const [saveMessage, setSaveMessage] = useState("");
-    const dirty = Boolean(nestingResult && savedLayout !== nestingResult && (editor.canUndo || editor.canRedo));
-    useUnsavedEditorWarning(dirty);
+    const [saveError, setSaveError] = useState("");
+    const dirty = Boolean(nestingResult && savedLayout !== nestingResult && (editor.canUndo || editor.canRedo))
+        || (praxis && savedSettings && settings !== savedSettings);
+    useUnsavedEditorWarning(Boolean(dirty || (praxis && savingLayout)), { guardHistory: praxis });
 
-    const [loadingGeneratedData, setLoadingGeneratedData] = useState(false);
-    const [loadingListData, setLoadingListData] = useState(false);
-
+    const [loadingGeneratedData, setLoadingGeneratedData] = useState(true);
     const [showSettings, setShowSettings] = useState(false);
     const [rebuildOnRemove, setRebuildOnRemove] = useState(true);
     const recalculatePressTimerRef = useRef(null);
     const longRecalculationTriggeredRef = useRef(false);
 
-    async function loadStorageMaterials() {
+    async function readMaterials() {
         try {
-            const response = await axios.get("/api/materials/get");
-            const materials = Array.isArray(response.data?.materials)
-                ? response.data.materials
-                : [];
-            setStorageMaterials(materials);
-            return materials;
-        } catch (error) {
-            console.error("Storage-Materialien konnten nicht geladen werden", error);
-            setStorageMaterials([]);
-            return [];
+            const { data } = await axios.get("/api/materials/get");
+            return { materials: Array.isArray(data?.materials) ? data.materials : [], unavailable: false };
+        } catch {
+            return { materials: [], unavailable: true };
         }
     }
 
-    const loadListData = async () => {
+    async function getCalculationMaterials() {
+        if (storageMaterials.length) return storageMaterials;
+        const { materials, unavailable } = await readMaterials();
+        setCatalogError(unavailable);
+        if (praxis && unavailable) throw new Error("Der Materialkatalog konnte nicht geladen werden.");
+        setStorageMaterials(materials);
+        return materials;
+    }
 
-            setLoadingListData(true);
-
-            try {
-
-                const data =
-                    await getProjectFile({
-
-                        projectId,
-
-                        file: "list.json",
-
-                        loadFromServer: {download: downloadFile, path:`/api/projects/generated/${projectId}/list`}
-
-                    });
-
-
-                // Datei existiert bereits
-                if (data) {
-                    return data;
-                }
-
-                //datei existiert nicht -> neu erstellen und hochladen
-                console.warn("Keine datei vorhanden!");
-
-            } catch (error) {
-
-                console.error(
-                    "Generated data konnte nicht geladen werden",
-                    error
-                );
-
-            } finally {
-
-                setLoadingListData(false);
-
-            }
-
+    function resultsState(data, plannedSettings) {
+        return {
+            nestingResult: data,
+            settings: plannedSettings?.length ? plannedSettings.map(setting => ({ ...defaultSettings, ...setting }))
+                : data?.length ? data.map(sheet => ({ ...defaultSettings, ...sheet.settings })) : [defaultSettings]
         };
-
-    async function createdata(userSettings, materialCatalog) {
-        if (!projectId) {
-            return;
-        }
-
-        const processedData = await loadListData();
-
-        if (!processedData) return;
-        setContent(visiblePartList(processedData));
-
-        // 3. Wieder mit der lokalen Variable weiterarbeiten
-        const materials = Array.isArray(materialCatalog)
-            ? materialCatalog
-            : await loadStorageMaterials();
-        const nestingData = calculateNesting(processedData, userSettings, materials);
-        nestingData.forEach((plate, index) => {
-            setSettings(prev => {
-                const newSettings = [...prev];
-
-                newSettings[index] = {
-                    ...newSettings[index],
-                    ...plate.settings
-                };
-                return newSettings;
-            });
-        });
-        
-        editor.sync(current => ({ ...current, nestingResult: nestingData }));
-
-
-        return nestingData;
     }
 
-    async function UploadData(materialCatalog) {
-        // Datei existiert nicht
-                const generatedData = await createdata(settings, materialCatalog);
-                
-                editor.sync(current => ({ ...current, nestingResult: generatedData }));
+    function acceptNesting(data, plannedSettings, stale = false) {
+        const next = resultsState(data, plannedSettings);
+        reset(next);
+        setSavedLayout(next.nestingResult ?? null);
+        setSavedSettings(next.settings);
+        setStoredStale(stale);
+    }
 
-                if (!generatedData) return;
+    useEffect(() => {
+        let active = true;
+        source.loadMetadata().then(result => { if (active) setMetadata(result); }).catch(() => {});
+        loadProductionCncSettings().then(result => { if (active) setCncSettings(result); });
 
-                const response = await uploadProjectFile({
-                
-                    projectId,
-        
-                    file: "nesting.json",
-        
-                    data: generatedData,
-                    calculationSource: CALCULATION_SOURCES.CLIENT,
-                    uploadFunction: {upload: uploadJSONFile, path:`/api/projects/generated/${projectId}/nesting`}
-                });
+        async function load() {
+            try {
+                const [file, parts, catalog] = await Promise.all([
+                    source.loadNesting(), source.loadParts().catch(error => {
+                        if (praxis) throw error;
+                        return null;
+                    }), readMaterials()
+                ]);
+                if (!active) return;
+                setContent(visiblePartList(parts));
+                setStorageMaterials(catalog.materials);
+                setCatalogError(catalog.unavailable);
 
-                const authoritativeData = response?.data ?? generatedData;
-                editor.reset({ nestingResult: authoritativeData, settings: authoritativeData.map(sheet => ({ ...defaultSettings, ...sheet.settings })) });
-                setSavedLayout(authoritativeData);
-                void response?.syncPromise?.then((syncResponse) => {
-                    if (syncResponse?.calculationSource === CALCULATION_SOURCES.SERVER && Array.isArray(syncResponse.data)) {
-                        editor.sync(current => current.nestingResult === authoritativeData ? { ...current, nestingResult: syncResponse.data } : current);
-                        setSavedLayout(syncResponse.data);
-                    }
-                });
-                return authoritativeData;
-
+                if (file.data) {
+                    const data = migrateNestingPartIdentities(file.data).map(sheet => {
+                        const material = findStorageMaterial(sheet.MID, sheet.T, catalog.materials);
+                        return {
+                            ...sheet,
+                            storageMaterialFound: Boolean(material),
+                            storageMaterialFallback: !material,
+                            storageMaterialName: material?.name ?? null,
+                            storageMaterialHasGrain: material?.maser === true,
+                            settings: {
+                                ...defaultSettings,
+                                ...sheet.settings,
+                                allowRotation: material?.maser === true ? false : (sheet.settings?.allowRotation ?? defaultSettings.allowRotation)
+                            }
+                        };
+                    });
+                    acceptNesting(data, file.settings, file.stale);
+                } else if (!praxis && parts && file.calculationSource !== CALCULATION_SOURCES.SERVER) {
+                    const data = calculateNesting(parts, [defaultSettings], catalog.materials);
+                    const queued = await source.saveNesting(data, { calculationSource: CALCULATION_SOURCES.CLIENT });
+                    if (!active) return;
+                    acceptNesting(queued?.data ?? data);
+                    void queued?.syncPromise?.then(result => {
+                        if (active && result?.calculationSource === CALCULATION_SOURCES.SERVER && Array.isArray(result.data)) {
+                            editor.sync(current => current.nestingResult === (queued?.data ?? data)
+                                ? resultsState(result.data) : current);
+                            setSavedLayout(result.data);
+                        }
+                    });
+                } else {
+                    acceptNesting(undefined, file.settings);
+                }
+            } catch (error) {
+                if (active) setSaveError(error.message || "Das Nesting konnte nicht geladen werden.");
+            } finally {
+                if (active) setLoadingGeneratedData(false);
             }
+        }
 
-    async function recalculateActiveMaterial() {
-        if (!projectId || !activeSheet || !Array.isArray(nestingResult) || savePending.current) return;
+        void load();
+        return () => { active = false; };
+    // Each adapter represents a single mounted production context.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [source]);
+
+    async function recalculate({ all = false } = {}) {
+        if (loadingGeneratedData || savePending.current || (!all && !activeSheet)) return;
+        if (praxis && nestingResult?.length && !window.confirm(all
+            ? "Das Nesting neu berechnen? Die manuelle Anordnung und Fertigmarkierungen werden ersetzt."
+            : "Dieses Material neu berechnen? Seine manuelle Anordnung und Fertigmarkierungen werden ersetzt.")) return;
+
         savePending.current = true;
         setSavingLayout(true);
         setSaveMessage("");
+        setSaveError("");
         try {
-            const processedData = await loadListData();
-            if (!processedData) return;
-            setContent(visiblePartList(processedData));
-
-            const materialContent = filterPartListByMaterial(processedData, activeSheet);
-            if (materialContent.length === 0) return;
-
-            const materials = storageMaterials.length > 0
-                ? storageMaterials
-                : await loadStorageMaterials();
-            const [recalculatedSheet] = calculateNesting(
-                materialContent,
-                [activeSettingsForSheet],
-                materials
-            );
-            if (!recalculatedSheet) return;
-
-            const generatedData = replaceNestingMaterial(
-                nestingResult,
-                activeSheetIndex,
-                recalculatedSheet
-            );
-
-            editor.commit(current => {
-                const nextSettings = [...current.settings];
-                nextSettings[activeSheetIndex] = { ...nextSettings[activeSheetIndex], ...recalculatedSheet.settings };
-                return { nestingResult: generatedData, settings: nextSettings };
+            const parts = await source.loadParts();
+            if (!parts) throw new Error("Für die Berechnung fehlt eine Teileliste.");
+            setContent(visiblePartList(parts));
+            const materials = await getCalculationMaterials();
+            if (praxis) validatePraxisParts(parts, materials);
+            const input = all ? parts : filterPartListByMaterial(parts, activeSheet);
+            if (!input.length) throw new Error("Für dieses Material sind keine Bauteile vorhanden. Berechne das gesamte Nesting neu.");
+            const calculationSettings = all
+                ? (praxis ? alignMaterialSettings(parts, nestingResult, settings) : settings)
+                : [settings[activeSheetIndex] ?? activeSettingsForSheet];
+            const computed = calculateNesting(input, calculationSettings, materials);
+            if (!computed.length && praxis) throw new Error("Die Berechnung hat keine Platten erzeugt.");
+            const data = all ? computed : replaceNestingMaterial(nestingResult, activeSheetIndex, computed[0]);
+            const nextSettings = all ? data.map(sheet => sheet.settings)
+                : settings.map((setting, index) => index === activeSheetIndex ? computed[0].settings : setting);
+            const response = await source.saveNesting(data, {
+                settings: nextSettings, calculationSource: CALCULATION_SOURCES.CLIENT, calculated: true
             });
-
-            const response = await uploadProjectFile({
-                projectId,
-                file: "nesting.json",
-                data: generatedData,
-                calculationSource: CALCULATION_SOURCES.CLIENT,
-                uploadFunction: {
-                    upload: uploadJSONFile,
-                    path: `/api/projects/generated/${projectId}/nesting`
-                }
-            });
-
-            const syncResult = response?.syncPromise ? await response.syncPromise : response;
-            await awaitProjectSaves([syncResult]);
-            const authoritativeData = syncResult?.data ?? response?.data ?? generatedData;
-            editor.sync(current => current.nestingResult === generatedData ? { ...current, nestingResult: authoritativeData } : current);
-            setSavedLayout(authoritativeData);
-            setSaveMessage(syncResult?.status === "pending" || syncResult?.status === "local" ? "Lokal gespeichert" : "Gespeichert");
-            return authoritativeData;
+            const sync = response?.syncPromise ? await response.syncPromise : response;
+            const result = await awaitProjectSaves([sync]);
+            const authoritative = sync?.data ?? response?.data ?? data;
+            const next = resultsState(authoritative, praxis ? (response?.settings ?? nextSettings) : undefined);
+            if (all) {
+                reset(next);
+                setActiveSheetIndex(0);
+            } else {
+                editor.commit(next);
+            }
+            setActiveStrip(null);
+            setActivePartSelection(null);
+            setSavedLayout(next.nestingResult);
+            setSavedSettings(next.settings);
+            setStoredStale(Boolean(response?.stale));
+            setSaveMessage(result.status === "local" ? "Lokal gespeichert" : "Gespeichert");
         } catch (error) {
-            console.error("Nesting-Berechnung konnte nicht gespeichert werden", error);
-            setSaveMessage("Speichern fehlgeschlagen");
+            setSaveError(error.response?.data?.message || error.message || "Die Berechnung konnte nicht gespeichert werden.");
         } finally {
             savePending.current = false;
             setSavingLayout(false);
         }
     }
 
-    const startRecalculatePress = (event) => {
-        if (event.pointerType === "mouse" && event.button !== 0) return;
-
+    const startRecalculatePress = event => {
+        if (praxis || (event.pointerType === "mouse" && event.button !== 0)) return;
         clearTimeout(recalculatePressTimerRef.current);
         longRecalculationTriggeredRef.current = false;
         recalculatePressTimerRef.current = setTimeout(() => {
             longRecalculationTriggeredRef.current = true;
-            void UploadData();
+            void recalculate({ all: true });
         }, RECALCULATE_LONG_PRESS_MS);
     };
-
-    const finishRecalculatePress = () => {
-        clearTimeout(recalculatePressTimerRef.current);
-        recalculatePressTimerRef.current = null;
-    };
-
+    const finishRecalculatePress = () => clearTimeout(recalculatePressTimerRef.current);
     const handleRecalculateClick = () => {
         if (longRecalculationTriggeredRef.current) {
             longRecalculationTriggeredRef.current = false;
             return;
         }
-
-        void recalculateActiveMaterial();
+        void recalculate();
     };
-
-    useEffect(() => () => {
-        clearTimeout(recalculatePressTimerRef.current);
-    }, []);
+    useEffect(() => () => clearTimeout(recalculatePressTimerRef.current), []);
 
     async function saveNestingLayout() {
         if (!canSaveLayout || savePending.current) return;
         savePending.current = true;
         setSavingLayout(true);
         setSaveMessage("");
+        setSaveError("");
         try {
-            const result = await awaitProjectSaves([uploadProjectFile({
-                projectId,
-                file: "nesting.json",
-                data: nestingResult,
-                uploadFunction: {
-                    upload: uploadJSONFile,
-                    path: `/api/projects/generated/${projectId}/nesting`
-                }
-            })]);
-            setSavedLayout(nestingResult);
+            const response = praxis && (!nestingResult || nestingResult === savedLayout)
+                ? await source.saveSettings(settings)
+                : await source.saveNesting(nestingResult, { settings });
+            const result = await awaitProjectSaves([response]);
+            setSavedLayout(nestingResult ?? null);
+            setSavedSettings(settings);
+            if (response?.stale !== undefined) setStoredStale(response.stale);
             setSaveMessage(result.status === "local" ? "Lokal gespeichert" : "Gespeichert");
         } catch (error) {
-            console.error("Nesting-Layout konnte nicht gespeichert werden", error);
-            setSaveMessage("Speichern fehlgeschlagen");
+            setSaveError(error.response?.data?.message || error.message || "Das Nesting konnte nicht gespeichert werden.");
         } finally {
             savePending.current = false;
             setSavingLayout(false);
         }
     }
 
-    //fetch project and customer data
-    useEffect(() => {
-        const fetchProject = async () => {
-            const project = await getProjectRecord(projectId);
-            setProject(project);
-            if (project.customer) {
-                setCustomer(project.customer);
-            } else if (project.customerId) {
-                const customerdata = await axios.get(`/api/customers/get/${project.customerId}`);
-                setCustomer(customerdata.data.customer);
-            } else {
-                setCustomer(null);
-            }
-
-        };
-
-        fetchProject();
-    }, [projectId]);
-
-    useEffect(() => {
-        if (!projectId) return;
-        Promise.allSettled([
-            getGlobalFile({
-                file: "settings-cnc.json",
-                loadFromServer: { download: downloadFile, path: "/api/settings/cnc" }
-            }),
-            axios.get("/api/etickets/settings")
-        ]).then(([cncResult, eticketResult]) => {
-            const data = cncResult.status === "fulfilled" ? cncResult.value : null;
-            const publicEticket = eticketResult.status === "fulfilled" ? eticketResult.value.data : null;
-            const source = publicEticket ?? data?.eticket ?? DEFAULT_ETICKET_SETTINGS;
-            setCncSettings({
-                ...(data ?? {}),
-                eticket: {
-                    ...normalizeEticketSettings(source),
-                    printerConfigured: publicEticket?.printerConfigured ?? Boolean(data?.eticket?.printer?.host)
-                }
-            });
-        });
-    }, [projectId]);
-
-    //fetch nesting json file
-    useEffect(() => {
-
-        if (!projectId) {
-            return;
-        }
-
-        const loadGeneratedData = async () => {
-
-            setLoadingGeneratedData(true);
-
-            try {
-
-                const [materials, { data, calculationSource }] = await Promise.all([
-                    loadStorageMaterials(),
-                    getProjectFile({
-                        projectId,
-                        file: "nesting.json",
-                        includeCalculationSource: true,
-                        loadFromServer: {download: downloadFile, path:`/api/projects/generated/${projectId}/nesting`}
-                    })
-                ]);
-
-
-                // Datei existiert bereits
-                if (data) {
-                    const migratedData = migrateNestingPartIdentities(data);
-
-                    migratedData.forEach((sheet) => {
-                        const storageMaterial = findStorageMaterial(
-                            sheet.MID,
-                            sheet.T,
-                            materials
-                        );
-                        sheet.storageMaterialFound = Boolean(storageMaterial);
-                        sheet.storageMaterialFallback = !storageMaterial;
-                        sheet.storageMaterialName = storageMaterial?.name ?? null;
-                        sheet.storageMaterialHasGrain = storageMaterial?.maser === true;
-                        sheet.settings = {
-                            ...defaultSettings,
-                            ...sheet.settings,
-                            allowRotation: storageMaterial?.maser === true
-                                ? false
-                                : (sheet.settings?.allowRotation ?? defaultSettings.allowRotation)
-                        };
-                    });
-
-                    editor.reset({
-                        nestingResult: migratedData,
-                        settings: migratedData.map(sheet => ({ ...defaultSettings, ...sheet.settings }))
-                    });
-                    setSavedLayout(migratedData);
-
-                    return;
-
-                }
-
-                // Die Serverkennung entscheidet, wer das initiale Nesting erzeugt.
-                // Ohne Kennung bleibt das Verhalten zu älteren Backends kompatibel.
-                if (calculationSource !== CALCULATION_SOURCES.SERVER) {
-                    await UploadData(materials);
-                }
-
-
-            } catch (error) {
-
-                console.error(
-                    "Generated data konnte nicht geladen werden",
-                    error
-                );
-
-            } finally {
-
-                const processedData = await loadListData();
-
-                if (processedData) setContent(visiblePartList(processedData));
-                setLoadingGeneratedData(false);
-
-            }
-
-
-        };
-
-
-        loadGeneratedData();
-
-        
-
-    }, [projectId]);
-
-
     const [activeSheetIndex, setActiveSheetIndex] = useState(0);
     const activeSheet = nestingResult?.[activeSheetIndex];
-    const nestingStale = useMemo(() => isNestingStale(content, nestingResult), [content, nestingResult]);
-    const activeMaterialEdgeRequirements = useMemo(
-        () => calculateEdgeRequirements(nestingResult, nestingResult?.[activeSheetIndex]?.MID, storageMaterials),
-        [nestingResult, activeSheetIndex, storageMaterials]
-    );
-    const activeSettingsForSheet = settings[activeSheetIndex] ?? activeSheet?.settings ?? defaultSettings;
+    const nestingStale = storedStale || isNestingStale(content, nestingResult);
+    const unplaced = praxis ? countUnplacedParts(nestingResult) : 0;
+    const activeMaterialEdgeRequirements = calculateEdgeRequirements(nestingResult, activeSheet?.MID, storageMaterials);
+    const activeSettingsForSheet = (praxis && activeSheet?.settings) || settings[activeSheetIndex] || activeSheet?.settings || defaultSettings;
+    const plannedSettings = settings[activeSheetIndex] ?? defaultSettings;
+    const settingsAwaitCalculation = praxis && activeSheet && Object.keys(plannedSettings)
+        .some(key => JSON.stringify(plannedSettings[key]) !== JSON.stringify(activeSheet.settings[key] ?? defaultSettings[key]));
     const isDirect2DNesting = activeSettingsForSheet.nestingMode === "2d";
 
     const [activeStrip, setActiveStrip] = useState(null);
@@ -501,11 +350,11 @@ function NestingEditor({ projectId }) {
         ].find(candidate => String(candidate.id) === String(stripId));
         if (strip) selectStrip(strip);
     };
-    const activeEticketData = activePartSelection?.plate?.original?.PID
+    const activeEticketData = metadata && (!praxis || (!dirty && !nestingStale && !unplaced)) && activePartSelection?.plate?.original?.PID
         ? createNestingEticketData({
-            projectId,
-            project,
-            customer,
+            ...metadata,
+            praxisRevision: revision,
+            title,
             plate: activePartSelection.plate,
             productionPath: isDirect2DNesting ? "2d" : "1d"
         })
@@ -518,7 +367,7 @@ function NestingEditor({ projectId }) {
             cutOrientation: stripToRemove.cutOrientation ?? stripToRemove.type ?? "vertical",
             rotation: stripToRemove.rotation ?? 0
         };
-        const activeSettings = settings[activeSheetIndex] ?? activeSheet?.settings ?? defaultSettings;
+        const activeSettings = activeSettingsForSheet;
         setActiveStrip(pooledStrip);
 
         if (!rebuildOnRemove) {
@@ -664,7 +513,7 @@ function NestingEditor({ projectId }) {
                 );
                 if (!strip) return sheet;
 
-                const activeSettings = settings[index] ?? sheet.settings ?? defaultSettings;
+                const activeSettings = praxis ? (sheet.settings ?? defaultSettings) : (settings[index] ?? sheet.settings ?? defaultSettings);
                 const remainingStrips = sheet.strips
                     .filter((candidate) => candidate.id !== stripToRemove.id)
                     .map((candidate) => ({
@@ -738,7 +587,7 @@ function NestingEditor({ projectId }) {
                 : activePoolStrip.cutOrientation ?? activePoolStrip.type,
             rotation: option === "rotation" ? value : activePoolStrip.rotation ?? 0
         };
-        const configuredStrip = configureStripPlacement(activePoolStrip, options, settings[activeSheetIndex]);
+        const configuredStrip = configureStripPlacement(activePoolStrip, options, activeSettingsForSheet);
 
         setNestingResult((currentResult) =>
             currentResult?.map((sheet, index) => {
@@ -761,7 +610,7 @@ function NestingEditor({ projectId }) {
         const existingTargetPlate = activeSheet?.nestingPlates?.find(
             (plate) => plate.id === placement.sheet
         );
-        const activeSettings = settings[activeSheetIndex] ?? defaultSettings;
+        const activeSettings = activeSettingsForSheet;
         const targetPlate = existingTargetPlate ?? (
             placement.createNewPlate
                 ? createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, placement.sheet)
@@ -838,7 +687,7 @@ function NestingEditor({ projectId }) {
 
     // console.log(content);
 
-    const canSaveLayout = Boolean(projectId && nestingResult && !loadingGeneratedData && !loadingListData);
+    const canSaveLayout = !loadingGeneratedData && (praxis ? Boolean(dirty && savedSettings) : Boolean(nestingResult));
     const restoreLayout = action => {
         setActiveStrip(null);
         setActivePartSelection(null);
@@ -856,23 +705,111 @@ function NestingEditor({ projectId }) {
         canRedo: !savingLayout && editor.canRedo
     });
 
+    const controls = <div data-tour="project-nesting-actions" className={praxis
+        ? "flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-700 p-2"
+        : `absolute right-4 top-20 z-20 flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-800/90 px-2 py-2 shadow-lg backdrop-blur xl:top-24 xl:gap-3 xl:px-4 xl:py-3`}>
+        {praxis && <button type="button" className="ui-button ui-button--primary"
+            disabled={loadingGeneratedData || savingLayout} onClick={() => recalculate({ all: true })}>Nesting berechnen</button>}
+
+        <button
+            type="button"
+            role="switch"
+            aria-checked={rebuildOnRemove}
+            title={rebuildOnRemove ? "Rebuild beim Entfernen aktiv" : "Rebuild beim Entfernen aus"}
+            onClick={() => setRebuildOnRemove((enabled) => !enabled)}
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 whitespace-nowrap transition ${rebuildOnRemove ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:bg-gray-700 hover:text-white"}`}
+        >
+            <span>Rebuild</span>
+        </button>
+
+        <button
+            onClick={() => setShowSettings(true)}
+            className="
+                flex
+                items-center
+                xl:gap-3 gap-2
+                rounded-lg
+                border
+                border-gray-700
+                bg-gray-900
+                xl:px-4 px-2
+                py-2
+                whitespace-nowrap
+                text-gray-400
+                transition-all
+                duration-200
+                hover:bg-gray-700
+                hover:text-white
+            "
+        >
+            Einstellungen
+        </button>
+
+        <button type="button" title="Strg+Z" disabled={savingLayout || !editor.canUndo} onClick={() => restoreLayout("undo")} className="rounded border border-gray-700 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
+        <button type="button" title="Strg+Y" disabled={savingLayout || !editor.canRedo} onClick={() => restoreLayout("redo")} className="rounded border border-gray-700 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
+        <button
+            type="button"
+            title="Strg+S"
+            disabled={!canSaveLayout || savingLayout}
+            className="flex items-center rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 whitespace-nowrap text-gray-400 transition hover:bg-gray-700 hover:text-white disabled:opacity-40"
+            onClick={saveNestingLayout}
+        >
+            {savingLayout ? "Speichert …" : "Speichern"}
+        </button>
+        <span role="status" className="text-xs text-gray-400">{dirty ? "Ungespeicherte Änderungen" : saveMessage}</span>
+
+        <button
+            className="
+                flex
+                items-center
+                xl:gap-3 gap-2
+                rounded-lg
+                border
+                border-gray-700
+                bg-gray-900
+                xl:px-4 px-2
+                py-2
+                whitespace-nowrap
+                text-gray-400
+                transition-all
+                duration-200
+                hover:bg-gray-700
+                hover:text-white
+            "
+            onPointerDown={startRecalculatePress}
+            onPointerUp={finishRecalculatePress}
+            onPointerCancel={finishRecalculatePress}
+            onPointerLeave={finishRecalculatePress}
+            onClick={handleRecalculateClick}
+            disabled={loadingGeneratedData || savingLayout || (!activeSheet && praxis)}
+            onContextMenu={(event) => event.preventDefault()}
+            title={praxis ? "Aktuelles Material neu berechnen" : "Klick: aktuelles Material neu berechnen. Gedrückt halten: alle Materialien neu berechnen."}
+        >
+            <span className="xl:font-medium">
+                {praxis ? "Material neu berechnen" : "Neu berechnen"}
+            </span>
+        </button>
+
+    </div>;
+
     return (
-    <div className="bg-gray-900 text-white h-screen flex overflow-hidden">
-
-    <SideBar selected={2} />
-
-    <MobileWorkspaceGuard title="Nesting-Editor" />
-
-    <main ref={editorRef} {...editor.captureProps} className="flex-1 flex flex-col overflow-hidden">
-
-        {/* bleibt immer oben */}
-        <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
-            <ProjectBar selected={4} />
-            {nestingStale && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
-                Die Teileliste wurde geändert. Prüfe das vorhandene Nesting oder berechne es erneut.
-            </p>}
-        </div>
-
+    <section ref={editorRef} {...editor.captureProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {header && <div className="z-20 border-b border-gray-700 bg-gray-900">{header}</div>}
+        {nestingStale && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
+            Die Teileliste wurde geändert. Prüfe das vorhandene Nesting oder berechne es erneut.
+        </p>}
+        {unplaced > 0 && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
+            {unplaced} {unplaced === 1 ? "Bauteil ist" : "Bauteile sind"} auf keiner Platte platziert.
+        </p>}
+        {saveError && <p role="alert" className="bg-red-950 px-4 py-2 text-sm text-red-200">{saveError}</p>}
+        {praxis && catalogError && <p role="status" className="px-4 py-2 text-sm text-amber-300">Materialkatalog derzeit nicht verfügbar.</p>}
+        {settingsAwaitCalculation && <p role="status" className="px-3 py-1 text-sm text-gray-300">
+            Die gewählten Einstellungen wirken bei der nächsten Berechnung.
+        </p>}
+        {praxis && controls}
+        {praxis && !nestingResult?.length && !loadingGeneratedData && <p className="px-3 py-1 text-sm text-gray-300">
+            Für diesen Vorgang ist noch kein Nesting gespeichert.
+        </p>}
             {/* Content-Bereich */} <div className="relative flex-1 overflow-hidden"> {/* Navigation der Hauptplatten
                 */} <div data-tour="project-nesting-sheets" className="absolute xl:top-4 top-2 xl:left-4 left-2 xl:right-4 right-2 z-20">
                     <div className="bg-gray-800/95 backdrop-blur border border-gray-700 rounded-xl shadow-xl xl:p-3 p-2">
@@ -907,7 +844,7 @@ function NestingEditor({ projectId }) {
 
                 </div>
 
-                {activeSheet && ( <div className="absolute xl:top-24 xl:left-4 top-20 left-2 z-20">
+                {activeSheet && ( <div className={`absolute left-2 z-20 xl:left-4 ${ACTIVE_SHEET_PANEL_TOP}`}>
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
                         <div className="text-xs text-gray-400 mb-1"> Aktive Hauptplatte </div>
                         <div className="font-semibold text-white xl:text-md text-sm"> Platte #{activeSheetIndex + 1} </div>
@@ -940,7 +877,7 @@ function NestingEditor({ projectId }) {
                         <div className="text-gray-400 mb-1"><span className="xl:text-sm text-xs">{isDirect2DNesting ? "Aktives Bauteil" : "Aktiver Strip"}</span> <span className="ml-8 font-semibold text-white xl:text-l text-sm">{activeStrip.id}</span></div>
                         <div className="font-semibold text-white xl:text-lg text-sm"> {activeStrip.placedWidth} x {activeStrip.placedHeight} </div>
                         {activeStrip?.plates?.map(plate => (
-                        <button type="button" onClick={() => selectPart({ strip: activeStrip, plate })} className={`block w-full rounded border px-2 py-1 text-left xl:text-lm text-sm ${String(activePartSelection?.plate?.id ?? "") === String(plate.id) ? "border-amber-300 bg-amber-400/10 text-amber-200" : "border-transparent text-gray-500 hover:border-gray-700 hover:text-gray-200"}`} key={plate.id}> {plate.originalWidth} × {plate.originalHeight} · PID {plate.original?.PID ?? "–"} · {plate.original?.Objektname} </button>
+                        <button type="button" onClick={() => selectPart({ strip: activeStrip, plate })} className={`block w-full rounded border px-2 py-1 text-left xl:text-lm text-sm ${String(activePartSelection?.plate?.id ?? "") === String(plate.id) ? "border-amber-300 bg-amber-400/10 text-amber-200" : "border-transparent text-gray-500 hover:border-gray-700 hover:text-gray-200"}`} key={plate.id}> {plate.originalWidth} × {plate.originalHeight} · PID {plate.original?.praxisPartNumber ?? plate.original?.PID ?? "–"} · {plate.original?.Objektname} </button>
                         ))}
                         {activeEticketData && (
                             <button type="button" onClick={() => setShowEticket(true)} className="mt-3 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-blue-500">
@@ -989,103 +926,9 @@ function NestingEditor({ projectId }) {
 
                 </div> )}
 
-                <div data-tour="project-nesting-actions" className="absolute xl:top-24 top-20 right-4 z-20">
-    <div className="
-        flex
-        items-center
-        xl:gap-3 gap-2
-        bg-gray-800/90
-        backdrop-blur
-        border
-        border-gray-700
-        rounded-lg
-        xl:px-4 px-2
-        xl:py-3 py-2
-        shadow-lg
-    ">
+                {!praxis && controls}
 
-        <button
-            type="button"
-            role="switch"
-            aria-checked={rebuildOnRemove}
-            title={rebuildOnRemove ? "Rebuild beim Entfernen aktiv" : "Rebuild beim Entfernen aus"}
-            onClick={() => setRebuildOnRemove((enabled) => !enabled)}
-            className={`flex items-center gap-2 rounded-lg border px-3 py-2 whitespace-nowrap transition ${rebuildOnRemove ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:bg-gray-700 hover:text-white"}`}
-        >
-            <span>Rebuild</span>
-        </button>
-
-        <button
-            onClick={() => setShowSettings(true)}
-            className="
-                flex
-                items-center
-                xl:gap-3 gap-2
-                rounded-lg
-                border
-                border-gray-700
-                bg-gray-900
-                xl:px-4 px-2
-                py-2
-                whitespace-nowrap
-                text-gray-400
-                transition-all
-                duration-200
-                hover:bg-gray-700
-                hover:text-white
-            "
-        >
-            Einstellungen
-        </button>
-
-        <button type="button" title="Strg+Z" disabled={savingLayout || !editor.canUndo} onClick={() => restoreLayout("undo")} className="rounded border border-gray-700 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
-        <button type="button" title="Strg+Y" disabled={savingLayout || !editor.canRedo} onClick={() => restoreLayout("redo")} className="rounded border border-gray-700 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
-        <button
-            type="button"
-            title="Strg+S"
-            disabled={!canSaveLayout || savingLayout}
-            className="flex items-center rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 whitespace-nowrap text-gray-400 transition hover:bg-gray-700 hover:text-white disabled:opacity-40"
-            onClick={saveNestingLayout}
-        >
-            {savingLayout ? "Speichert …" : "Speichern"}
-        </button>
-        <span role="status" className="text-xs text-gray-400">{saveMessage === "Speichern fehlgeschlagen" ? saveMessage : dirty ? "Ungespeicherte Änderungen" : saveMessage}</span>
-
-        <button
-            className="
-                flex
-                items-center
-                xl:gap-3 gap-2
-                rounded-lg
-                border
-                border-gray-700
-                bg-gray-900
-                xl:px-4 px-2
-                py-2
-                whitespace-nowrap
-                text-gray-400
-                transition-all
-                duration-200
-                hover:bg-gray-700
-                hover:text-white
-            "
-            onPointerDown={startRecalculatePress}
-            onPointerUp={finishRecalculatePress}
-            onPointerCancel={finishRecalculatePress}
-            onPointerLeave={finishRecalculatePress}
-            onClick={handleRecalculateClick}
-            onContextMenu={(event) => event.preventDefault()}
-            title="Klick: aktuelles Material neu berechnen. Gedrückt halten: alle Materialien neu berechnen."
-        >
-            <span className="xl:font-medium">
-                Neu berechnen
-            </span>
-        </button>
-
-    </div>
-</div>
-
-                {( <div className="absolute xl:top-44 top-38 right-4 z-20">
+                {( <div className={`absolute right-4 z-20 ${praxis ? `${ACTIVE_SHEET_PANEL_TOP} hidden 2xl:block` : "top-38 xl:top-44"}`}>
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 xl:py-3 py-2 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="text-sm"> Legende: </span> </div>
                         
@@ -1111,7 +954,8 @@ function NestingEditor({ projectId }) {
                 {showSettings && (
 
                     <NestingSettingsModal
-                        settings={settings[activeSheetIndex]}
+                        settings={plannedSettings}
+                        saveLabel={praxis ? "Übernehmen" : undefined}
                         activeSheet={activeSheetIndex}
                         rotationLocked={activeSheet?.storageMaterialHasGrain === true}
                         setSettings={setSettings}
@@ -1127,7 +971,7 @@ function NestingEditor({ projectId }) {
                         setActiveStrip={selectStrip}
                         activeStrip={activeStrip}
                         onSelectPart={selectPart}
-                        settings={settings[activeSheetIndex] ?? defaultSettings}
+                        settings={activeSettingsForSheet}
                         cncSettings={cncSettings}
                         onRemoveStrip={removeStrip}
                         onPlaceStrip={placePoolStrip}
@@ -1145,8 +989,6 @@ function NestingEditor({ projectId }) {
                 />
             )}
 
-    </main>
-
-</div>);
+    </section>);
 }
 export default NestingView
