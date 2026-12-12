@@ -1,6 +1,6 @@
 import GlobalKeybindings from "../../src/shared/workspace/GlobalKeybindings.jsx";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_CABINET } from "@Engine/cabinet/cabinetDefaults.js";
 import CabinetEditorPage from "../../src/features/projects/cabinet/CabinetEditorPage.jsx";
@@ -104,4 +104,32 @@ it.each([
     await waitFor(() => expect(saveCabinetProject).toHaveBeenCalledTimes(2));
     expect(saveCabinetProject.mock.lastCall[0].workspace.placements[first].pageId).toBe(String(sourcePage));
     expect(saveCabinetProject.mock.lastCall[0].workspace.placements[second].pageId).toBe(String(sourcePage));
+});
+
+it.each(["Weiter", "Überspringen"])("öffnet über %s einen erstellbaren Teilelistenentwurf", async action => {
+    const { readPartListDraft } = await import("../../src/features/projects/part-list/partListDraft.js");
+    function Destination() {
+        const { draftId } = useParams();
+        return <output data-testid="handoff-draft">{draftId}</output>;
+    }
+    getProjectFile.mockResolvedValue(null);
+    render(<MemoryRouter initialEntries={["/Projects/Create"]}>
+        <Routes>
+            <Route path="/Projects/Create" element={<CabinetEditorPage />} />
+            <Route path="/Projects/List/Draft/:draftId" element={<Destination />} />
+        </Routes>
+    </MemoryRouter>);
+    await screen.findAllByText("Korpus 1");
+    fireEvent.click(await screen.findByRole("button", { name: action }));
+    const draftId = (await screen.findByTestId("handoff-draft")).textContent;
+    const draft = await readPartListDraft(draftId);
+    expect(draft.projectId).toBeNull();
+    if (action === "Weiter") {
+        expect(draft.cabinets).toHaveLength(1);
+        expect(draft.parts[0]).toMatchObject({ Plattentyp: "KO", Objektname: "Korpus 1" });
+        expect(draft.cabinetWorkspace.placements).toHaveProperty(String(draft.cabinets[0].id));
+    } else {
+        expect(draft.cabinets).toBeNull();
+        expect(draft.parts).toEqual([]);
+    }
 });

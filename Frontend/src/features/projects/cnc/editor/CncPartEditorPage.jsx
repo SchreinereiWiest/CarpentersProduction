@@ -1,3 +1,4 @@
+import { queuePartListSave } from "../../part-list/projectPartList.js";
 import { awaitProjectSaves } from "../../../../shared/cache/project-save-status.js";
 import { activeEditorModal, useEditorCommands } from "../../../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../../shared/workspace/editor-history.js";
@@ -355,7 +356,7 @@ function CncPartEditor() {
         setNotice(null);
         try {
             const parentCabinet = cabinets.find(cabinet => String(cabinet.id) === String(parentCabinetId));
-            if (!parentCabinet) {
+            if (!parentCabinet && !part._manualAdded) {
                 throw new Error("Der Elternkorpus des Bauteils konnte nicht ermittelt werden.");
             }
             const cnc = { ...(part.CNC ?? {}), ...createEmptyCnc(), header: programHeader, operations };
@@ -367,12 +368,8 @@ function CncPartEditor() {
                 ...cnc,
                 header: storedHeader
             };
-            const updatedList = updatePartByKey(partList, requestedPartKey ?? getCncPartKey(part), parentCabinetId, current => {
-                const generatedPart = { ...current };
-                delete generatedPart.manual;
-                delete generatedPart._manualOrigin;
-                return updateCncMachiningVariantProgram(generatedPart, variant?.id, storedCnc);
-            });
+            const updatedList = updatePartByKey(partList, requestedPartKey ?? (part._manualAdded ? part._cncPartKey : null) ?? getCncPartKey(part), parentCabinetId, current =>
+                updateCncMachiningVariantProgram(current, variant?.id, storedCnc));
             const storagePart = variant
                 ? {
                     ...part,
@@ -382,27 +379,25 @@ function CncPartEditor() {
                     CNC: storedCnc
                 }
                 : part;
-            const updatedCabinet = storePartCncInCabinet(parentCabinet, storagePart, operations, { tools, header: storedHeader });
-            const updatedCabinets = cabinets.map(cabinet => String(cabinet.id) === String(parentCabinetId) ? updatedCabinet : cabinet);
-            const result = await awaitProjectSaves([
-                uploadProjectFile({
-                    projectId,
-                    file: "list.json",
-                    data: updatedList,
-                    uploadFunction: { upload: uploadJSONFile, path: `/api/projects/generated/${projectId}/list` }
-                }),
-                uploadProjectFile({
+            let updatedCabinets = cabinets;
+            const uploads = [await queuePartListSave(projectId, updatedList, partList)];
+            if (parentCabinet) {
+                const updatedCabinet = storePartCncInCabinet(parentCabinet, storagePart, operations, { tools, header: storedHeader });
+                updatedCabinets = cabinets.map(cabinet => String(cabinet.id) === String(parentCabinetId) ? updatedCabinet : cabinet);
+                uploads.push(uploadProjectFile({
                     projectId,
                     file: "cabinet.json",
                     data: updatedCabinets,
                     uploadFunction: { upload: uploadJSONFile, path: `/api/projects/generated/${projectId}/cabinet` }
-                })
-            ]);
+                }));
+            }
+            const result = await awaitProjectSaves(uploads);
             setPartList(updatedList);
             setCabinets(updatedCabinets);
             setPart(current => ({ ...current, CNC: cnc }));
             setSavedRevision(revision);
-            setNotice({ type: "success", message: result.status === "local" ? "CNC-Programm und Korpuskonfiguration lokal gespeichert." : "CNC-Programm und Korpuskonfiguration gespeichert." });
+            const savedContent = parentCabinet ? "CNC-Programm und Korpuskonfiguration" : "CNC-Programm";
+            setNotice({ type: "success", message: `${savedContent}${result.status === "local" ? " lokal" : ""} gespeichert.` });
         } catch (error) {
             console.error("Manuelle CNC-Bearbeitung konnte nicht gespeichert werden:", error);
             setNotice({ type: "error", message: "Die CNC-Bearbeitung konnte nicht gespeichert werden." });

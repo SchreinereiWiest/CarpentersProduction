@@ -19,6 +19,31 @@ import { getCncConfig } from "../cnc/compiler/cncHelpers.js";
 import { getLegraboxInsetFronts } from "../sektions/front/frontAttachments.js";
 import { getCncPartKey } from "../cnc/manualPrograms.js";
 
+function getVariantSourcePaths(cabinet) {
+  const paths = new Map();
+  const visit = (value, path) => {
+    if (!value || typeof value !== "object") return;
+    if (value.id != null) paths.set(value.id, path);
+    Object.entries(value).forEach(([key, child]) => visit(child, `${path}/${key}`));
+  };
+  visit(cabinet.sections, "sections");
+  visit(cabinet.fronts, "fronts");
+  return paths;
+}
+
+function getPartSourceId(part, variantSourcePaths) {
+  const source = part.Source;
+  if (!source) return part._generatedId;
+  // Equivalent linked variants can be compacted and re-expanded with fresh internal IDs.
+  const key = id => variantSourcePaths?.get(id) ?? id;
+  return JSON.stringify([
+    part._cabinetId, source.type, source.role, key(source.frontId),
+    key(source.sectionId), key(source.wallId), key(source.functionId) ?? source.functionIndex,
+    source.shelfIndex, source.drawerIndex,
+    source.role === "side" ? source.instances?.[0]?.side : null
+  ]);
+}
+
 const getSideMachiningVariant = (part, quantity) => {
   const instance = Array.isArray(part?.Source?.instances)
     ? part.Source.instances[0]
@@ -36,6 +61,7 @@ const getSideMachiningVariant = (part, quantity) => {
     partKey: getCncPartKey(part),
     partId: part.PID ?? null,
     generatedId: part._generatedId ?? null,
+    sourceId: part._sourceId ?? null,
     cabinetId: part._cabinetId ?? null,
     cnc
   };
@@ -249,6 +275,7 @@ const createGroupRoot = (name, children = [], hardware = []) => {
   return {
     PID: nextPID(),
     _generatedId: `group:${name}`,
+    _sourceSystem: "cabinet",
     BPID: "",
     Objektname: name,
     Plattentyp: "KO",
@@ -294,6 +321,7 @@ const createGroupRoot = (name, children = [], hardware = []) => {
     const root = {
       PID: nextPID(),
       _generatedId: `${cabinet.id}:root`,
+      _sourceSystem: "cabinet",
       _cabinetId: cabinet.id,
       _linkedCabinetGroupId: cabinet.linkedCabinetGroupId ?? null,
       _linkedCabinetBaseName: cabinet.linkedCabinetBaseName ?? cabinet.name,
@@ -411,9 +439,12 @@ const createGroupRoot = (name, children = [], hardware = []) => {
     // CNC auf ALLE Korpus-Teile anwenden
     // ----------------------------------------------------------
 
+    const variantSourcePaths = cabinet.linkedCabinetGroupId ? getVariantSourcePaths(cabinet) : null;
     allChildren.forEach(part => {
       part._generatedId = `${cabinet.id}:part:${Number(part.PID) - cabinetStartPid}`;
       part._cabinetId = cabinet.id;
+      part._sourceSystem = "cabinet";
+      part._sourceId = getPartSourceId(part, variantSourcePaths);
     });
 
     let compiledChildren = compileCnc(
@@ -455,6 +486,8 @@ const createGroupRoot = (name, children = [], hardware = []) => {
           PID: part.PID,
           _generatedId: part._generatedId,
           _cabinetId: cabinet.id,
+          _sourceSystem: part._sourceSystem,
+          _sourceId: part._sourceId,
           CNC: part.CNC,
           Source: part.Source
         }];
@@ -466,6 +499,9 @@ const createGroupRoot = (name, children = [], hardware = []) => {
           ...part,
           PID: nextPID(),
           _generatedId: `${cabinet.id}:preset:${index + 1}`,
+          _sourceId: `${cabinet.id}:preset:${index + 1}`,
+          _sourceSystem: "cabinet",
+          _manualAdded: false,
           _cabinetId: cabinet.id
         }));
 
@@ -527,6 +563,8 @@ const createGroupRoot = (name, children = [], hardware = []) => {
       if (part.Source) {
         part._partInstances = [{
           cabinetId: cabinet.id,
+          sourceId: part._sourceId,
+          generatedId: part._generatedId,
           source: part.Source,
           quantity: Number(part.Anzahl)
         }];

@@ -6,6 +6,24 @@ const variantSuffix = (variant, index) => {
     return String(index + 1);
 };
 
+function uniqueKeys(values) {
+    const reserved = new Set(values);
+    const used = new Set();
+    return values.map(value => {
+        let result = value;
+        let ordinal = 2;
+        while (used.has(result)) {
+            do {
+                result = `${value}-${ordinal++}`;
+            } while (reserved.has(result));
+        }
+        used.add(result);
+        return result;
+    });
+}
+
+const variantIds = variants => uniqueKeys(variants.map((variant, index) => String(variant.id ?? index + 1)));
+
 export const expandCncMachiningVariants = part => {
     const variants = Array.isArray(part?.CNC?.machiningVariants)
         ? part.CNC.machiningVariants
@@ -15,8 +33,11 @@ export const expandCncMachiningVariants = part => {
         return [part];
     }
 
-    return variants.map((variant, index) => {
-        const suffix = variantSuffix(variant, index);
+    const suffixes = uniqueKeys(variants.map(variantSuffix));
+    const ids = variantIds(variants);
+    return variants.flatMap((variant, index) => {
+        if (variant.quantity === 0) return [];
+        const suffix = suffixes[index];
         const variantCnc = variant?.cnc ?? part.CNC ?? {};
         const baseHeader = variantCnc.header ?? {};
         const cnc = { ...variantCnc };
@@ -30,7 +51,7 @@ export const expandCncMachiningVariants = part => {
             _cncBasePid: part.PID ?? null,
             _cncPartKey: variant.partKey ?? null,
             _cncCabinetId: variant.cabinetId ?? part._cabinetId ?? null,
-            _cncMachiningVariant: { ...variant },
+            _cncMachiningVariant: { ...variant, id: ids[index] },
             CNC: {
                 ...cnc,
                 header: {
@@ -62,7 +83,7 @@ export const updateCncMachiningVariantHeader = (part, variantId, effectiveHeader
         };
     }
 
-    const selectedIndex = variants.findIndex(variant => String(variant.id) === String(variantId));
+    const selectedIndex = variantIds(variants).indexOf(String(variantId));
     if (selectedIndex < 0) return part;
 
     const selectedVariant = variants[selectedIndex];
@@ -101,7 +122,7 @@ export const updateCncMachiningVariantProgram = (part, variantId, cnc) => {
         };
     }
 
-    const selectedIndex = variants.findIndex(variant => String(variant.id) === String(variantId));
+    const selectedIndex = variantIds(variants).indexOf(String(variantId));
     if (selectedIndex < 0) return part;
 
     const nextVariants = variants.map((variant, index) => index === selectedIndex

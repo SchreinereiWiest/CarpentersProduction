@@ -7,7 +7,7 @@ import {
   parseCadJson,
   parseCadText
 } from "../../src/features/projects/import/cpImport.js";
-import { importCadData } from "../../src/features/projects/legacy-editor/importCAD.js";
+import { isPartGroup } from "@Engine/shared/part-list.js";
 import { buildPartList } from "@Engine/cabinet/partList/buildPartList.js";
 
 describe("Palette CAD cpimport conversion", () => {
@@ -190,7 +190,7 @@ describe("Palette CAD cpimport conversion", () => {
     expect(list[1].Children[1].PID).toMatch(/^MAN\d{6}$/);
   });
 
-  it("loads the manual import group with its parts into the legacy editor", () => {
+  it("keeps the manual import group and its original part data in the part list", () => {
     const partList = parseCadJson([
       {
         PID: "010000",
@@ -204,24 +204,23 @@ describe("Palette CAD cpimport conversion", () => {
       }
     ]);
 
-    const [manualGroup] = importCadData(partList, []);
+    const [manualGroup] = partList;
+    expect(isPartGroup(manualGroup)).toBe(true);
 
     expect(manualGroup).toMatchObject({
-      id: "MANUAL000",
-      name: "Freie Bauteile",
-      type: "KO",
-      manual: true,
-      groupOnly: true
+      PID: "MANUAL000",
+      Objektname: "Freie Bauteile",
+      manual: true
     });
     expect(manualGroup.Children).toEqual([
       expect.objectContaining({
-        id: "010000",
-        name: "Arbeitsplatte",
-        type: "Standardplatte",
+        PID: "010000",
+        Objektname: "Arbeitsplatte",
+        Plattentyp: "Standardplatte",
         manual: true,
-        width: 600,
-        height: 1200,
-        depth: 40
+        B: 600,
+        L: 1200,
+        T: 40
       })
     ]);
   });

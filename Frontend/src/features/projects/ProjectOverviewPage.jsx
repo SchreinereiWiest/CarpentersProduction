@@ -150,6 +150,7 @@ function ProjectOverview({ user, phase, onboardingTour }) {
                     {phase === "fertigung" ? "Fertigungsansicht" : "Planungsphasen"} · Alle Projekte anzeigen
                 </Link>} actions={<div data-tour="projects-actions" className="flex flex-wrap gap-2">
                     <Link to="/Projects/Create" state={{ mode: "create" }} className="ui-button ui-button--primary">Projekt anlegen</Link>
+                    <Link to="/Projects/List/Draft" className="ui-button">Manuelle Teileliste</Link>
                     <button type="button" className="ui-button" onClick={() => setShowImport(true)}>Projekt importieren</button>
                 </div>} />
             </div>
@@ -214,7 +215,7 @@ function ProjectOverview({ user, phase, onboardingTour }) {
             onImported={async projectId => {
                 await fetchProjects();
                 setShowImport(false);
-                navigate(`/Projects/${projectId}`);
+                navigate(`/Projects/List/${projectId}`);
             }}
         />
 

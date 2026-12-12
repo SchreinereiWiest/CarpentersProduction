@@ -272,13 +272,6 @@ textarea {
 .theme-shadow { box-shadow: 0 18px 48px var(--theme-shadow); }
 .cnc-viewport { background-color: var(--cnc-editor-background); }
 
-.legacy-manual-label { color: var(--theme-accent-ink); }
-.legacy-manual-badge {
-    border: 1px solid color-mix(in srgb, var(--theme-accent) 42%, transparent);
-    background: var(--theme-accent-soft);
-    color: var(--theme-accent-ink);
-}
-
 /* Wiederverwendete Controls und Flaechen erhalten eine konsistente Tiefe. */
 :where(button, a).bg-blue-600,
 :where(button, a).bg-blue-500,

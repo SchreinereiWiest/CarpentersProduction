@@ -1,3 +1,4 @@
+import { isPartGroup, visiblePartList } from "@Engine/shared/part-list.js";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { documentContentKey } from "@EngineBrowser/project-pdf/documentPages.js";
@@ -188,7 +189,8 @@ function getEdgeMaterials(item) {
  * --------------------------------------------------
  */
 
-processedContent.forEach(item => {
+visiblePartList(processedContent).forEach(item => {
+    const group = isPartGroup(item);
 
     /*
      * Parent
@@ -196,7 +198,8 @@ processedContent.forEach(item => {
 
     rows.push({
 
-        type: "parent",
+        type: group ? "parent" : "part",
+        item,
         sourceId: item._generatedId ?? item.id ?? item.PID,
 
         data: [
@@ -206,7 +209,7 @@ processedContent.forEach(item => {
             item.B ?? "",
             item.T ?? "",
             item.MID || "",
-            "",
+            group ? "" : getEdgeMaterials(item),
             ""
         ]
 
@@ -487,8 +490,8 @@ autoTable(doc, {
          */
 
         if (
-            row?.type !== "child" ||
-            !row.item
+            row?.type === "parent" ||
+            !row?.item
         ) {
             return;
         }

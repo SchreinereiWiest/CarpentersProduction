@@ -1,3 +1,4 @@
+import { isPartGroup, visiblePartList } from "../../../../../Engine/src/shared/part-list.js";
 import { flattenTree } from "../../../../../Engine/src/shared/tree.js";
 import { getLegraboxInsetFronts } from "../../../../../Engine/src/cabinet/sektions/front/frontAttachments.js";
 import { getBackMaterialOverride, getFrontMaterialId } from "../../../../../Engine/src/cabinet/partList/materials.js";
@@ -14,8 +15,8 @@ const typeOf = part => {
   return { Seite: "side", Boden: "horizontalPanel", Back: "back", Rückwand: "back", Front: "front", Fächer: "shelf", Mittelwand: "middleWall" }[part.Plattentyp];
 };
 const partsWithParent = (parts, parent = null) =>
-  values(parts).flatMap(part => [{ part, parent }, ...partsWithParent(part.Children, part)]);
-const rootGroup = part => part.Plattentyp === "KO" || part._generatedId?.endsWith?.(":root");
+  visiblePartList(values(parts)).flatMap(part => [{ part, parent }, ...partsWithParent(part.Children, part)]);
+const rootGroup = part => isPartGroup(part) || part._generatedId?.endsWith?.(":root");
 const dimensionMatches = (part, slot, tolerance) => ["L", "B", "T"].every(axis =>
   slot[axis] == null || number(part[axis]) !== null && Math.abs(number(part[axis]) - slot[axis]) <= tolerance + 1e-8);
 

@@ -1,103 +1,55 @@
+import { isPartGroup, normalizePartIds } from "@Engine/shared/part-list.js";
 import { readPlateEdges } from "../plateEdges.js";
 
-const childSignature = child => ({
-    L: child.L,
-    B: child.B,
-    T: child.T,
-    MID: child.MID,
-    materialId: child.materialId,
-    edges: readPlateEdges(child),
-    Maserung: child.Maserung
+const signature = part => JSON.stringify([
+    part.Plattentyp, part.L, part.B, part.T, part.MID, part.materialId,
+    part.Maserung, readPlateEdges(part), part.CNC
+]);
+
+const fromCad = (part, color) => ({
+    ...part,
+    color: part.color ?? color,
+    Anzahl: Number(part.Anzahl ?? 1),
+    ...(!part.manual && {
+        _sourceSystem: "cad",
+        _sourceId: part.PID == null ? undefined : `cad:${part.PID}`,
+        _sourcePid: part.PID
+    })
 });
 
-function getRandomHexColor() {
-    return (
-        "#" +
-        Math.floor(
-            Math.random() * 16777215
-        )
-            .toString(16)
-            .padStart(6, "0")
-    );
-}
-
 export function processContent(content) {
+    // Only raw CAD input uses per-group child counts. Stored list.json already has totals.
+    return normalizePartIds(content.map(root => {
+        const color = root.color ?? "#64748b";
+        const group = isPartGroup(root);
+        const item = fromCad(root, color);
+        if (!group) return { ...item, Children: [] };
 
-        const duplicates = new Map();
-
-        content.forEach(item => {
-
-            const color = getRandomHexColor();
-
-            item.color = color;
-
-            // Nur Bauteile mit BPID behalten
-            const filteredChildren = (item.Children || [])
-                .filter(child => child.BPID !== "");
-
-            // ===== Children innerhalb eines Objekts zusammenfassen =====
-
-            const mergedChildrenMap = new Map();
-
-            filteredChildren.forEach(child => {
-
-                const childKey = JSON.stringify(childSignature(child));
-
-                if (!mergedChildrenMap.has(childKey)) {
-
-                    mergedChildrenMap.set(childKey, {
-                        ...child,
-                        Anzahl: Number(child.Anzahl),
-                        color: color
-                    });
-
-                } else {
-
-                    mergedChildrenMap.get(childKey).Anzahl += Number(child.Anzahl);
-
-                }
-
-            });
-
-            const mergedChildren = [...mergedChildrenMap.values()];
-
-            // ===== Vergleichsschlüssel der Oberobjekte =====
-
-            const normalizedChildren = mergedChildren
-                .map(child => JSON.stringify({ ...childSignature(child), Anzahl: child.Anzahl }))
-                .sort();
-
-            const key = JSON.stringify({
-                L: item.L,
-                B: item.B,
-                T: item.T,
-                children: normalizedChildren,
-                plate: String(item.Plattentyp).toLowerCase() === "plate" ? childSignature(item) : undefined
-            });
-
-            // ===== Oberobjekte zusammenfassen =====
-
-            if (!duplicates.has(key)) {
-
-                duplicates.set(key, {
-                    ...item,
-                    Anzahl: Number(item.Anzahl),
-                    Children: mergedChildren
-                });
-
+        const children = [];
+        const byGeometry = new Map();
+        for (const raw of root.Children ?? []) {
+            if (raw.BPID === "" && !raw.manual) continue;
+            const part = fromCad(raw, color);
+            const key = signature(part);
+            const quantity = part.Anzahl * item.Anzahl;
+            const source = part._sourceId && { sourceId: part._sourceId, sourcePid: part._sourcePid, quantity };
+            const previous = !part.manual && byGeometry.get(key);
+            if (previous) {
+                previous.Anzahl += quantity;
+                if (source) previous._partInstances.push(source);
             } else {
-
-                duplicates.get(key).Anzahl += Number(item.Anzahl);
-
+                if (!part.manual) {
+                    part.Anzahl = quantity;
+                    part._partInstances = source ? [source] : [];
+                    byGeometry.set(key, part);
+                }
+                children.push(part);
             }
-
-        });
-
-        return [...duplicates.values()].map(item => ({
-        ...item,
-        Children: item.Children.map(child => ({
-            ...child,
-            Anzahl: Number(child.Anzahl) * Number(item.Anzahl)
-        }))
+        }
+        return {
+            ...item,
+            _partListType: "group",
+            Children: children
+        };
     }));
-    };
+}

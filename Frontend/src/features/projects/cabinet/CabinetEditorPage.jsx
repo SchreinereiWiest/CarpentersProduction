@@ -60,8 +60,9 @@ import {
     resolveCabinetMeasurementExpressions
 } from "./measurementExpressions.js";
 import { getAufmasWorkspaceCache, setAufmasWorkspaceCache } from "../measurement/state/workspaceCache.js";
-import { createProjectRecord } from "../legacy-editor/uploadProject.js";
-import CustomerSearch from "../legacy-editor/customerSearch.jsx";
+import { createProjectRecord } from "../services/projectCreation.js";
+import { startPartListDraft } from "../part-list/partListDraft.js";
+import CustomerSearch from "../CustomerSearch.jsx";
 import { getProjectRecord } from "../../../shared/projects/project-records.js";
 import { getProjectAssetUrl } from "../../../shared/cache/project-asset-cache.js";
 import {
@@ -87,11 +88,7 @@ function CabinetEditorContent() {
     const { userId } = useParams();
     const location = useLocation();
 
-    let mode = location.state?.mode !== "create"
-        ? "edit"
-        : "create";
-
-    if(userId) {mode="create";}
+    const mode = projectId ? "edit" : "create";
 
     const [materials, setMaterials] = useState([]);
 
@@ -913,10 +910,13 @@ function CabinetEditorContent() {
                 overwriteManual
             });
             setSavedRevision(revision);
-            setSaveMessage({ type: "success", text: result?.status === "local" ? "Lokal gespeichert" : "Gespeichert" });
+            setSaveMessage({
+                type: "success", text: result?.status === "local" ? "Lokal gespeichert" : "Gespeichert",
+                conflicts: result?.conflicts ?? []
+            });
         } catch (error) {
             console.error("Fehler beim Speichern des Projekts:", error);
-            setSaveMessage({ type: "error", text: "Das Projekt konnte nicht gespeichert werden." });
+            setSaveMessage({ type: "error", text: error.message || "Das Projekt konnte nicht gespeichert werden." });
         } finally {
             savePending.current = false;
             setSaving(false);
@@ -972,78 +972,31 @@ function CabinetEditorContent() {
         saveNormally();
     };
 
-    const handleNext = async () => {
+    const openPartListDraft = async (includeCabinets) => {
+        if (mode !== "create" || creatingEmptyProject || savePending.current) return;
+        savePending.current = true;
+        setSaving(true);
+        setSaveMessage(null);
+        try {
+            const state = includeCabinets
+                ? { cabinets, cabinetWorkspace: workspace, partList: await buildPartList(cabinets, materials, defaultConfig), userId }
+                : { userId };
+            navigate(await startPartListDraft(state));
+        } catch (error) {
+            setSaveMessage({ type: "error", text: error.message || "Die Teileliste konnte nicht geöffnet werden." });
+        } finally {
+            savePending.current = false;
+            setSaving(false);
+        }
+    };
 
-    if (mode !== "create") {
-        return;
-    }
-
-    try {
-
-        // ==========================================
-        // PARTLIST ERZEUGEN
-        // ==========================================
-
-        const partList =
-                await buildPartList(
-                    cabinets,
-                    materials,
-                    defaultConfig
-                );
-        
-        
-            console.log(
-                "Generierte Part List:",
-                partList
-            );
-
-        // ==========================================
-        // ZUR NÄCHSTEN SEITE
-        // ==========================================
-
-        navigate(
-            "/projects/create/list",
-            {
-                state: {
-
-                    mode: "create",
-
-                    cabinets,
-
-                    cabinetWorkspace: workspace,
-
-                    partList,
-
-                    userId
-
-                }
-            }
-        );
-
-    } catch (error) {
-
-        console.error(
-            "PartList konnte nicht erstellt werden:",
-            error
-        );
-
-    }
-};
-
+    const handleNext = () => openPartListDraft(true);
     const handleSkip = () => {
-        if (mode !== "create" || creatingEmptyProject) return;
-
         if (suppressSkipClick.current) {
             suppressSkipClick.current = false;
             return;
         }
-
-        navigate("/projects/create/list", {
-            state: {
-                mode: "create",
-                userId
-            }
-        });
+        void openPartListDraft(false);
     };
 
     const openEmptyProjectModal = async () => {
@@ -1532,6 +1485,10 @@ function CabinetEditorContent() {
                         )}
                     </div>
                 </header>
+                {saveMessage?.conflicts?.length > 0 && <p role="status" className="px-4 py-2 text-sm text-amber-300">
+                    Manuelle Werte beibehalten: {saveMessage.conflicts.map(({ name, missing }) =>
+                        missing ? `${name} (Quelle fehlt)` : name).join(", ")}.
+                </p>}
                 {saveMessage?.type === "error" && <p role="alert" className="px-4 py-2 text-sm text-red-300">{saveMessage.text}</p>}
 
                 <div className="min-h-0 flex-1">
@@ -1586,7 +1543,7 @@ function CabinetEditorContent() {
                                             onPointerLeave={cancelSkipLongPress}
                                             onPointerCancel={cancelSkipLongPress}
                                             onContextMenu={event => event.preventDefault()}
-                                            disabled={creatingEmptyProject || showEmptyProjectModal}
+                                            disabled={saving || creatingEmptyProject || showEmptyProjectModal}
                                             className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-gray-300 hover:bg-white/5 disabled:opacity-40"
                                         >
                                             Überspringen

@@ -20,7 +20,7 @@ import PartListPage from "../features/projects/part-list/PartListPage.jsx";
 import NestingPage from "../features/projects/nesting/NestingPage.jsx";
 import CuttingPage from "../features/projects/cutting/CuttingPage.jsx";
 import TimeTrackingPage from "../features/projects/time-tracking/TimeTrackingPage.jsx";
-import LegacyProjectEditorPage from "../features/projects/legacy-editor/LegacyProjectEditorPage.jsx";
+import PartListDraftPage, { LegacyPartListProjectRedirect } from "../features/projects/part-list/PartListDraftPage.jsx";
 import ProjectPreflightPage from "../features/projects/preflight/ProjectPreflightPage.jsx";
 import ProjectSettingsPage from "../features/projects/settings/ProjectSettingsPage.jsx";
 import CabinetEditorPage from "../features/projects/cabinet/CabinetEditorPage.jsx";
@@ -106,13 +106,14 @@ export default function AppRouter() {
           <Route path="/Projects/:projectId" element={protectedPage(<ProjectHomePage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Aufmas/:projectId" element={protectedPage(<MeasurementPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/CAD/:projectId" element={protectedPage(<LegacyCadRedirect />, "user", ["work-preparation"])} />
+          <Route path="/Projects/List/Draft/:draftId?" element={protectedPage(<PartListDraftPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/List/:projectId" element={protectedPage(<PartListPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Nesting/:projectId" element={protectedPage(<NestingPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Cut/:projectId" element={protectedPage(<CuttingPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Time/:projectId" element={protectedPage(<TimeTrackingPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Create" element={protectedPage(<CabinetEditorPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Create/List" element={protectedPage(<LegacyProjectEditorPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Create/:id" element={protectedPage(<LegacyProjectEditorPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects/Create/List" element={protectedPage(<PartListDraftPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects/Create/:id" element={protectedPage(<LegacyPartListProjectRedirect />, "user", ["work-preparation"])} />
           <Route path="/Projects/Preflight/:projectId" element={protectedPage(<ProjectPreflightPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Settings/:projectId" element={protectedPage(<ProjectSettingsPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Cabinet/:projectId" element={protectedPage(<CabinetEditorPage />, "user", ["work-preparation"])} />

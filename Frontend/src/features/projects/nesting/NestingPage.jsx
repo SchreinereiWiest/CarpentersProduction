@@ -1,3 +1,5 @@
+import { isNestingStale } from "@Engine/nesting/partListFreshness.js";
+import { visiblePartList } from "@Engine/shared/part-list.js";
 import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
@@ -61,7 +63,7 @@ function NestingEditor({ projectId }) {
         eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), printerConfigured: false }
     }));
 
-    const [content, setContent] = useState([]);
+    const [content, setContent] = useState(null);
     const [storageMaterials, setStorageMaterials] = useState([]);
 
     const editor = useEditorHistory({ nestingResult: undefined, settings: [defaultSettings] });
@@ -154,6 +156,7 @@ function NestingEditor({ projectId }) {
         const processedData = await loadListData();
 
         if (!processedData) return;
+        setContent(visiblePartList(processedData));
 
         // 3. Wieder mit der lokalen Variable weiterarbeiten
         const materials = Array.isArray(materialCatalog)
@@ -218,6 +221,7 @@ function NestingEditor({ projectId }) {
         try {
             const processedData = await loadListData();
             if (!processedData) return;
+            setContent(visiblePartList(processedData));
 
             const materialContent = filterPartListByMaterial(processedData, activeSheet);
             if (materialContent.length === 0) return;
@@ -442,10 +446,7 @@ function NestingEditor({ projectId }) {
 
                 const processedData = await loadListData();
 
-                if (!processedData) return;
-
-                setContent(processedData);
-
+                if (processedData) setContent(visiblePartList(processedData));
                 setLoadingGeneratedData(false);
 
             }
@@ -463,9 +464,10 @@ function NestingEditor({ projectId }) {
 
     const [activeSheetIndex, setActiveSheetIndex] = useState(0);
     const activeSheet = nestingResult?.[activeSheetIndex];
+    const nestingStale = useMemo(() => isNestingStale(content, nestingResult), [content, nestingResult]);
     const activeMaterialEdgeRequirements = useMemo(
-        () => calculateEdgeRequirements(nestingResult, activeSheet?.MID, storageMaterials),
-        [nestingResult, activeSheet?.MID, storageMaterials]
+        () => calculateEdgeRequirements(nestingResult, nestingResult?.[activeSheetIndex]?.MID, storageMaterials),
+        [nestingResult, activeSheetIndex, storageMaterials]
     );
     const activeSettingsForSheet = settings[activeSheetIndex] ?? activeSheet?.settings ?? defaultSettings;
     const isDirect2DNesting = activeSettingsForSheet.nestingMode === "2d";
@@ -866,6 +868,9 @@ function NestingEditor({ projectId }) {
         {/* bleibt immer oben */}
         <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
             <ProjectBar selected={4} />
+            {nestingStale && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
+                Die Teileliste wurde geändert. Prüfe das vorhandene Nesting oder berechne es erneut.
+            </p>}
         </div>
 
             {/* Content-Bereich */} <div className="relative flex-1 overflow-hidden"> {/* Navigation der Hauptplatten
@@ -934,7 +939,7 @@ function NestingEditor({ projectId }) {
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="xl:text-sm text-xs">{isDirect2DNesting ? "Aktives Bauteil" : "Aktiver Strip"}</span> <span className="ml-8 font-semibold text-white xl:text-l text-sm">{activeStrip.id}</span></div>
                         <div className="font-semibold text-white xl:text-lg text-sm"> {activeStrip.placedWidth} x {activeStrip.placedHeight} </div>
-                        {activeStrip?.plates?.map((plate, index) => (
+                        {activeStrip?.plates?.map(plate => (
                         <button type="button" onClick={() => selectPart({ strip: activeStrip, plate })} className={`block w-full rounded border px-2 py-1 text-left xl:text-lm text-sm ${String(activePartSelection?.plate?.id ?? "") === String(plate.id) ? "border-amber-300 bg-amber-400/10 text-amber-200" : "border-transparent text-gray-500 hover:border-gray-700 hover:text-gray-200"}`} key={plate.id}> {plate.originalWidth} × {plate.originalHeight} · PID {plate.original?.PID ?? "–"} · {plate.original?.Objektname} </button>
                         ))}
                         {activeEticketData && (
@@ -1084,7 +1089,7 @@ function NestingEditor({ projectId }) {
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 xl:py-3 py-2 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="text-sm"> Legende: </span> </div>
                         
-                        {content?.map((list, index) => (
+                        {content?.map(list => (
                             
                         <div className="flex gap-4 xl:mt-2 mt-1 xl:text-lm text-sm text-white" key={list.PID}> 
                             <div className="flex items-center gap-2">

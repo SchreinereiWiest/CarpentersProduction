@@ -1,3 +1,6 @@
+import { isNestingStale } from "@Engine/nesting/partListFreshness.js";
+import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
+import { readProjectDocument } from "../part-list/projectPartList.js";
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useParams } from "react-router";
@@ -104,9 +107,14 @@ function getStripStacks(strips = [], settings = {}) {
         .sort((left, right) => left.width - right.width);
 }
 
-function CutingView() {
+function CuttingView() {
     const { projectId } = useParams();
+    return <ProjectCutting key={projectId} projectId={projectId} />;
+}
+
+function ProjectCutting({ projectId }) {
     const [nestingResult, setNestingResult] = useState(null);
+    const [parts, setParts] = useState(null);
     const [loadingGeneratedData, setLoadingGeneratedData] = useState(false);
     const [activeSheetIndex, setActiveSheetIndex] = useState(0);
     const [activeStackIndex, setActiveStackIndex] = useState(0);
@@ -209,11 +217,6 @@ function CutingView() {
         if (!projectId) return undefined;
 
         let isCurrentRequest = true;
-        setNestingResult(null);
-        setActiveSheetIndex(0);
-        setActiveStackIndex(0);
-        setSelectedPart(null);
-        setFinishedPartKeys(new Set());
         const loadGeneratedData = async () => {
             setLoadingGeneratedData(true);
 
@@ -239,12 +242,16 @@ function CutingView() {
         };
 
         loadGeneratedData();
+        readProjectDocument(projectId, "list").then(data => {
+            if (isCurrentRequest) setParts(data);
+        }).catch(() => {});
         return () => {
             isCurrentRequest = false;
         };
     }, [projectId]);
 
     const activeSheet = nestingResult?.[activeSheetIndex];
+    const nestingStale = useMemo(() => isNestingStale(parts, migrateNestingPartIdentities(nestingResult)), [parts, nestingResult]);
     const settings = activeSheet?.settings ?? {};
     const stacks = useMemo(
         () => getStripStacks(activeSheet?.strips ?? [], settings),
@@ -362,6 +369,9 @@ function CutingView() {
             <main className="flex-1 flex flex-col overflow-hidden">
                 <div className="sticky top-0 z-20 bg-gray-900 border-b border-gray-700">
                     <ProjectBar selected={5} />
+                    {nestingStale && <p role="status" className="bg-amber-950 px-4 py-2 text-sm text-amber-200">
+                        Der Zuschnitt basiert auf einem älteren Stand der Teileliste. Prüfe das Nesting vor dem Zuschnitt.
+                    </p>}
                 </div>
 
                 <div className="relative flex-1 overflow-hidden">
@@ -594,4 +604,4 @@ function CutingView() {
     );
 }
 
-export default CutingView;
+export default CuttingView;

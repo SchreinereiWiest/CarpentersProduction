@@ -46,7 +46,6 @@ vi.mock("../../src/shared/api/file-api.js", () => ({
 
 import PartListPage from "../../src/features/projects/part-list/PartListPage.jsx";
 import { processContent } from "../../src/features/projects/part-list/listProcess.js";
-import { importCadData } from "../../src/features/projects/legacy-editor/importCAD.js";
 
 const dialogMethods = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype);
 
@@ -103,9 +102,9 @@ describe("Notizen in der Teileliste", () => {
                 internalNotes: "Neue Notiz"
             }
         });
-        mocks.getProjectFile.mockResolvedValue([
+        mocks.getProjectFile.mockImplementation(async ({ file }) => file === "list.json" ? [
             { PID: "cabinet-1", Objektname: "Schrank", Children: [{ PID: "part-1" }] }
-        ]);
+        ] : null);
         mocks.loadCadFile.mockResolvedValue([]);
         mocks.uploadProjectFile.mockResolvedValue({ data: [] });
     });
@@ -131,6 +130,7 @@ describe("Notizen in der Teileliste", () => {
         ));
         await waitFor(() => expect(mocks.uploadProjectFile).toHaveBeenCalledTimes(1));
 
+        await screen.findByText("Teileliste aktualisiert");
         fireEvent.click(screen.getByRole("button", { name: "Update" }));
         await waitFor(() => expect(mocks.uploadProjectFile).toHaveBeenCalledTimes(2));
     });
@@ -169,8 +169,8 @@ describe("Notizen in der Teileliste", () => {
         );
         const table = await screen.findByRole("table");
         expect(within(table).getByRole("columnheader", { name: "Kanten" })).toBeInTheDocument();
-        expect(within(table).getByRole("heading", { name: "Unterschrank" })).toBeInTheDocument();
-        expect(within(table).getByRole("heading", { name: "Oberschrank" })).toBeInTheDocument();
+        expect(within(table).getByRole("button", { name: "Unterschrank", exact: true })).toBeInTheDocument();
+        expect(within(table).getByRole("button", { name: "Oberschrank", exact: true })).toBeInTheDocument();
         expect(within(table).getByRole("img", { name: "Kanten links (Eiche), oben (Weiß)" })).toBeInTheDocument();
         expect(within(table).getByRole("img", { name: "Kanten rechts (Weiß)" })).toBeInTheDocument();
         expect(within(table).getByRole("img", { name: "Kanten unten (Nussbaum)" })).toBeInTheDocument();
@@ -229,7 +229,6 @@ describe("Notizen in der Teileliste", () => {
             Anzahl: 2, ETID: "EDGE-B", EdgeMaterialSlots: { top: "secondary" }, manual: true,
             _manualOrigin: { Objektname: "Seite", _generatedId: "cabinet:part:1" }, CNC: original.CNC
         });
-        expect(importCadData(payload.data, materials)[0].Children[0].manual).toBe(true);
         expect(screen.getByRole("img", { name: "Kanten oben (EDGE-B)" })).toBeInTheDocument();
     });
 
@@ -245,7 +244,10 @@ describe("Notizen in der Teileliste", () => {
         fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Platte löschen" }));
         await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
         expect(mocks.uploadProjectFile).toHaveBeenCalledWith(expect.objectContaining({
-            file: "list.json", data: [{ ...root, Children: [root.Children[1]] }]
+            file: "list.json", data: [
+                { ...root, Children: [root.Children[1]] },
+                expect.objectContaining({ _partListMetadata: true, deleted: [expect.objectContaining({ origin: expect.objectContaining({ PID: "part-1" }) })] })
+            ]
         }));
         expect(screen.queryByRole("button", { name: "Seite bearbeiten" })).not.toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Boden bearbeiten" })).toBeInTheDocument();

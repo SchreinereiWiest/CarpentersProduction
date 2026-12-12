@@ -1,31 +1,35 @@
 import { useEditorForm } from "../../../shared/workspace/editor-commands.js";
-import { useEditorHistory } from "../../../shared/workspace/editor-history.js";
+import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
 import { useEffect, useId, useRef, useState } from "react";
-import axios from "axios";
 import MaterialSelect from "../cabinet/components/editor/properties/MaterialSelect.jsx";
-import PlateEdgeEditor from "../legacy-editor/PlateEdgeEditor.jsx";
+import PlateEdgeEditor from "./PlateEdgeEditor.jsx";
 import {
     changePlateMaterial,
     exportPlateEdges,
     formatPlateMaterial,
     importPlateEdges
-} from "../legacy-editor/plateEdgeConfiguration.js";
-import { getManualPartOrigin } from "@Engine/cabinet/projectSave.js";
+} from "./plateEdgeConfiguration.js";
+import { hasPartSource } from "@Engine/cabinet/projectSave.js";
+import { resizePartQuantity } from "@Engine/shared/part-list.js";
+import { protectPart } from "./partListActions.js";
 
 const dimensions = [["L", "Länge"], ["B", "Breite"], ["T", "Dicke"]];
 
-export default function PartEditDialog({ part, onClose, onPersist }) {
+export default function PartEditDialog({ part, mode, materials, loading, materialError, onClose, onPersist }) {
     const dialogRef = useRef(null);
     const titleId = useId();
-    const editor = useEditorHistory(() => ({ ...part, ...importPlateEdges(part, value => value ?? "") }));
+    const isNew = mode === "create";
+    const original = useRef(part);
+    const editor = useEditorHistory(() => ({ ...part, protected: part.manual === true, ...importPlateEdges(part, value => value ?? "") }));
     const draft = editor.history.present;
     const savePending = useRef(false);
-    const [materials, setMaterials] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [materialError, setMaterialError] = useState("");
     const [saving, setSaving] = useState(false);
     const formRef = useEditorForm({ editor, busy: saving, enabled: !loading });
     const [error, setError] = useState("");
+    useUnsavedEditorWarning(editor.canUndo, { guardHistory: true });
+    const close = () => {
+        if (!editor.canUndo || window.confirm("Ungespeicherte Bauteiländerungen verwerfen?")) onClose();
+    };
 
     useEffect(() => {
         const dialog = dialogRef.current;
@@ -34,38 +38,31 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
     }, []);
 
     useEffect(() => {
-        const controller = new AbortController();
-        axios.get("/api/materials/get", { signal: controller.signal }).then(({ data }) => {
-            if (controller.signal.aborted) return;
-            const catalog = Array.isArray(data?.materials) ? data.materials : [];
-            const matching = value => catalog.filter(material => String(material.materialNumber) === String(value));
-            const resolveEdge = value => {
-                if (!value) return "";
-                const matches = matching(value);
-                const candidate = catalog.find(material => material.id === value) ??
-                    matches.find(material => material.kind === "edge") ??
-                    catalog.find(material => material.kind === "edge" && material.edgeArticleNumber === value) ??
-                    catalog.find(material => material.edgeArticleNumber === value) ??
-                    matches.find(material => material.edgeArticleNumber || material.edgeMaterialId) ??
-                    (matches.length === 1 ? matches[0] : null);
-                return candidate?.edgeMaterialId ?? candidate?.id ?? value;
-            };
-            const boards = matching(part.MID).filter(material => material.kind !== "edge");
-            const byThickness = boards.filter(material => Number(part.T) > 0 && Number(material.thickness) === Number(part.T));
-            const board = catalog.find(material => material.kind !== "edge" &&
-                (material.id === part.materialId || String(material.id) === String(part.MID))) ??
-                (byThickness.length === 1 ? byThickness[0] : null) ?? (boards.length === 1 ? boards[0] : null);
-            setMaterials(catalog);
-            editor.sync(previous => ({ ...previous, MID: board?.id ?? part.MID ?? "", ...importPlateEdges(part, resolveEdge) }));
-        }).catch(() => {
-            if (!controller.signal.aborted) setMaterialError("Der Materialkatalog konnte nicht geladen werden.");
-        }).finally(() => {
-            if (!controller.signal.aborted) setLoading(false);
-        });
-        return () => controller.abort();
-    }, [part]);
+        const part = original.current;
+        const matching = value => materials.filter(material => String(material.materialNumber) === String(value));
+        const resolveEdge = value => {
+            if (!value) return "";
+            const matches = matching(value);
+            const candidate = materials.find(material => material.id === value) ??
+                matches.find(material => material.kind === "edge") ??
+                materials.find(material => material.kind === "edge" && material.edgeArticleNumber === value) ??
+                materials.find(material => material.edgeArticleNumber === value) ??
+                matches.find(material => material.edgeArticleNumber || material.edgeMaterialId) ??
+                (matches.length === 1 ? matches[0] : null);
+            return candidate?.edgeMaterialId ?? candidate?.id ?? value;
+        };
+        const boards = matching(part.MID).filter(material => material.kind !== "edge");
+        const byThickness = boards.filter(material => Number(part.T) > 0 && Number(material.thickness) === Number(part.T));
+        const board = materials.find(material => material.kind !== "edge" &&
+            (material.id === part.materialId || String(material.id) === String(part.MID))) ??
+            (byThickness.length === 1 ? byThickness[0] : null) ?? (boards.length === 1 ? boards[0] : null);
+        editor.sync(previous => ({ ...previous, MID: board?.id ?? part.MID ?? "", ...importPlateEdges(part, resolveEdge) }));
+        // Normalize catalog IDs once the caller's catalog arrives.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [materials]);
 
-    const updateDraft = changes => editor.commit(previous => ({ ...previous, ...changes }));
+    const sourced = hasPartSource(part);
+    const updateDraft = changes => editor.commit(previous => ({ ...previous, protected: true, ...changes }));
     const boardOptions = draft.MID && !materials.some(material => String(material.id) === String(draft.MID))
         ? [...materials, { id: draft.MID, materialNumber: draft.MID }]
         : materials;
@@ -96,19 +93,31 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
         }
         const resolve = value => materials.find(material => String(material.id) === String(value))?.materialNumber ?? value ?? "";
         const board = materials.find(material => String(material.id) === String(draft.MID));
+        const quantity = Number(draft.Anzahl ?? 1);
+        if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+            setError("Gib eine positive ganze Menge ein.");
+            return;
+        }
         const { materialId: savedMaterialId, ...existing } = part;
-        const materialId = board?.id ?? (loading || materialError ? savedMaterialId : null);
-        persist({
-            ...existing,
+        const materialId = board?.id ?? (materialError ? savedMaterialId : null);
+        const next = {
+            ...resizePartQuantity(existing, quantity),
             ...(materialId && { materialId }),
             Objektname: name,
             ...measurements,
             MID: resolve(draft.MID),
             Maserung: draft.Maserung,
-            ...exportPlateEdges(draft, part, resolve),
-            manual: true,
-            _manualOrigin: getManualPartOrigin(part)
-        });
+            ...exportPlateEdges(draft, part, resolve)
+        };
+        const changed = ["Objektname", "L", "B", "T", "Anzahl", "MID", "Maserung", "ELID", "ERID", "ETID", "EBID"]
+            .some(field => String(next[field] ?? "") !== String(part[field] ?? ""));
+        if (sourced && !draft.protected && !part._manualPlacement) {
+            delete next.manual;
+            delete next._manualOrigin;
+        } else if (isNew || (!sourced && changed) || draft.protected) {
+            Object.assign(next, { manual: true, _manualOrigin: protectPart(part)._manualOrigin });
+        }
+        persist(next);
     };
 
     return (
@@ -117,13 +126,13 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
             aria-labelledby={titleId}
             onCancel={event => {
                 event.preventDefault();
-                if (!saving) onClose();
+                if (!saving) close();
             }}
             className="fixed inset-0 m-auto max-h-[90dvh] w-11/12 max-w-xl overflow-y-auto rounded-xl border border-gray-700 bg-gray-800 text-white shadow-xl backdrop:bg-black/70"
         >
             <header className="flex items-center justify-between border-b border-gray-700 px-5 py-4">
-                <h2 id={titleId} className="font-semibold">Bauteil bearbeiten</h2>
-                <button type="button" disabled={saving} onClick={onClose} aria-label="Schließen" className="px-2 text-xl text-gray-300 hover:text-white">×</button>
+                <h2 id={titleId} className="font-semibold">{isNew ? "Bauteil anlegen" : "Bauteil bearbeiten"}</h2>
+                <button type="button" disabled={saving} onClick={close} aria-label="Schließen" className="px-2 text-xl text-gray-300 hover:text-white">×</button>
             </header>
             <form ref={formRef} {...editor.captureProps} onSubmit={save} className="px-5 py-4">
                 <fieldset disabled={saving} className="space-y-4">
@@ -153,6 +162,19 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
                             </label>
                         ))}
                     </div>
+                    <div className="flex flex-wrap items-end gap-4">
+                        <label className="text-xs text-gray-300">
+                            Menge gesamt
+                            <input type="number" min="1" step="1" required value={draft.Anzahl ?? 1}
+                                onChange={event => updateDraft({ Anzahl: event.target.value })}
+                                className="mt-1 block w-28 rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" />
+                        </label>
+                        <label className="flex items-center gap-2 py-2 text-sm">
+                            <input type="checkbox" checked={draft.Maserung === "Ja"}
+                                onChange={event => updateDraft({ Maserung: event.target.checked ? "Ja" : "" })} />
+                            Maserung
+                        </label>
+                    </div>
                     <MaterialSelect
                         label="Plattenmaterial"
                         materials={boardOptions}
@@ -163,22 +185,30 @@ export default function PartEditDialog({ part, onClose, onPersist }) {
                             const material = materials.find(item => String(item.id) === value);
                             updateDraft({
                                 ...changePlateMaterial(draft, value),
+                                ...(isNew && Number(material?.thickness) > 0 && { T: material.thickness }),
                                 Maserung: material?.maser ? "Ja" : ""
                             });
                         }}
                     />
                     <PlateEdgeEditor plate={draft} materials={materials} onChange={updateDraft} disabled={loading} />
+                    {sourced && !part._manualPlacement && (
+                        <label className="flex items-center gap-2 text-sm">
+                            <input type="checkbox" checked={draft.protected}
+                                onChange={event => updateDraft({ protected: event.target.checked })} />
+                            Bauteil beim Cabinet-/CAD-Update festsetzen
+                        </label>
+                    )}
                 </fieldset>
                 {(error || materialError) && <p role="alert" className="mt-3 text-sm text-amber-300">{error || materialError}</p>}
                 <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-4">
-                    <button
+                    {!isNew && <button
                         type="button"
                         disabled={saving}
                         onClick={() => persist(null)}
                         className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold hover:bg-red-600 disabled:opacity-50"
                     >
                         Platte löschen
-                    </button>
+                    </button>}
                     <button
                         type="submit" data-editor-save
                         disabled={saving || loading}

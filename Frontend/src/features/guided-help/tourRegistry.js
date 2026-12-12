@@ -164,7 +164,7 @@ export const GUIDED_TOURS = [
     match: pathname => /^\/Projects\/List\/[^/]+$/.test(pathname),
     steps: [
       { id: "list", target: '[data-tour="project-parts-list"]', title: "Bauteile kontrollieren", text: "Prüfe je Korpus alle erzeugten Bauteile einschließlich Material, Fertigmaßen, Stärke und Menge." },
-      { id: "actions", target: '[data-tour="project-parts-actions"]', title: "Stückliste weiterverarbeiten", text: "Gib die Liste als PDF aus, öffne sie zur konstruktiven Bearbeitung oder aktualisiere sie aus den aktuellen Korpusdaten." },
+      { id: "actions", target: '[data-tour="project-parts-actions"]', title: "Stückliste weiterverarbeiten", text: "Drucke die Liste als PDF oder aktualisiere sie aus Cabinet oder CAD. Festgesetzte Bauteile bleiben erhalten." },
       { id: "sidebar", target: '[data-tour="project-parts-sidebar"]', title: "Fertigungsnotizen", text: "Nutze den rechten Bereich für Aktionen und projektspezifische Hinweise, die bei der weiteren Fertigung berücksichtigt werden sollen." }
     ]
   },

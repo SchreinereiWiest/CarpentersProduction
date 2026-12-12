@@ -1,3 +1,4 @@
+import { isPartGroup, visiblePartList } from "../shared/part-list.js";
 import { expandCncMachiningVariants } from "../cnc/machiningVariants.js";
 
 export function createPlateList(processedContent) {
@@ -42,21 +43,13 @@ export function createPlateList(processedContent) {
         });
     }
 
-    processedContent.forEach(object => {
-
-        if(object.Children.length == 0) {
+    for (const object of visiblePartList(processedContent)) {
+        if (isPartGroup(object)) {
+            for (const child of object.Children ?? []) addPlates(child);
+        } else {
             addPlates(object);
         }
-
-        object.Children.forEach(child => {
-
-            addPlates(child);
-
-        });
-
-           
-
-    });
+    }
 
     return plates;
 

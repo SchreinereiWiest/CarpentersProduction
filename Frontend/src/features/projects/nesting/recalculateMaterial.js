@@ -1,3 +1,5 @@
+import { isPartGroup, visiblePartList } from "@Engine/shared/part-list.js";
+
 function isSameMaterial(left, right) {
     return String(left?.MID ?? "") === String(right?.MID ?? "")
         && Number(left?.T) === Number(right?.T);
@@ -6,10 +8,10 @@ function isSameMaterial(left, right) {
 export function filterPartListByMaterial(processedContent, material) {
     if (!Array.isArray(processedContent) || !material) return [];
 
-    return processedContent.flatMap((object) => {
+    return visiblePartList(processedContent).flatMap((object) => {
         const children = Array.isArray(object.Children) ? object.Children : [];
 
-        if (children.length === 0) {
+        if (!isPartGroup(object)) {
             return isSameMaterial(object, material)
                 ? [{ ...object, Children: [] }]
                 : [];

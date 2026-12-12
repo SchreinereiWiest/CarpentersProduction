@@ -11,13 +11,17 @@ Der `CabinetEditor` ist der zentrale Editor für ein oder mehrere Möbelkorpusse
 3. Fronten aus dem Sektionsbaum ableiten und editieren.
 4. `buildPartList` erzeugt geometrische Teile, Kanten, Materialien und Beschläge.
 5. `compileCnc` ergänzt CNC-Operationen anhand Korpus-, Sektions- und Verbinderlogik.
-6. `ProjectSave` führt manuelle und neu generierte Teile zusammen und schreibt Projekt-/JSON-Daten.
+6. `saveCabinetProject` gleicht die Teileliste mit den gespeicherten manuellen Änderungen ab und speichert Liste und Korpusdaten.
 
 Die UI ist in Sidebar, Eigenschaftspanels und SVG-Viewport getrennt. View-Layer zeichnen Raster, Korpus, Innenleben, Fronten und Bemaßung unabhängig voneinander.
 
 ## Teileliste
 
-`processContent` gruppiert und normalisiert die generierte Liste für Anzeige und Weiterverarbeitung. `createPartsListPDF` erzeugt ein PDF mit `jsPDF`/AutoTable. Manuell gepflegte Teile werden beim erneuten Generieren durch `mergeManualPartList` erhalten, sofern ihre Identität nicht mit automatisch erzeugten Teilen kollidiert.
+Die Projekt-Partlist verwaltet Gruppen und Bauteile in `list.json`. Gruppen haben eine Typkennung und können leer sein. Bauteilmengen werden als Gesamtstückzahlen gespeichert. Eine Änderung der Gruppenanzahl skaliert vorhandene Bauteilmengen einmal. `processContent` verarbeitet ausschließlich rohe CAD-Eingaben. `createPartsListPDF` erzeugt die Druckansicht.
+
+`reconcilePartList` übernimmt beim bewussten Update aus Cabinet oder CAD die neuen Quelldaten. Festgesetzte Bauteile behalten ihre manuell gespeicherten Werte und ihre PID. Verschiebungen und Löschungen generierter Positionen bleiben wirksam. Wenn sich die Quelle festgesetzter Zeilen ändert oder sie fehlt, zeigt die Oberfläche die betroffenen Positionen an. Über die bestätigte Aktion „Vollständig überschreiben“ im Cabinet-Editor lässt sich die komplette Cabinet-Liste neu erzeugen.
+
+Weiter und Überspringen öffnen einen browserlokalen Teilelistenentwurf. Beim bestätigten Speichern wird ein Projekt mit derselben Entwurfs-ID angelegt, damit eine Wiederholung nach einem Fehler dasselbe Projekt fortsetzt. Die Werkzeuge Nesting und Zuschnitt zeigen Abweichungen zur gespeicherten Teileliste an und erhalten das vorhandene Layout.
 
 ## CAD
 

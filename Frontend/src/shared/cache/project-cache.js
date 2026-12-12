@@ -1,3 +1,4 @@
+import { replaceCachedFile } from "./indexed-db.js";
 import {
     getCachedProjectFile,
     getCachedProjectFileByKey,
@@ -309,11 +310,17 @@ export const uploadProjectFile = async ({
     file,
     data,
     uploadFunction,
-    calculationSource = null
+    calculationSource = null,
+    expectedData
 }) => {
     const current = await getCachedProjectFile({ projectId, file });
     const localOnly = await isLocalProject(projectId);
-    const entry = await storeEntry({
+    const compare = expectedData !== undefined;
+    const stale = () => new Error("Die Datei wurde inzwischen geändert. Lade die Seite neu und prüfe den aktuellen Stand.");
+    if (compare && JSON.stringify(current?.data ?? null) !== JSON.stringify(expectedData) &&
+        JSON.stringify(current?.data ?? null) !== JSON.stringify(data)) throw stale();
+
+    const update = {
         projectId,
         file,
         data,
@@ -330,7 +337,12 @@ export const uploadProjectFile = async ({
         calculationSource,
         sourcePath: current?.sourcePath ?? `/api/projects/generated/${projectId}/${file.replace(/\.json$/i, "")}`,
         retentionProtected: current?.retentionProtected
-    });
+    };
+    const entry = compare ? projectFileEntry(update) : await storeEntry(update);
+    if (compare) {
+        if (!await replaceCachedFile(entry.key, current, entry)) throw stale();
+        if (typeof window !== "undefined") window.dispatchEvent(new Event("offline-cache-changed"));
+    }
 
     if (localOnly) {
         return { status: "local", localOnly: true, data };

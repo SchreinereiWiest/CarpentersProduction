@@ -7,7 +7,7 @@ import PreflightTransitionDialog from "../preflight/PreflightTransitionDialog.js
 
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
-import CustomerSearch from "../legacy-editor/customerSearch.jsx";
+import CustomerSearch from "../CustomerSearch.jsx";
 import DeleteConfirm from "./deleteConfirm.jsx";
 import {
   getProjectRecord,

@@ -1,3 +1,5 @@
+import { awaitProjectSaves } from "../../../../shared/cache/project-save-status.js";
+import { queuePartListSave } from "../../part-list/projectPartList.js";
 import axios from "axios";
 import {
     useEffect,
@@ -507,7 +509,7 @@ export default function CncEditor() {
 
         const cabinetId = selectedPart._cncCabinetId ?? selectedPart._cabinetId;
         const parentCabinet = cabinets.find(cabinet => String(cabinet.id) === String(cabinetId));
-        if (!parentCabinet) {
+        if (!parentCabinet && !selectedPart._manualAdded) {
             setExportNotice({ type: "error", message: "Der Elternkorpus des Bauteils konnte nicht ermittelt werden." });
             return false;
         }
@@ -518,7 +520,7 @@ export default function CncEditor() {
         try {
             const variant = selectedPart._cncMachiningVariant ?? null;
             const storedHeader = getStoredCncVariantHeader(effectiveHeader, variant);
-            const basePartKey = getCncPartKey(selectedPart);
+            const basePartKey = (selectedPart._manualAdded ? selectedPart._cncPartKey : null) ?? getCncPartKey(selectedPart);
             const updatedList = updatePartByKey(partList, basePartKey, cabinetId, current =>
                 updateCncMachiningVariantHeader(current, variant?.id, effectiveHeader)
             );
@@ -530,25 +532,21 @@ export default function CncEditor() {
                     _cabinetId: variant.cabinetId ?? cabinetId
                 }
                 : selectedPart;
-            const updatedCabinet = storePartCncHeaderInCabinet(parentCabinet, headerPart, storedHeader);
-            const updatedCabinets = cabinets.map(cabinet =>
-                String(cabinet.id) === String(cabinetId) ? updatedCabinet : cabinet
-            );
-
-            await Promise.all([
-                uploadProjectFile({
-                    projectId,
-                    file: "list.json",
-                    data: updatedList,
-                    uploadFunction: { upload: uploadJSONFile, path: `/api/projects/generated/${projectId}/list` }
-                }),
-                uploadProjectFile({
+            let updatedCabinets = cabinets;
+            const uploads = [await queuePartListSave(projectId, updatedList, partList)];
+            if (parentCabinet) {
+                const updatedCabinet = storePartCncHeaderInCabinet(parentCabinet, headerPart, storedHeader);
+                updatedCabinets = cabinets.map(cabinet =>
+                    String(cabinet.id) === String(cabinetId) ? updatedCabinet : cabinet
+                );
+                uploads.push(uploadProjectFile({
                     projectId,
                     file: "cabinet.json",
                     data: updatedCabinets,
                     uploadFunction: { upload: uploadJSONFile, path: `/api/projects/generated/${projectId}/cabinet` }
-                })
-            ]);
+                }));
+            }
+            await awaitProjectSaves(uploads);
 
             const nextGroups = groupCncParts(updatedList);
             const nextGroup = nextGroups.find(group => group.parts.some(part => part.PID === selectedPart.PID));
@@ -977,7 +975,7 @@ export default function CncEditor() {
                                                 const editablePid = selectedPart?._cncBasePid ?? selectedPart?.PID;
                                                 if (!editablePid) return;
                                                 const params = new URLSearchParams();
-                                                const basePartKey = getCncPartKey(selectedPart);
+                                                const basePartKey = (selectedPart._manualAdded ? selectedPart._cncPartKey : null) ?? getCncPartKey(selectedPart);
                                                 const cabinetId = selectedPart?._cncCabinetId ?? selectedPart?._cabinetId;
                                                 const variantId = selectedPart?._cncMachiningVariant?.id;
                                                 if (basePartKey) params.set("partKey", basePartKey);

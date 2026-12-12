@@ -267,7 +267,7 @@ function ContactWorkspace({ userid, section }) {
         </div>
       </main>
       {showImport && <ProjectImportDialog open fixedCustomer={customer} onClose={() => setShowImport(false)}
-        onImported={projectId => { setShowImport(false); navigate(`/Projects/${projectId}`); }} />}
+        onImported={projectId => { setShowImport(false); navigate(`/Projects/List/${projectId}`); }} />}
       {viewer && <PaperlessDocumentViewer {...viewer}
         sourceLabel={viewer.contentUrl ? "direkt aus Carpenters Garage" : undefined}
         onSaved={viewer.contentUrl ? refresh : undefined} onClose={() => setViewer(null)} />}

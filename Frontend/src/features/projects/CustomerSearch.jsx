@@ -17,13 +17,9 @@ export default function CustomerSearch({
 
     useEffect(() => {
 
-        if (search.length < 2) {
+        if (search.length < 2) return;
 
-            setResults([]);
-
-            return;
-
-        }
+        const controller = new AbortController();
 
         const timeout = setTimeout(async () => {
 
@@ -33,23 +29,22 @@ export default function CustomerSearch({
 
                 const { data } = await axios.get(
 
-                    `/api/customers/search?search=${encodeURIComponent(search)}`
-
+                    `/api/customers/search?search=${encodeURIComponent(search)}`,
+                    { signal: controller.signal }
                 );
-
-                setResults(data);
-
-            }
-
-            finally {
-
-                setLoading(false);
-
+                if (!controller.signal.aborted) setResults(data);
+            } catch {
+                if (!controller.signal.aborted) setResults([]);
+            } finally {
+                if (!controller.signal.aborted) setLoading(false);
             }
 
         }, 250);
 
-        return () => clearTimeout(timeout);
+        return () => {
+            clearTimeout(timeout);
+            controller.abort();
+        };
 
     }, [search]);
 
@@ -133,8 +128,16 @@ export default function CustomerSearch({
 
                         value={search}
 
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={event => {
+                            setResults([]);
+                            setLoading(false);
+                            setSearch(event.target.value);
+                        }}
 
+                        onKeyDown={event => {
+                            if (event.key === "Enter") event.preventDefault();
+                        }}
+                        aria-label="Kunde suchen"
                         placeholder="Kunde suchen..."
 
                         className="

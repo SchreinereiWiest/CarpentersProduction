@@ -1,3 +1,5 @@
+import { isPartListMetadata } from "../shared/part-list.js";
+
 export const flattenPartList = (partList = []) => {
 
   const result = [];
@@ -9,7 +11,7 @@ export const flattenPartList = (partList = []) => {
     cabinetPID = null
   ) => {
 
-    if (!node) {
+    if (!node || isPartListMetadata(node)) {
       return;
     }
 

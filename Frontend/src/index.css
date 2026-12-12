@@ -369,10 +369,6 @@ textarea {
         grid-template-columns: 210px minmax(0, 1fr) clamp(320px, 32vw, 360px) !important;
     }
 
-    .project-editor-layout {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 0.75fr) !important;
-    }
-
     .personal-open-times {
         order: -1;
         height: 16rem;

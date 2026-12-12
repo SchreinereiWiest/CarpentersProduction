@@ -61,17 +61,16 @@ Diese Referenz beschreibt die aus Frontend-Modulen exportierten Funktionen, Hook
 | `updateSlot` | bearbeiteten Eintrag in der Kalenderstruktur ersetzen |
 | `Personal`, `EmployeeCalendar`, `MissingTimes`, `DayColumn`, `TimeBlock`, `TimeSlot`, `EditTimeModal` | Kalenderseiten und visuelle Bausteine |
 
-## Klassischer Projekteditor, CAD und Liste
+## Teilelisteneditor und CAD
 
 | Export | Aufgabe |
 |---|---|
-| `useCorpus()` | State und Mutationen eines klassischen Korpus bereitstellen |
-| `CorpusLeft`, `CorpusMiddle`, `CorpusRight` | Editorbereiche für Navigation, Korpusinhalt und Eigenschaften |
-| `CustomerSearch` | debouncte Kundensuche und Auswahl |
-| `ProjectSave(...)` in `edit/uploadProject.js` | Projekt, Uploads sowie generierte Listen-/Korpusdaten speichern |
-| `importCadData(cadData,materials)` | CAD-Import in interne Korpus-/Materialstruktur überführen |
+| `PartListEditor` | Gruppen und Bauteile in der Teileliste pflegen |
+| `CustomerSearch` | Kunden suchen und auswählen |
+| `createProjectRecord`, `savePartListDraft` | Projekte anlegen und Entwürfe mit Anhängen und Korpusdaten speichern |
+| `reconcilePartList` | generierte und manuell gepflegte Positionen abgleichen |
 | `toFloat`, `parseCadJson` | CAD-Werte normalisieren und CAD-JSON parsen |
-| `processContent(content)` | Teilelisten gruppieren und Anzeigeattribute ergänzen |
+| `processContent(content)` | rohe CAD-Teilelisten für die Fertigung normalisieren |
 | `createPartsListPDF(data)` | formatierte Stückliste als PDF erzeugen |
 | `CutScene` | Zuschnittstapel in React Three Fiber darstellen |
 | `TimeTracking`, `TimeControls`, `TimeHistory`, `TimeRow`, `DurationInput` | Projektzeitseite und Unterkomponenten |

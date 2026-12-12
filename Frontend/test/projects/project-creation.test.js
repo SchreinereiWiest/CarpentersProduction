@@ -1,10 +1,9 @@
 import axios from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  createProjectRecord,
-  ProjectSave,
-} from '../../src/features/projects/legacy-editor/uploadProject.js';
+import { createProjectRecord } from '../../src/features/projects/services/projectCreation.js';
+import { savePartListDraft } from '../../src/features/projects/part-list/partListDraft.js';
+import { createUuid } from '../../src/shared/utils/uuid.js';
 import { getProjectFile } from '../../src/shared/cache/project-cache.js';
 import { getCachedProjectFile } from '../../src/shared/cache/project-indexed-db.js';
 import {
@@ -14,10 +13,15 @@ import {
   markLocalProjectCreatedOnServer,
 } from '../../src/shared/offline/local-projects.js';
 import { promoteLocalProject } from '../../src/shared/projects/local-project-promotion.js';
-import {
-  legacyCorpus,
-  materials,
-} from '../fixtures/project.fixture.js';
+const parts = [{
+  PID: "root", Plattentyp: "KO", Objektname: "Testschrank", MID: "BOARD-19",
+  Children: [{ PID: "sides", Plattentyp: "Seite", Objektname: "Seiten", Anzahl: 2, MID: "BOARD-19" }]
+}];
+
+const makeDraft = (overrides = {}) => ({
+  id: createUuid(), title: "Testprojekt", description: "Frontend-Integrationstest",
+  customer: { id: "customer-1" }, attachments: [], parts, ...overrides
+});
 
 vi.mock('axios', () => ({
   default: {
@@ -78,21 +82,14 @@ describe('Projektanlage im Frontend', () => {
     const attachment = new File(['binary'], 'planung.glb', { type: '' });
     const cabinets = [{ id: 'cabinet-1', name: 'Testschrank' }];
 
-    await ProjectSave(
-      [legacyCorpus],
-      materials,
-      { id: 'customer-1' },
-      [attachment],
-      'Frontend-Integrationstest',
-      'Testprojekt',
-      'create',
-      null,
-      cabinets,
-    );
+    const draft = makeDraft({ cabinets, attachments: [{ id: "file", file: attachment }] });
+    const projectId = await savePartListDraft(draft, async () => {});
+    expect(projectId).toBe(draft.id);
 
     expect(axios.post).toHaveBeenCalledWith(
       '/api/projects/new',
       {
+        id: projectId,
         customerId: 'customer-1',
         title: 'Testprojekt',
         description: 'Frontend-Integrationstest',
@@ -105,25 +102,25 @@ describe('Projektanlage im Frontend', () => {
     );
     expect(attachmentCall).toBeDefined();
     expect(attachmentCall[1]).toBeInstanceOf(FormData);
-    expect(attachmentCall[1].get('entityId')).toBe('project-created');
+    expect(attachmentCall[1].get('entityId')).toBe(projectId);
     expect(attachmentCall[1].get('customerId')).toBe('customer-1');
     expect(attachmentCall[1].get('mimeType')).toBe('model/gltf-binary');
 
     await vi.waitFor(() => {
       expect(axios.post).toHaveBeenCalledWith(
-        '/api/projects/generated/project-created/list',
+        `/api/projects/generated/${projectId}/list`,
         expect.any(Array),
         expect.objectContaining({ withCredentials: true }),
       );
       expect(axios.post).toHaveBeenCalledWith(
-        '/api/projects/generated/project-created/cabinet',
+        `/api/projects/generated/${projectId}/cabinet`,
         cabinets,
         expect.objectContaining({ withCredentials: true }),
       );
     });
 
     const list = await getProjectFile({
-      projectId: 'project-created',
+      projectId,
       file: 'list.json',
       loadFromServer: {
         path: '/should-not-be-called',
@@ -145,45 +142,29 @@ describe('Projektanlage im Frontend', () => {
     });
   });
 
-  it('behält einen fehlgeschlagenen Listen-Upload lokal zur späteren Synchronisierung', async () => {
-    axios.post.mockImplementation(async (path) => {
-      if (path === '/api/projects/new') {
-        return { data: { id: 'project-with-failed-list' } };
-      }
-
-      if (path === '/api/projects/generated/project-with-failed-list/list') {
-        const error = new Error('Backend error');
-        error.response = {
-          status: 500,
-          data: { message: 'Internal server error' },
-        };
+  it("setzt nach einem Uploadfehler mit derselben Projekt-ID fort", async () => {
+    const draft = makeDraft({ cabinets: [{ id: "cabinet-1" }] });
+    const post = axios.post.getMockImplementation();
+    axios.post.mockImplementation(async (path, body) => {
+      if (path.endsWith("/list")) {
+        const error = new Error("Backend error");
+        error.response = { status: 500, data: {} };
         throw error;
       }
-
-      throw new Error(`Unerwarteter POST: ${path}`);
+      return post(path, body);
     });
 
-    await expect(ProjectSave(
-      [legacyCorpus],
-      materials,
-      { id: 'customer-1' },
-      [],
-      'Fehlertest',
-      'Projekt mit Uploadfehler',
-      'create',
-      null,
-      [{ id: 'cabinet-1' }],
-    )).resolves.toEqual({ projectId: 'project-with-failed-list' });
-
-    await vi.waitFor(async () => {
-      await expect(getCachedProjectFile({
-        projectId: 'project-with-failed-list',
-        file: 'list.json',
-      })).resolves.toMatchObject({
-        syncStatus: 'error',
-        data: expect.any(Array),
-      });
+    let savedDraft = draft;
+    const checkpoint = async next => { savedDraft = next; };
+    await expect(savePartListDraft(draft, checkpoint)).rejects.toThrow();
+    expect(savedDraft.projectId).toBe(draft.id);
+    await expect(getCachedProjectFile({ projectId: draft.id, file: "list.json" })).resolves.toMatchObject({
+      syncStatus: "error", data: parts
     });
+
+    axios.post.mockImplementation(post);
+    await expect(savePartListDraft(savedDraft, checkpoint)).resolves.toBe(draft.id);
+    expect(axios.post.mock.calls.filter(([path]) => path === "/api/projects/new")).toHaveLength(1);
   });
 
   it('legt ein leeres Projekt ohne Listen- oder Korpusdatei an', async () => {
@@ -224,19 +205,12 @@ describe('Projektanlage im Frontend', () => {
 
   it('speichert Projektdaten ohne Kunden lokal und lädt sie nach der Zuweisung mit derselben ID hoch', async () => {
     const attachment = new File(['offline'], 'lokaler-plan.pdf', { type: 'application/pdf' });
-    const result = await ProjectSave(
-      [legacyCorpus],
-      materials,
-      null,
-      [attachment],
-      '',
-      'Lokales Projekt',
-      'create',
-      null,
-      [{ id: 'cabinet-local' }],
-    );
+    const draft = makeDraft({
+      customer: null, title: "Lokales Projekt", description: "",
+      cabinets: [{ id: "cabinet-local" }], attachments: [{ id: "local-file", file: attachment }]
+    });
+    const result = { projectId: await savePartListDraft(draft, async () => {}) };
 
-    expect(result).toMatchObject({ localOnly: true });
     expect(axios.post).not.toHaveBeenCalled();
     await expect(getCachedProjectFile({
       projectId: result.projectId,

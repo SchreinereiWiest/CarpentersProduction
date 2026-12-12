@@ -47,8 +47,9 @@ Die Rollenstufen der Guards sind:
 | `/Projects/Time/:projectId` | Projektzeiten | angemeldet |
 | `/Projects/Settings/:projectId` | Projekteinstellungen | angemeldet |
 | `/Projects/Create` | neuer Korpus/Projektfluss | angemeldet |
-| `/Projects/Create/List` | älterer Projekteditor | angemeldet |
-| `/Projects/Create/:id` | älterer Editor mit ID | angemeldet |
+| `/Projects/List/Draft/:draftId?` | neuer Teilelistenentwurf | angemeldet |
+| `/Projects/Create/List` | Weiterleitung zum Teilelistenentwurf | angemeldet |
+| `/Projects/Create/:id` | Weiterleitung zu `/Projects/List/:projectId` | angemeldet |
 | `/Storage` | Lager | angemeldet |
 | `/Mitarbeiter` | persönlicher Kalender | angemeldet |
 | `/Kontakte` | Kundenliste | Admin oder Manager |

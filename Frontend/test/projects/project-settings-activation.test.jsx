@@ -9,7 +9,7 @@ import { getProjectRecord } from "../../src/shared/projects/project-records.js";
 vi.mock("axios", () => ({ default: { put: vi.fn() } }));
 vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: () => null }));
 vi.mock("../../src/shared/components/projectBar.jsx", () => ({ default: () => null }));
-vi.mock("../../src/features/projects/legacy-editor/customerSearch.jsx", () => ({ default: () => null }));
+vi.mock("../../src/features/projects/CustomerSearch.jsx", () => ({ default: () => null }));
 vi.mock("../../src/shared/projects/project-records.js", () => ({ getProjectRecord: vi.fn() }));
 vi.mock("../../src/shared/cache/project-cache.js", () => ({ syncProjectForProduction: async () => undefined }));
 

@@ -1,7 +1,9 @@
 import { awaitProjectSaves } from "../../../../shared/cache/project-save-status.js";
-import { prepareProjectPartList } from "@Engine/cabinet/projectSave.js";
-import { downloadFile, uploadJSONFile } from "../../../../shared/api/file-api.js";
-import { getProjectFile, uploadProjectFile } from "../../../../shared/cache/project-cache.js";
+import { reconcilePartList } from "@Engine/cabinet/projectSave.js";
+import { buildPartList } from "@Engine/cabinet/partList/buildPartList.js";
+import { queuePartListSave, readProjectDocument } from "../../part-list/projectPartList.js";
+import { uploadJSONFile } from "../../../../shared/api/file-api.js";
+import { uploadProjectFile } from "../../../../shared/cache/project-cache.js";
 import { compactCabinetVariantsForSave } from "../workspace/cabinetVariants.js";
 
 export async function saveCabinetProject({
@@ -12,41 +14,18 @@ export async function saveCabinetProject({
     defaultConfig,
     overwriteManual = false
 }) {
-    const existingData = overwriteManual
-        ? []
-        : await getProjectFile({
-            projectId,
-            file: "list.json",
-            loadFromServer: {
-                download: downloadFile,
-                path: `/api/projects/generated/${projectId}/list`
-            }
-        });
-
-    const listToSave = await prepareProjectPartList({
-        cabinets,
-        materials,
-        defaultConfig,
-        existingData,
-        overwriteManual
+    const existingData = await readProjectDocument(projectId, "list").catch(error => {
+        if (overwriteManual && error.code === "OFFLINE_RESOURCE_UNAVAILABLE") return undefined;
+        throw error;
     });
+    const generated = await buildPartList(cabinets, materials, defaultConfig);
+    if (!generated) throw new Error("Die Teileliste konnte nicht erzeugt werden.");
+    const { parts, conflicts } = overwriteManual ? { parts: generated, conflicts: [] }
+        : reconcilePartList(generated, existingData);
 
-    if (!listToSave) {
-        throw new Error("Die Teileliste konnte nicht erzeugt werden.");
-    }
-
-    return awaitProjectSaves([
-        uploadProjectFile({
-            projectId,
-            file: "list.json",
-            data: listToSave,
-            uploadFunction: {
-                upload: uploadJSONFile,
-                path: `/api/projects/generated/${projectId}/list`
-            }
-        }),
-        uploadCabinetDocuments({ projectId, cabinets: compactCabinetVariantsForSave(cabinets), workspace })
-    ]);
+    const list = await awaitProjectSaves([queuePartListSave(projectId, parts, existingData)]);
+    const documents = await uploadCabinetDocuments({ projectId, cabinets: compactCabinetVariantsForSave(cabinets), workspace });
+    return { status: list.status === "local" || documents.status === "local" ? "local" : "saved", conflicts };
 }
 
 export async function uploadCabinetDocuments({ projectId, cabinets, workspace }) {

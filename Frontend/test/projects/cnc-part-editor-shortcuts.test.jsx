@@ -46,7 +46,7 @@ it("routes CNC shortcuts through the editor and waits for both project files", a
 
     expect(fireEvent.keyDown(canvas, { ctrlKey: true, key: "s" })).toBe(false);
     fireEvent.keyDown(canvas, { ctrlKey: true, key: "s" });
-    expect(uploadProjectFile.mock.calls.map(([upload]) => upload.file)).toEqual(["list.json", "cabinet.json"]);
+    await waitFor(() => expect(uploadProjectFile.mock.calls.map(([upload]) => upload.file)).toEqual(["list.json", "cabinet.json"]));
     expect(save).toBeDisabled();
 
     finishSync({ status: "synced" });

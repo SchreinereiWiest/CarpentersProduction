@@ -141,12 +141,14 @@ export const findPartById = (nodes, partId) => {
     return null;
 };
 
+const belongsToCabinet = (node, cabinetId) => cabinetId == null ||
+    String(node?._cabinetId ?? "") === String(cabinetId) ||
+    String(node?._generatedId ?? "").startsWith(`${cabinetId}:part:`) ||
+    node?.CNC?.machiningVariants?.some(variant => String(variant.cabinetId ?? "") === String(cabinetId));
+
 export const findPartByKey = (nodes, partKey, cabinetId = null) => {
     for (const node of Array.isArray(nodes) ? nodes : []) {
-        const belongsToCabinet = cabinetId == null ||
-            String(node?._cabinetId ?? "") === String(cabinetId) ||
-            String(node?._generatedId ?? "").startsWith(`${cabinetId}:part:`);
-        if (belongsToCabinet && getCncPartKey(node) === String(partKey)) return node;
+        if (belongsToCabinet(node, cabinetId) && getCncPartKey(node) === String(partKey)) return node;
         const found = findPartByKey(node?.Children, partKey, cabinetId);
         if (found) return found;
     }
@@ -160,10 +162,7 @@ export const updatePartById = (nodes, partId, update) => (Array.isArray(nodes) ?
 });
 
 export const updatePartByKey = (nodes, partKey, cabinetId, update) => (Array.isArray(nodes) ? nodes : []).map(node => {
-    const belongsToCabinet = cabinetId == null ||
-        String(node?._cabinetId ?? "") === String(cabinetId) ||
-        String(node?._generatedId ?? "").startsWith(`${cabinetId}:part:`);
-    if (belongsToCabinet && getCncPartKey(node) === String(partKey)) return update(node);
+    if (belongsToCabinet(node, cabinetId) && getCncPartKey(node) === String(partKey)) return update(node);
     if (!Array.isArray(node?.Children)) return node;
     return { ...node, Children: updatePartByKey(node.Children, partKey, cabinetId, update) };
 });

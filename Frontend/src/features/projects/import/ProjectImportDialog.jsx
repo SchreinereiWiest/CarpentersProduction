@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import CustomerSearch from "../legacy-editor/customerSearch.jsx";
+import CustomerSearch from "../CustomerSearch.jsx";
 import ImportCustomerDialog from "./ImportCustomerDialog.jsx";
 import { downloadFile, uploadJSONFile } from "../../../shared/api/file-api.js";
 import { getGlobalFile } from "../../../shared/cache/global-cache.js";
