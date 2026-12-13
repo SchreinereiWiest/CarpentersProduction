@@ -4,6 +4,8 @@ import { useLocation, useNavigate } from "react-router";
 import SideBar from "../components/sideBar.jsx";
 import { loadCompanySettings } from "../settings/company-settings.js";
 import GlobalKeybindings from "./GlobalKeybindings.jsx";
+import MobileShell from "./MobileShell.jsx";
+import { useDeviceLayout } from "./device-layout.js";
 import { canLeaveEditor } from "./editor-history.js";
 import {
     getStoredWorkspacePreferences,
@@ -77,6 +79,7 @@ export default function WorkspaceRoot({ children }) {
     const storedTour = typeof window !== "undefined" && Boolean(window.sessionStorage.getItem("carpenters-guided-help"));
     const standaloneRoute = location.pathname === "/login" || location.pathname === "/init" || guidedTour || storedTour;
     const largeWorkspace = useLargeWorkspace();
+    const device = useDeviceLayout();
     const currentRoute = `${location.pathname}${location.search}${location.hash}`;
     const settingsLoaded = useRef(false);
     const [preferences, setPreferences] = useState(getStoredWorkspacePreferences);
@@ -229,15 +232,14 @@ export default function WorkspaceRoot({ children }) {
     }
 
     if (preferences.workspaceLayout === "single"
-        || !largeWorkspace || standaloneRoute) {
-        const scaleContent = largeWorkspace && !standaloneRoute;
+        || !largeWorkspace || device !== "desktop" || standaloneRoute) {
+        const scaleContent = largeWorkspace && !standaloneRoute && device === "desktop";
+        const phoneShell = device === "phone" && !["/login", "/init"].includes(location.pathname);
         return (
             <GlobalKeybindings keybindings={preferences.keybindings}>
-                {scaleContent ? (
-                    <ScaledWorkspace scalePercent={preferences.workspaceScalePercent}>
-                        {children}
-                    </ScaledWorkspace>
-                ) : children}
+                <ScaledWorkspace scalePercent={scaleContent ? preferences.workspaceScalePercent : 100}>
+                    <MobileShell enabled={phoneShell}>{children}</MobileShell>
+                </ScaledWorkspace>
             </GlobalKeybindings>
         );
     }

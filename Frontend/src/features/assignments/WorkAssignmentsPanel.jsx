@@ -12,6 +12,8 @@ const filterFields = [
   ["sort", "Sortierung", [["recent", "Zuletzt geändert"]]]
 ];
 const filterKeys = [...filterFields.map(([key]) => key), "assignee", "projectId"];
+const personalFilters = [filterFields.find(([key]) => key === "due"),
+  ["source", "Quelle", [["documents", "Belege und Dokumente"]]]];
 const pageSize = 50;
 
 export default function WorkAssignmentsPanel({
@@ -23,9 +25,10 @@ export default function WorkAssignmentsPanel({
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState(initialView);
   const [localStatus, setLocalStatus] = useState(initialStatus);
-  const status = central ? params.get("status") ?? initialStatus : localStatus;
-  const filterQuery = central ? new URLSearchParams(filterKeys.flatMap(key =>
-    params.get(key) ? [[key, params.get(key)]] : [])).toString() : "";
+  const status = central || personal ? params.get("status") ?? initialStatus : localStatus;
+  const keys = central ? filterKeys : personal ? ["due", "source"] : [];
+  const filterQuery = new URLSearchParams(keys.flatMap(key =>
+    params.get(key) ? [[key, params.get(key)]] : [])).toString();
   const [options, setOptions] = useState(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -89,16 +92,16 @@ export default function WorkAssignmentsPanel({
         <option value="mine">Mir zugewiesen</option><option value="created">Von mir erstellt</option>
         {(user?.role === "admin" || initialView === "team") && <option value="team">Teamaufträge</option>}
       </select>}
-      <select aria-label="Auftragsstatus filtern" value={status} onChange={event => { if (central) setFilter("status", event.target.value);
+      <select aria-label="Auftragsstatus filtern" value={status} onChange={event => { if (central || personal) setFilter("status", event.target.value);
         else { setLocalStatus(event.target.value); setPage(0); } }} className={controlClass}>
         <option value="active">Alle offenen Aufträge</option><option value="">Alle Status</option>
         {Object.entries(assignmentStatuses).filter(([id]) => id !== "cancelled").map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
-      {central && [
+      {(central ? [
         ...filterFields,
         ["assignee", "Bearbeiter", [["unassigned", "Unzugewiesen"], ...(options?.assignees ?? []).map(person => [person.id, person.name])]],
         ["projectId", "Projekt", (options?.projects ?? []).map(project => [project.id, project.title])]
-      ].map(([key, label, values]) => <label key={key} className="flex flex-col gap-1 text-xs text-gray-400">
+      ] : personal ? personalFilters : []).map(([key, label, values]) => <label key={key} className="flex flex-col gap-1 text-xs text-gray-400">
         {label}
         <select aria-label={label} className={controlClass} value={params.get(key) ?? ""} onChange={event => setFilter(key, event.target.value)}>
           <option value="">{key === "sort" ? "Fälligkeit" : "Alle"}</option>

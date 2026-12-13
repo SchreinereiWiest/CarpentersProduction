@@ -162,7 +162,7 @@ export default function OfflineStatusCenter() {
 
     return (
         <>
-            <aside className="fixed right-4 top-4 z-[100] flex w-[min(24rem,calc(100vw-2rem))] flex-col items-end gap-2 pointer-events-none">
+            <aside className="offline-status fixed right-4 top-4 z-[100] flex w-[min(24rem,calc(100vw-2rem))] flex-col items-end gap-2 pointer-events-none">
                 <button
                     type="button"
                     onClick={handleStatusClick}
@@ -170,7 +170,7 @@ export default function OfflineStatusCenter() {
                     title={synchronized ? `${label} · ${actionLabel}` : actionLabel}
                     aria-label={actionLabel}
                     aria-description={statusText}
-                    className={`pointer-events-auto hidden items-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] sm:flex ${synchronized
+                    className={`offline-status__button pointer-events-auto hidden items-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] sm:flex ${synchronized
                         ? "size-8 justify-center"
                         : "gap-2 border border-gray-700 bg-gray-900/95 px-3 py-2 text-xs text-gray-200 shadow-xl backdrop-blur transition-colors enabled:hover:border-blue-500 enabled:hover:bg-gray-800 disabled:cursor-default"
                     }`}

@@ -33,3 +33,12 @@ test("project and assignee filters keep the underlying project visibility rule",
     { project: { is: { id: projectId, deletedAt: null, OR: [{ status: "active" }, { createdById: "user" }] } } }
   ]);
 });
+
+test("documents in the personal list are still scoped to the participant", () => {
+  const where = assignmentListWhere({ id: "reader", role: "user" }, { view: "mine", source: "documents" });
+
+  assert.deepEqual(where.AND.slice(2), [
+    { participants: { some: { userId: "reader" } } },
+    { kind: { in: ["paperless_document", "commercial_document"] } }
+  ]);
+});

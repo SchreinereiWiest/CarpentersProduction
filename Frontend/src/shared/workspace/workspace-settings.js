@@ -47,7 +47,7 @@ export function persistWorkspacePreferences(value) {
 }
 
 export function isWorkspacePane() {
-    if (typeof window === "undefined") return false;
+    if (typeof window === "undefined" || window.parent === window) return false;
 
     const explicitPane = new URLSearchParams(window.location.search).get("workspacePane") === "1";
     if (explicitPane) window.name = "carpenters-workspace-pane";

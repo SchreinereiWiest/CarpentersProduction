@@ -1,4 +1,6 @@
 import { PageHeader } from "../../../shared/components/ui/WorkspaceUi.jsx";
+import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
+import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
 import { activeEditorModal, useEditorCommands, useEditorForm } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
@@ -15,7 +17,6 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { createMeasurementPrintDocuments } from "@EngineBrowser/measurement-pdf/createMeasurementPDF.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
-import MobileWorkspaceGuard from "../../../shared/components/MobileWorkspaceGuard.jsx";
 import useCompanySettings from "../../../shared/hooks/useCompanySettings.js";
 import {
   getProjectAssetBlob,
@@ -174,6 +175,7 @@ export default function AufmasWorkspace() {
 }
 
 function AufmasWorkspaceEditor({ projectId, openExpose }) {
+  const tabletPanels = useTabletEditorPanels();
   const navigate = useNavigate();
   const { settings: companySettings } = useCompanySettings();
   const cachedWorkspace = useMemo(
@@ -254,6 +256,7 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
   const [printingExpose, setPrintingExpose] = useState(false);
   const [documentSourcesReady, setDocumentSourcesReady] = useState(false);
   const [viewsCollapsed, setViewsCollapsed] = useState(false);
+  const [exposeFocus, setExposeFocus] = useState(false);
   const [measurementScans, setMeasurementScans] = useState([]);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState(
@@ -300,7 +303,7 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
   const exposeDocument = exposes[activeExposeId] ?? exposes.default;
   const [previewProfile, setPreviewProfile] = useState(null);
   const [documentCustomer, setDocumentCustomer] = useState(null);
-  const exposeReadOnly = isCompleted || openExpose;
+  const exposeReadOnly = isCompleted || openExpose || tabletPanels.compact;
   const activePrintProfile = exposeReadOnly && previewProfile?.exposeId === activeExposeId
     ? previewProfile.id : getExposeProfileId(exposeDocument);
   const expose = useMemo(() => getExposeProfile(exposeDocument, activePrintProfile), [exposeDocument, activePrintProfile]);
@@ -1416,6 +1419,8 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
     });
   };
 
+  const exposeActive = activeView?.type === "expose";
+  const hideExposeBars = tabletPanels.compact && !openExpose && exposeActive && exposeFocus;
   const exposeView = (
     <ExposeView
       key={`${activeExposeId}:${activePrintProfile}`}
@@ -1437,6 +1442,7 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
       materials={materials}
       companySettings={companySettings}
       readOnly={exposeReadOnly}
+      hideToolbar={hideExposeBars}
       saveStatus={openExpose ? null : saveStatus}
       onPrint={printExpose}
       printing={printingExpose}
@@ -1489,12 +1495,12 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
   return (
     <div className="measurement-page flex h-dvh w-full overflow-hidden bg-[#10171e] text-white">
       <SideBar selected={2} />
-      <MobileWorkspaceGuard title="Aufmaß" />
+
       <main ref={editorRef} {...editor.captureProps} className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="z-20 shrink-0 border-b border-[#2a3741] bg-[#172029]">
           <ProjectBar selected={1} />
         </div>
-        <header data-tour="project-measurement-status" className="flex h-11 shrink-0 items-center justify-between border-b border-[#2a3741] bg-[#121a21] px-4">
+        {!hideExposeBars && <header data-tour="project-measurement-status" className="flex h-11 shrink-0 items-center justify-between border-b border-[#2a3741] bg-[#121a21] px-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#728492]">
               Aufmaß
@@ -1546,9 +1552,19 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
               {isCompleted ? "Bearbeiten" : "Aufmaß abschließen"}
             </button>
           </div>
-        </header>
+        </header>}
 
-        <div className={`aufmas-shell grid min-h-0 flex-1 ${activeView?.type === "expose" ? "aufmas-shell--wide" : ""} ${viewsCollapsed ? "aufmas-shell--views-collapsed" : ""}`}>
+        <TabletPanelButtons panels={tabletPanels} items={exposeActive ? [["bottom", "Ansichten"]] :
+          [["left", isCompleted ? "Objekte" : "Werkzeuge"], ["right", "Eigenschaften"], ["bottom", "Ansichten"]]}>
+          {exposeActive && <button type="button" className="ui-button" aria-pressed={hideExposeBars}
+            onClick={() => {
+              if (!exposeFocus) tabletPanels.setActive(null);
+              setExposeFocus(!exposeFocus);
+            }}>Vorschau</button>}
+        </TabletPanelButtons>
+        <div data-tablet-layout={tabletPanels.compact || undefined}
+          className={`tablet-editor-stage aufmas-shell grid min-h-0 flex-1 ${activeView?.type === "expose" ? "aufmas-shell--wide" : ""} ${viewsCollapsed ? "aufmas-shell--views-collapsed" : ""}`}>
+          <TabletEditorPanel panels={tabletPanels} name="left">
           {activeView?.type !== "expose" && (isCompleted ? (
             <ObjectOverviewPanel
               activeView={activeView}
@@ -1566,6 +1582,7 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
               objectCount={activeListedObjects.length}
             />
           ))}
+          </TabletEditorPanel>
           <section data-tour="project-measurement-canvas" className="min-h-0 min-w-0">
             {activeView?.type === "three" ? (
               <AufmasThreeView files={project?.files ?? []} />
@@ -1620,6 +1637,7 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
               />
             )}
           </section>
+          <TabletEditorPanel panels={tabletPanels} name="right">
           {activeView?.type !== "expose" && <div data-tour="project-measurement-properties" className="aufmas-right-sidebar grid min-h-0 border-l border-[#2a3741] bg-[#172029]">
             <PropertiesPanel
               selected={selected}
@@ -1653,6 +1671,8 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
               />
             </div>
           </div>}
+          </TabletEditorPanel>
+          <TabletEditorPanel panels={tabletPanels} name="bottom">
           <div data-tour="project-measurement-views" className="aufmas-views min-h-0 border-t border-[#2a3741]">
             <ViewStrip
               views={views}
@@ -1661,10 +1681,11 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
               objects={listedObjects}
               photos={photos}
               onAddView={isCompleted ? null : () => setViewCreatorOpen(true)}
-              collapsed={viewsCollapsed}
-              onToggleCollapsed={() => setViewsCollapsed((current) => !current)}
+              collapsed={tabletPanels.compact ? false : viewsCollapsed}
+              onToggleCollapsed={tabletPanels.compact ? () => tabletPanels.setActive(null) : () => setViewsCollapsed((current) => !current)}
             />
           </div>
+          </TabletEditorPanel>
         </div>
       </main>
 

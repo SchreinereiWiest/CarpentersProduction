@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
 import ProtectedElement from "../../app/routing/ProtectedElement.jsx";
+import { useDeviceLayout } from "../workspace/device-layout.js";
 
 const groups = [
   { label: "Projekt", links: [
@@ -65,6 +66,7 @@ const groups = [
 export default function ProjectBar({ selected = 0, projectId: providedProjectId, onNavigate }) {
   const { projectId: routeProjectId } = useParams();
   const projectId = providedProjectId ?? routeProjectId;
+  const phone = useDeviceLayout() === "phone";
   const stripRef = useRef(null);
   const activeRef = useRef(null);
 
@@ -76,7 +78,7 @@ export default function ProjectBar({ selected = 0, projectId: providedProjectId,
     const active = link.getBoundingClientRect();
     if (active.left < bounds.left) strip.scrollLeft += active.left - bounds.left - 4;
     else if (active.right > bounds.right) strip.scrollLeft += active.right - bounds.right + 4;
-  }, [selected, projectId]);
+  }, [selected, projectId, phone]);
 
   function handleNavigation(event) {
     if (!onNavigate || event.defaultPrevented || event.button !== 0 ||
@@ -84,6 +86,13 @@ export default function ProjectBar({ selected = 0, projectId: providedProjectId,
     event.preventDefault();
     onNavigate(event.currentTarget.getAttribute("href"));
   }
+
+  if (phone) return <nav aria-label="Projektnavigation" className="flex flex-wrap items-center gap-x-3 border-b border-gray-700 px-3">
+    {[[0, "", "Projekt"], [10, "Attachments", "Anlagen"], [3, "List", "Stückliste"], [7, "Time", "Zeiten"]].map(([index, path, label]) =>
+      <Link key={index} to={`/Projects/${path ? `${path}/` : ""}${projectId}`}
+        aria-current={index === selected ? "page" : undefined} onClick={handleNavigation}
+        className="ui-nav-link flex min-h-11 items-center rounded-md px-1 text-sm">{label}</Link>)}
+  </nav>;
 
   return (
     <nav ref={stripRef} aria-label="Projektnavigation" data-keybinding-target="project-bar" data-tour="project-bar"

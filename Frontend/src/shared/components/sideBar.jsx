@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { useApp } from "../../app/providers/AppContext.js";
 import { useAuth } from "../../app/providers/AuthContext.js";
 import { isWorkspacePane } from "../workspace/workspace-settings.js";
+import { useDeviceLayout } from "../workspace/device-layout.js";
 import { canOpenItem, getWorkAreas, GLOBAL_LINKS, matchesSidebarItem, matchesSidebarRoute, resolveWorkArea, SETTINGS_LINKS } from "../workspace/work-areas.js";
 import SidebarIcon from "./SidebarIcon.jsx";
 
@@ -28,6 +29,7 @@ function SidebarLink({ item, current, ...props }) {
 export default function SideBar({ activeRoute, onNavigate }) {
   const { SideBarCollapsed, setSideBarCollapsed } = useApp();
   const user = useAuth()?.user;
+  const phone = useDeviceLayout() === "phone";
   const { pathname, search, hash } = useLocation();
   const route = activeRoute ?? `${pathname}${search}${hash}`;
   const areas = getWorkAreas(user);
@@ -52,7 +54,7 @@ export default function SideBar({ activeRoute, onNavigate }) {
     if (link) link.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [route, expanded]);
 
-  if (isWorkspacePane()) return null;
+  if (isWorkspacePane() || phone) return null;
 
   function handleNavigation(event) {
     if (!onNavigate || event.defaultPrevented || event.button !== 0 ||

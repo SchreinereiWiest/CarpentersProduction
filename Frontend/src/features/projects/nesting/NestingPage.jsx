@@ -11,7 +11,6 @@ import axios from 'axios';
 import { useParams } from 'react-router';
 import { useEffect } from "react";
 import ProjectBar from '../../../shared/components/projectBar.jsx';
-import MobileWorkspaceGuard from '../../../shared/components/MobileWorkspaceGuard.jsx';
 import { calculateNesting } from '@Engine/nesting/nestingAlgorythm.js';
 import { findStorageMaterial } from '@Engine/nesting/helper/parseStorageMaterial.js';
 import NestingScene from './nestingscene.jsx';
@@ -41,6 +40,8 @@ import EticketPrintDialog from "./EticketPrintDialog.jsx";
 import { createNestingEticketData } from "./eticketData.js";
 import { DEFAULT_ETICKET_SETTINGS, normalizeEticketSettings } from "@Engine/eticket/index.js";
 import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
+import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
+import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 
 const RECALCULATE_LONG_PRESS_MS = 650;
 const ACTIVE_SHEET_PANEL_TOP = "top-20 xl:top-24";
@@ -55,7 +56,7 @@ function NestingView() {
     const source = useMemo(() => createProjectProductionSource(projectId), [projectId]);
     return <div className="flex h-screen overflow-hidden bg-gray-900 text-white">
         <SideBar selected={2} />
-        <MobileWorkspaceGuard title="Nesting-Editor" />
+
         <NestingEditor key={projectId} source={source} header={<ProjectBar selected={4} />} />
     </div>;
 }
@@ -80,6 +81,8 @@ function alignMaterialSettings(parts, oldNesting, settings) {
 }
 
 export function NestingEditor({ source, header, revision, title }) {
+    const tabletPanels = useTabletEditorPanels();
+    const tablet = tabletPanels.compact;
     const praxis = source.kind === "praxis";
     const [metadata, setMetadata] = useState(() => praxis ? null : { projectId: source.id });
     const [cncSettings, setCncSettings] = useState(() => ({
@@ -217,7 +220,7 @@ export function NestingEditor({ source, header, revision, title }) {
 
     async function recalculate({ all = false } = {}) {
         if (loadingGeneratedData || savePending.current || (!all && !activeSheet)) return;
-        if (praxis && nestingResult?.length && !window.confirm(all
+        if ((praxis || tablet) && nestingResult?.length && !window.confirm(all
             ? "Das Nesting neu berechnen? Die manuelle Anordnung und Fertigmarkierungen werden ersetzt."
             : "Dieses Material neu berechnen? Seine manuelle Anordnung und Fertigmarkierungen werden ersetzt.")) return;
 
@@ -361,6 +364,7 @@ export function NestingEditor({ source, header, revision, title }) {
         : null;
 
     const removeStrip = (stripToRemove) => {
+        if (savePending.current) return;
         setPlacementMessage("");
         const pooledStrip = {
             ...stripToRemove,
@@ -579,7 +583,7 @@ export function NestingEditor({ source, header, revision, title }) {
 
     const updatePoolStripPlacement = (option, value) => {
         // Rotation verändert die Geometrie; Schnittlage bleibt davon unabhängig.
-        if (!activePoolStrip) return;
+        if (!activePoolStrip || savePending.current) return;
 
         const options = {
             cutOrientation: option === "cutOrientation"
@@ -605,6 +609,7 @@ export function NestingEditor({ source, header, revision, title }) {
     };
 
     const placePoolStrip = (stripId, placement) => {
+        if (savePending.current) return false;
         // Prüft den manuellen Drop und legt bei Bedarf die neue Platte dauerhaft an.
         const poolStrip = activeSheet?.emptyStrips?.find((strip) => strip.id === stripId);
         const existingTargetPlate = activeSheet?.nestingPlates?.find(
@@ -685,7 +690,10 @@ export function NestingEditor({ source, header, revision, title }) {
         return true;
     };
 
-    // console.log(content);
+    const placeOnNewPlate = () => {
+        const sheet = Math.max(-1, ...activeSheet.nestingPlates.map(plate => plate.id)) + 1;
+        placePoolStrip(activePoolStrip.id, { sheet, x: 0, y: 0, createNewPlate: true });
+    };
 
     const canSaveLayout = !loadingGeneratedData && (praxis ? Boolean(dirty && savedSettings) : Boolean(nestingResult));
     const restoreLayout = action => {
@@ -705,11 +713,17 @@ export function NestingEditor({ source, header, revision, title }) {
         canRedo: !savingLayout && editor.canRedo
     });
 
-    const controls = <div data-tour="project-nesting-actions" className={praxis
+    const controls = <div data-tour="project-nesting-actions" className={tablet
+        ? "flex shrink-0 items-center gap-1.5 [&>button]:min-h-11"
+        : praxis
         ? "flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-700 p-2"
         : `absolute right-4 top-20 z-20 flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-800/90 px-2 py-2 shadow-lg backdrop-blur xl:top-24 xl:gap-3 xl:px-4 xl:py-3`}>
-        {praxis && <button type="button" className="ui-button ui-button--primary"
-            disabled={loadingGeneratedData || savingLayout} onClick={() => recalculate({ all: true })}>Nesting berechnen</button>}
+        {tablet && activeSheet && <button type="button" className="ui-button"
+            disabled={loadingGeneratedData || savingLayout} onClick={() => recalculate()}>Material neu berechnen</button>}
+        {(tablet || praxis) && <button type="button" className="ui-button ui-button--primary"
+            disabled={loadingGeneratedData || savingLayout} onClick={() => recalculate({ all: true })}>
+            {tablet && activeSheet ? "Alles neu berechnen" : "Nesting berechnen"}
+        </button>}
 
         <button
             type="button"
@@ -756,9 +770,9 @@ export function NestingEditor({ source, header, revision, title }) {
         >
             {savingLayout ? "Speichert …" : "Speichern"}
         </button>
-        <span role="status" className="text-xs text-gray-400">{dirty ? "Ungespeicherte Änderungen" : saveMessage}</span>
+        {!tablet && <span role="status" className="text-xs text-gray-400">{dirty ? "Ungespeicherte Änderungen" : saveMessage}</span>}
 
-        <button
+        {!tablet && <button
             className="
                 flex
                 items-center
@@ -788,7 +802,7 @@ export function NestingEditor({ source, header, revision, title }) {
             <span className="xl:font-medium">
                 {praxis ? "Material neu berechnen" : "Neu berechnen"}
             </span>
-        </button>
+        </button>}
 
     </div>;
 
@@ -806,12 +820,18 @@ export function NestingEditor({ source, header, revision, title }) {
         {settingsAwaitCalculation && <p role="status" className="px-3 py-1 text-sm text-gray-300">
             Die gewählten Einstellungen wirken bei der nächsten Berechnung.
         </p>}
-        {praxis && controls}
-        {praxis && !nestingResult?.length && !loadingGeneratedData && <p className="px-3 py-1 text-sm text-gray-300">
-            Für diesen Vorgang ist noch kein Nesting gespeichert.
+        {praxis && !tablet && controls}
+        {(praxis || tablet) && !nestingResult?.length && !loadingGeneratedData && <p className="px-3 py-1 text-sm text-gray-300">
+            Es ist noch kein Nesting gespeichert.
         </p>}
-            {/* Content-Bereich */} <div className="relative flex-1 overflow-hidden"> {/* Navigation der Hauptplatten
-                */} <div data-tour="project-nesting-sheets" className="absolute xl:top-4 top-2 xl:left-4 left-2 xl:right-4 right-2 z-20">
+        <TabletPanelButtons panels={tabletPanels} items={[["left", "Schnittplan"], ["bottom", "Legende"], ["right", "Auswahl"]]}>
+            {controls}
+        </TabletPanelButtons>
+        {tablet && (placementMessage || dirty || saveMessage) && <p role="status" className={`px-3 py-1 text-xs ${placementMessage ? "text-amber-300" : "text-gray-400"}`}>
+            {placementMessage || (dirty ? "Ungespeicherte Änderungen" : saveMessage)}
+        </p>}
+            <div className={`relative min-h-0 flex-1 overflow-hidden ${tablet ? "flex flex-col" : ""}`}>
+                <div data-tour="project-nesting-sheets" className={tablet ? "shrink-0 p-2" : "absolute xl:top-4 top-2 xl:left-4 left-2 xl:right-4 right-2 z-20"}>
                     <div className="bg-gray-800/95 backdrop-blur border border-gray-700 rounded-xl shadow-xl xl:p-3 p-2">
                         <div className="flex items-center xl:gap-3 gap-2">
                             <div className="xl:text-sm text-xs text-gray-400 whitespace-nowrap"> Hauptplatten </div>
@@ -844,7 +864,9 @@ export function NestingEditor({ source, header, revision, title }) {
 
                 </div>
 
-                {activeSheet && ( <div className={`absolute left-2 z-20 xl:left-4 ${ACTIVE_SHEET_PANEL_TOP}`}>
+                <div data-tablet-layout={tablet || undefined} className={tablet ? "tablet-editor-stage relative min-h-0 flex-1" : "contents"}>
+                <TabletEditorPanel panels={tabletPanels} name="left">
+                {activeSheet && ( <div className={tablet ? "p-2" : `absolute left-2 z-20 xl:left-4 ${ACTIVE_SHEET_PANEL_TOP}`}>
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
                         <div className="text-xs text-gray-400 mb-1"> Aktive Hauptplatte </div>
                         <div className="font-semibold text-white xl:text-md text-sm"> Platte #{activeSheetIndex + 1} </div>
@@ -871,8 +893,10 @@ export function NestingEditor({ source, header, revision, title }) {
                         />
                     </div>
                 </div> )}
+                </TabletEditorPanel>
 
-                {activeStrip && ( <div data-tour="project-nesting-selection" className="absolute bottom-4 right-4 z-20 max-w-sm">
+                <TabletEditorPanel panels={tabletPanels} name="right">
+                {activeStrip && ( <div data-tour="project-nesting-selection" className={tablet ? "p-2" : "absolute bottom-4 right-4 z-20 max-w-sm"}>
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="xl:text-sm text-xs">{isDirect2DNesting ? "Aktives Bauteil" : "Aktiver Strip"}</span> <span className="ml-8 font-semibold text-white xl:text-l text-sm">{activeStrip.id}</span></div>
                         <div className="font-semibold text-white xl:text-lg text-sm"> {activeStrip.placedWidth} x {activeStrip.placedHeight} </div>
@@ -897,7 +921,8 @@ export function NestingEditor({ source, header, revision, title }) {
                                             <button
                                                 key={orientation}
                                                 onClick={() => updatePoolStripPlacement("cutOrientation", orientation)}
-                                                className={`rounded border px-2 py-1 ${activePoolStrip.cutOrientation === orientation || (!activePoolStrip.cutOrientation && activePoolStrip.type === orientation) ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"}`}
+                                                disabled={savingLayout}
+                                                className={`rounded border px-2 py-1 disabled:opacity-40 ${activePoolStrip.cutOrientation === orientation || (!activePoolStrip.cutOrientation && activePoolStrip.type === orientation) ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"}`}
                                             >
                                                 {orientation === "vertical" ? "Vertikal" : "Horizontal"}
                                             </button>
@@ -911,7 +936,7 @@ export function NestingEditor({ source, header, revision, title }) {
                                             <button
                                                 key={rotation}
                                                 onClick={() => updatePoolStripPlacement("rotation", rotation)}
-                                                disabled={rotation === 90 && !activeSettingsForSheet.allowRotation}
+                                                disabled={savingLayout || (rotation === 90 && !activeSettingsForSheet.allowRotation)}
                                                 className={`rounded border px-2 py-1 ${Number(activePoolStrip.rotation ?? 0) === rotation ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"} ${rotation === 90 && !activeSettingsForSheet.allowRotation ? "cursor-not-allowed opacity-40" : ""}`}
                                             >
                                                 {rotation}°
@@ -919,16 +944,21 @@ export function NestingEditor({ source, header, revision, title }) {
                                         ))}
                                     </div>
                                 </div>
-                                {placementMessage && <div className="text-amber-300">{placementMessage}</div>}
+                                {tablet && <button type="button" className="ui-button" disabled={savingLayout}
+                                    onClick={placeOnNewPlate}>Auf neue Platte legen</button>}
+                                {!tablet && placementMessage && <div className="text-amber-300">{placementMessage}</div>}
                             </div>
                         )}
                     </div>
 
                 </div> )}
+                {!activeStrip && tablet && <p className="p-3 text-sm text-gray-400">Wähle ein Bauteil im Plan.</p>}
+                </TabletEditorPanel>
 
-                {!praxis && controls}
+                {!praxis && !tablet && controls}
 
-                {( <div className={`absolute right-4 z-20 ${praxis ? `${ACTIVE_SHEET_PANEL_TOP} hidden 2xl:block` : "top-38 xl:top-44"}`}>
+                <TabletEditorPanel panels={tabletPanels} name="bottom">
+                {( <div className={tablet ? "p-2" : `absolute right-4 z-20 ${praxis ? `${ACTIVE_SHEET_PANEL_TOP} hidden 2xl:block` : "top-38 xl:top-44"}`}>
                     <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 xl:py-3 py-2 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="text-sm"> Legende: </span> </div>
                         
@@ -950,6 +980,7 @@ export function NestingEditor({ source, header, revision, title }) {
                     </div>
 
                 </div> )}
+                </TabletEditorPanel>
 
                 {showSettings && (
 
@@ -973,11 +1004,14 @@ export function NestingEditor({ source, header, revision, title }) {
                         onSelectPart={selectPart}
                         settings={activeSettingsForSheet}
                         cncSettings={cncSettings}
+                        tablet={tablet}
+                        readOnly={savingLayout}
                         onRemoveStrip={removeStrip}
                         onPlaceStrip={placePoolStrip}
                         onInvalidPlacement={() => setPlacementMessage("Dort ist nicht genug freie Fläche für diesen Strip.")}
                     />
 
+                </div>
                 </div>
             </div>
 

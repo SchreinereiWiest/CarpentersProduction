@@ -176,12 +176,16 @@ export function TimeSlot({
                     return;
                 }
 
+                if (data.phone) {
+                    if (!data.selectedOpenEntry) data.openEditor?.(slot, slot.free ? "new" : "edit");
+                    return;
+                }
                 data.setSelectedSlot(slot);
             }}
 
             onDoubleClick={() => {
 
-                if (data.selectedOpenEntry) return;
+                if (data.phone || data.selectedOpenEntry) return;
 
                 if(
 

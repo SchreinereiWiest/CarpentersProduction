@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { Link, useParams } from "react-router";
+import { useAuth } from "../../app/providers/AuthContext.js";
+import { canAccessRequiredRole } from "../../app/routing/roleAuthorization.js";
 import SideBar from "../../shared/components/sideBar.jsx";
 import ProjectBar from "../../shared/components/projectBar.jsx";
 import ImageGallery from "../../shared/components/images/imageGalery.jsx";
@@ -14,6 +16,7 @@ import useCompanySettings from "../../shared/hooks/useCompanySettings.js";
 import { formatGermanDate } from "../../shared/utils/date.js";
 import { isProjectImageFile } from "./measurement/views/images/projectImages.js";
 import { describeProjectWorkflow, projectStateLabels, projectWorkflowStage } from "./project-workflow.js";
+import { useDeviceLayout } from "../../shared/workspace/device-layout.js";
 
 const sources = { measurement: "aufmas", cabinet: "cabinet", parts: "list", production: "nesting" };
 
@@ -23,6 +26,8 @@ export default function ProjectHomePage() {
 }
 
 function ProjectHome({ projectId }) {
+  const phone = useDeviceLayout() === "phone";
+  const user = useAuth()?.user;
   const [project, setProject] = useState(null);
   const [customer, setCustomer] = useState(null);
   const [workflow, setWorkflow] = useState(null);
@@ -41,12 +46,13 @@ function ProjectHome({ projectId }) {
       setProject(current);
       setCustomer(current.customer ?? current.customerSummary ?? null);
 
-      if (!current.customer && !current.customerSummary && current.customerId) {
+      if (!current.customer && !current.customerSummary && current.customerId && !phone) {
         axios.get(`/api/customers/get/${current.customerId}`, { signal })
           .then(({ data }) => { if (!signal.aborted) setCustomer(data.customer); })
           .catch(() => { /* Projektdaten sind auch ohne Zugriff auf CRM verfügbar. */ });
       }
 
+      if (phone) return;
       const files = Object.entries(sources).map(async ([key, file]) => {
         if (!navigator.onLine && !current.localOnly) {
           const cached = await getCachedProjectFile({ projectId, file: `${file}.json` }).catch(() => null);
@@ -69,7 +75,7 @@ function ProjectHome({ projectId }) {
 
     load().catch(() => { if (!signal.aborted) setError("Das Projekt konnte nicht geladen werden."); });
     return () => controller.abort();
-  }, [projectId]);
+  }, [projectId, phone]);
 
   const contactName = customer?.companyName || [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
   const projectPath = tool => `/Projects/${tool}/${projectId}`;
@@ -77,6 +83,42 @@ function ProjectHome({ projectId }) {
     file.category !== "production-attachment" && file.category !== "measurement-image" &&
     isProjectImageFile(file)
   ));
+
+  if (phone) return <div className="flex h-dvh overflow-hidden">
+    <main className="min-w-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <PageHeader title={project?.title || "Projekt"} backTo="/Projects" backLabel="Projekte"
+        description={project?.projectNumber}
+        status={project && <StatusIndicator>{projectStateLabels[project.status] ?? project.status}</StatusIndicator>} />
+      {error && <p role="alert" className="ui-alert">{error}</p>}
+      {!project && !error && <p role="status">Projekt wird geladen …</p>}
+      {project && <>
+        <section className="space-y-2 rounded-xl border border-gray-700 bg-gray-800 p-3">
+          <h2 className="font-semibold">Projektdaten</h2>
+          <dl className="grid gap-2 text-sm">
+            {[
+              ["Kunde", contactName], ["Arbeitsphase", workflowStage?.label],
+              ["Projektstart", project.startDate && formatGermanDate(project.startDate)],
+              ["Montage", project.installationDate && formatGermanDate(project.installationDate)],
+              ["Fertigstellung", project.completionDate && formatGermanDate(project.completionDate)]
+            ].filter(([, value]) => value).map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-3">
+              <dt className="text-gray-400">{label}</dt><dd className="min-w-0 break-words">{value}</dd>
+            </div>)}
+          </dl>
+          {project.description && <p className="whitespace-pre-wrap break-words text-sm">{project.description}</p>}
+          {project.internalNotes && <p className="whitespace-pre-wrap break-words text-sm">{project.internalNotes}</p>}
+        </section>
+        <div className="flex flex-wrap gap-2">
+          <Link className="ui-button ui-button--primary" to={projectPath("Attachments")}>Anlagen & Pläne</Link>
+          <Link className="ui-button" to={projectPath("List")}>Stückliste</Link>
+          <Link className="ui-button" to={`${projectPath("List")}?ansicht=notizen`}>Notizen</Link>
+          <Link className="ui-button" to={projectPath("Time")}>Zeiterfassung</Link>
+          <Link className="ui-button" to={projectPath("Preflight")}>Prüfprotokoll</Link>
+          {project.customerId && canAccessRequiredRole(user?.role, "admin") && user.features?.includes("crm") &&
+            <Link className="ui-button" to={`/Kontakte/${project.customerId}`}>Kundenkontakt</Link>}
+        </div>
+      </>}
+    </main>
+  </div>;
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-gray-900 text-white">

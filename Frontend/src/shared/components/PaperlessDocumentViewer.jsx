@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useDeviceLayout } from "../workspace/device-layout.js";
 import axios from "axios";
 import { useApp } from "../../app/providers/AppContext.js";
 import { invalidateS3FileCache } from "../cache/project-asset-cache.js";
@@ -32,6 +33,7 @@ const pointSegmentDistance = (point, start, end) => {
 
 export default function PaperlessDocumentViewer({ document, library = false, contentUrl = "", sourceLabel = "direkt aus Paperless", onClose, onSaved }) {
   const { SideBarCollapsed = true } = useApp() || {};
+  const phone = useDeviceLayout() === "phone";
   const titleId = useId();
   const closeButtonRef = useRef(null);
   const canvasRef = useRef(null);
@@ -348,18 +350,21 @@ export default function PaperlessDocumentViewer({ document, library = false, con
   const pageCount = pdf?.numPages || 0;
 
   return (
-    <div className={`fixed inset-x-0 top-0 bottom-[var(--mobile-navigation-height,4rem)] z-50 flex flex-col border-slate-700 bg-slate-950/95 text-white backdrop-blur-sm sm:bottom-0 sm:right-0 sm:border-l ${SideBarCollapsed ? "sm:left-16 xl:left-20" : "sm:left-60"}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div className={`fixed z-50 flex flex-col border-slate-700 bg-slate-950/95 text-white backdrop-blur-sm ${phone
+      ? "mobile-document-viewer"
+      : `inset-y-0 right-0 border-l ${SideBarCollapsed ? "left-16 xl:left-20" : "left-60"}`}`}
+      role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-slate-900 px-3 py-3 shadow-xl sm:px-5">
-        <div className="min-w-0">
+        <div className="min-w-0 max-w-full">
           <h2 id={titleId} className="truncate font-semibold text-slate-100">{document.title || "Paperless-Dokument"}</h2>
           <p className="truncate text-xs text-slate-500">{fileName} · {sourceLabel}</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canEdit && <button type="button" disabled={saving || loading} onClick={editing ? saveAnnotations : () => { setEditError(""); setEditing(true); }} className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-40 sm:text-sm ${editing ? "bg-emerald-600 text-white hover:bg-emerald-500" : "border border-blue-700 bg-blue-950/40 text-blue-200 hover:bg-blue-900/50"}`}>
             <Icon className="size-4">{editing ? <><path d="M5 12.5 9.5 17 19 7.5"/></> : <><path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/><path d="m13.5 7.5 3 3"/></>}</Icon>
             {saving ? "Speichert …" : editing ? "Speichern" : "Bearbeiten"}
           </button>}
-          <a href={url} download={fileName} className="inline-flex items-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 sm:text-sm">
+          <a href={url} download={fileName} aria-label="Dokument herunterladen" className={`inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 sm:text-sm ${phone ? "min-h-11 min-w-11" : ""}`}>
             <Icon className="size-4"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></Icon>
             <span className="hidden sm:inline">Herunterladen</span>
           </a>

@@ -1,0 +1,66 @@
+import { addDays, calendarDays, dateKey, eventOverlapsDay, monthGridStart, startOfWorkWeek, timeKey, typeDefinition } from "../engine/calendar.js";
+
+const longDate = new Intl.DateTimeFormat("de-DE", { dateStyle: "full" });
+const weekdays = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+function eventTime(event, day) {
+    if (event.allDay) return "Ganztägig";
+    const start = dateKey(event.startAt) === dateKey(day) ? timeKey(event.startAt) : "00:00";
+    const end = dateKey(event.endAt) === dateKey(day) ? timeKey(event.endAt) : "24:00";
+    return `${start}–${end}`;
+}
+
+export default function MobileCalendarViews({
+    date, view, events, onSelectDate, onSelectEvent, periodSelection, onSelectPeriodDay
+}) {
+    const days = view === "month" ? calendarDays(monthGridStart(date), 42) : calendarDays(startOfWorkWeek(date), 7);
+    const selected = dateKey(date);
+    const today = dateKey(new Date());
+    const agenda = events.filter(event => eventOverlapsDay(event, date))
+        .sort((a, b) => Number(Boolean(b.allDay)) - Number(Boolean(a.allDay)) || a.startAt.localeCompare(b.startAt));
+
+    return <div className="space-y-3">
+        {view !== "day" && <div className="rounded-xl border border-gray-700 bg-gray-800">
+            <div className="grid grid-cols-7 border-b border-gray-700" aria-hidden="true">
+                {weekdays.map(label => <span className="py-1 text-center text-xs text-gray-400" key={label}>{label}</span>)}
+            </div>
+            <div className="grid grid-cols-7">
+                {days.map(day => {
+                    const key = dateKey(day);
+                    const count = events.filter(event => eventOverlapsDay(event, day)).length;
+                    const inPeriod = periodSelection?.start && key >= dateKey(periodSelection.start) &&
+                        key < dateKey(addDays(periodSelection.end ?? periodSelection.start, 1));
+                    const marked = onSelectPeriodDay ? Boolean(inPeriod) : key === selected;
+                    return <button key={key} type="button" aria-pressed={marked}
+                        aria-current={key === today ? "date" : undefined}
+                        aria-label={`${longDate.format(day)}, ${count} ${count === 1 ? "Termin" : "Termine"}`}
+                        onClick={() => onSelectPeriodDay ? onSelectPeriodDay(day) : onSelectDate(day)}
+                        className={`flex min-h-11 flex-col items-center justify-center rounded-md text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] ${marked ? "bg-[var(--theme-accent-soft)] text-[var(--theme-accent-ink)]" : "hover:bg-[var(--theme-surface-muted)]"}`}>
+                        <span className={view === "month" && day.getMonth() !== date.getMonth() && !marked ? "text-gray-400" : undefined}>{day.getDate()}</span>
+                        {count > 0 && <span className="text-[10px] leading-none ui-accent-text" aria-hidden="true">{count}</span>}
+                    </button>;
+                })}
+            </div>
+        </div>}
+        {!onSelectPeriodDay && <section aria-label="Tagesagenda">
+            <h2 className="mb-2 px-2 text-sm font-semibold">{longDate.format(date)}</h2>
+            {agenda.length ? <ul className="divide-y divide-gray-700 rounded-xl border border-gray-700 bg-gray-800">
+                {agenda.map(event => {
+                    const details = [eventTime(event, date), event.project?.title, event.isPrivate && "Privat"].filter(Boolean).join(" · ");
+                    return <li key={event.id}>
+                    <button type="button" onClick={() => onSelectEvent(event)} aria-label={`${event.title}, ${details}`}
+                        className="flex min-h-12 w-full items-start gap-3 px-3 py-2 text-left hover:bg-[var(--theme-surface-muted)]">
+                        <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full" style={{ backgroundColor: typeDefinition(event).color }} />
+                        <span className="min-w-0">
+                            <span className="block break-words font-medium">{event.title}</span>
+                            <span className="block break-words text-sm text-gray-400">
+                                {details}
+                            </span>
+                        </span>
+                    </button>
+                </li>;
+                })}
+            </ul> : <p className="rounded-xl border border-dashed border-gray-700 p-3 text-sm text-gray-400">Keine Termine an diesem Tag.</p>}
+        </section>}
+    </div>;
+}

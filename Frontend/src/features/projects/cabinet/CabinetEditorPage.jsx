@@ -1,11 +1,12 @@
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
+import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
 import {useState, useEffect, useMemo, useRef} from "react";
 import { useLocation, useParams } from "react-router";
 import CabinetViewport from "./components/view/cabinetViewport.jsx";
 import ProjectBar from '../../../shared/components/projectBar.jsx';
 import SideBar from '../../../shared/components/sideBar.jsx';
-import MobileWorkspaceGuard from '../../../shared/components/MobileWorkspaceGuard.jsx';
 import { cloneCabinetWithFreshIds } from "@Engine/cabinet/cabinet.js";
 import { DEFAULT_CABINET } from "@Engine/cabinet/cabinetDefaults.js";
 import { DEFAULT_CNC } from "@Engine/cabinet/cnc/cncDefaults.js";
@@ -78,6 +79,7 @@ export default function CabinetEditor() {
 }
 
 function CabinetEditorContent() {
+    const tabletPanels = useTabletEditorPanels();
 
     // conmstant Section alle Editor daten
     const navigate = useNavigate();
@@ -1449,7 +1451,7 @@ function CabinetEditorContent() {
     return (
         <div ref={editorRef} {...editor.captureProps} className="flex h-screen overflow-hidden bg-[#111315] text-white">
             <SideBar selected={2} />
-            <MobileWorkspaceGuard title="Schrankkonfigurator" />
+
 
             <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 {mode !== "create" && (
@@ -1491,9 +1493,10 @@ function CabinetEditorContent() {
                 </p>}
                 {saveMessage?.type === "error" && <p role="alert" className="px-4 py-2 text-sm text-red-300">{saveMessage.text}</p>}
 
+                <TabletPanelButtons panels={tabletPanels} items={[["left", "Korpusse"], ["right", "Eigenschaften"], ["bottom", "Bibliothek"]]} />
                 <div className="min-h-0 flex-1">
-                    <div className="cabinet-editor-layout grid h-full min-h-0 grid-cols-[248px_minmax(520px,1fr)_340px]">
-                        <CabinetSidebar
+                    <div data-tablet-layout={tabletPanels.compact || undefined} className="tablet-editor-stage cabinet-editor-layout grid h-full min-h-0 grid-cols-[248px_minmax(520px,1fr)_340px]">
+                        <TabletEditorPanel panels={tabletPanels} name="left"><CabinetSidebar
                             cabinets={cabinets}
                             activeCabinetId={activeCabinetId}
                             addCabinet={addCabinet}
@@ -1515,7 +1518,7 @@ function CabinetEditorContent() {
                             onAddPage={addPage}
                             onRenamePage={renamePage}
                             onDeletePage={deletePage}
-                        />
+                        /></TabletEditorPanel>
 
                         <section className="flex min-h-0 min-w-0 flex-col bg-[#111315]">
                             <CabinetWorkspaceToolbar
@@ -1585,6 +1588,7 @@ function CabinetEditorContent() {
                                     onAddGuide={addGuide}
                                     onSelectGuide={setSelectedGuideId}
                                     onUpdateGuide={updateGuide}
+                                    touchControls={tabletPanels.compact}
                                     showGrid
                                 />
                             </div>
@@ -1599,10 +1603,10 @@ function CabinetEditorContent() {
                                 >
                                     Variablen ({formulaVariables.length})
                                 </button>
-                                <span className="ml-auto text-[11px] text-gray-600">Leertaste + Ziehen: Ansicht verschieben · Mausrad: Zoom</span>
+                                {!tabletPanels.compact && <span className="ml-auto text-[11px] text-gray-600">Leertaste + Ziehen: Ansicht verschieben · Mausrad: Zoom</span>}
                             </div>
 
-                            <CabinetBottomPanel
+                            <TabletEditorPanel panels={tabletPanels} name="bottom"><CabinetBottomPanel
                                 cabinets={cabinets}
                                 materials={materials}
                                 cncConfig={defaultConfig}
@@ -1615,10 +1619,10 @@ function CabinetEditorContent() {
                                 onInsertFunctionPreset={insertSelectedFunctionPreset}
                                 onSavePreset={() => setPresetEditorCabinet({ cabinet: activeCabinet, presetId: null, allowTypeSelection: true })}
                                 canSavePreset={isAdmin}
-                            />
+                            /></TabletEditorPanel>
                         </section>
 
-                        <PropertiesSidebar
+                        <TabletEditorPanel panels={tabletPanels} name="right"><PropertiesSidebar
                             activeTab={propertiesTab}
                             setActiveTab={setPropertiesTab}
                             selectedElement={selectedElement}
@@ -1652,7 +1656,7 @@ function CabinetEditorContent() {
                             transferOptions={cabinetTransferOptions}
                             onTransferOptionsChange={setCabinetTransferOptions}
                             onApplyCabinetProperties={applyCabinetPropertiesToSelection}
-                        />
+                        /></TabletEditorPanel>
                     </div>
                 </div>
 

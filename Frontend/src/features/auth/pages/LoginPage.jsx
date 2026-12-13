@@ -75,7 +75,7 @@ function Login() {
     };
 
     return (
-        <div className="auth-page min-h-screen overflow-y-auto bg-gray-900 px-4 py-8 text-white sm:py-12">
+        <div className="auth-page h-dvh overflow-y-auto bg-gray-900 px-4 py-8 text-white sm:py-12">
             <main className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-lg items-center justify-center">
                 <section className="auth-card w-full rounded-2xl bg-white px-6 py-8 shadow-xl ring-1 ring-black/10 sm:px-10">
                     <div className="text-center">

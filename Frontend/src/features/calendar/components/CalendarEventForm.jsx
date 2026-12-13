@@ -69,6 +69,7 @@ export default function CalendarEventForm({
   admin,
   readOnly,
   saving,
+  mobile,
   onSave,
   onDelete,
   onNew
@@ -105,7 +106,7 @@ export default function CalendarEventForm({
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
+      {(!mobile || event) && <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="font-semibold text-white">{event ? "Termindetails" : "Neuer Termin"}</h2>
           {event?.project && <p className="mt-1 text-xs text-slate-400">{event.project.title}</p>}
@@ -115,7 +116,7 @@ export default function CalendarEventForm({
             Neuer Termin
           </button>
         )}
-      </div>
+      </div>}
 
       {admin && (
         <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-900 p-1">
@@ -219,7 +220,7 @@ export default function CalendarEventForm({
       {error && <p role="alert" className="rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-300">{error}</p>}
 
       {!readOnly && (
-        <div className="flex gap-2">
+        <div className={`flex flex-wrap gap-2 ${mobile ? "mobile-sheet__actions" : ""}`}>
           <button type="submit" disabled={saving} className="flex-1 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
             {saving ? "Speichern…" : event ? "Änderungen speichern" : "Termin anlegen"}
           </button>

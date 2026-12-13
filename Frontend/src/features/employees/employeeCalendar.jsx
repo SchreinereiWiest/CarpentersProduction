@@ -1,4 +1,32 @@
+import { useState } from "react";
 import DayColumn from "./calenderCell.jsx";
+import { useDeviceLayout } from "../../shared/workspace/device-layout.js";
+
+function MobileTimeWeek({ data }) {
+    const [dayIndex, setDayIndex] = useState(null);
+    const selected = data.weekData.find(day => day.day === dayIndex) ??
+        data.weekData.find(day => day.date === data.today) ?? data.weekData[0];
+    const day = data.days.find(item => item.id === selected?.day);
+
+    return <section className="space-y-3 rounded-xl bg-gray-800 p-3" aria-label="Arbeitszeiten nach Tag">
+        <div className="flex items-center justify-between gap-2">
+            <button type="button" className="ui-button" onClick={data.previousWeek} aria-label="Vorherige Woche">‹</button>
+            <span className="font-semibold">KW {data.getCalendarWeek(data.weekOffset, data.today)}</span>
+            <button type="button" className="ui-button" onClick={data.nextWeek} aria-label="Nächste Woche">›</button>
+        </div>
+        {selected ? <>
+            <label className="flex items-center gap-2 text-sm">Arbeitstag
+                <select value={selected.day} onChange={event => setDayIndex(Number(event.target.value))}
+                    className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-900 p-2">
+                    {data.weekData.map(entry => <option key={entry.day} value={entry.day}>
+                        {data.days.find(item => item.id === entry.day)?.label} · {entry.date}
+                    </option>)}
+                </select>
+            </label>
+            {day && <DayColumn day={day} dayData={selected} data={{ ...data, phone: true }} />}
+        </> : <p role="status">Arbeitszeiten werden geladen …</p>}
+    </section>;
+}
 
 
 
@@ -7,6 +35,8 @@ export default function EmployeeCalendar({
     data
 
 }) {
+    const phone = useDeviceLayout() === "phone";
+    if (phone) return <MobileTimeWeek data={data} />;
     // console.log(data);
     return (
 

@@ -115,6 +115,7 @@ export function assignmentListWhere(user, query, referenceDate = new Date()) {
   if (query.area === "general") where.AND.push({ isOffice: false });
   if (sourceId) where.AND.push({ sourceId: idValue(sourceId), ...(typeof kind === "string" ? { kind } : {}) });
   else if (Object.values(KIND).includes(kind)) where.AND.push({ kind });
+  if (query.source === "documents") where.AND.push({ kind: { in: [KIND.PAPERLESS_DOCUMENT, KIND.COMMERCIAL_DOCUMENT] } });
   if (query.assignee === "unassigned") where.AND.push({ participants: { none: {} } });
   else if (query.assignee) where.AND.push({ participants: { some: { userId: idValue(query.assignee) } } });
   if (query.projectId) where.AND.push({ project: { is: { id: idValue(query.projectId), deletedAt: null, ...projectAccessWhere(user) } } });

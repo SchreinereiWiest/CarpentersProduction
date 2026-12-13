@@ -3,12 +3,13 @@ import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
 import { countUnplacedParts, setCutPartFinished } from "@Engine/nesting/cutStatus.js";
 import { createProjectProductionSource, loadProductionCncSettings } from "../productionSource.js";
 import { useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
+import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
+import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { useParams } from "react-router";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
-import MobileWorkspaceGuard from "../../../shared/components/MobileWorkspaceGuard.jsx";
 import CutScene from "./cutScene.jsx";
 import EticketPrintDialog from "../nesting/EticketPrintDialog.jsx";
 import { createNestingEticketData } from "../nesting/eticketData.js";
@@ -117,12 +118,14 @@ function CuttingView() {
     const source = useMemo(() => createProjectProductionSource(projectId), [projectId]);
     return <div className="flex h-screen overflow-hidden bg-gray-900 text-white">
         <SideBar selected={2} />
-        <MobileWorkspaceGuard title="Zuschnittansicht" />
+
         <CuttingEditor key={projectId} source={source} header={<ProjectBar selected={5} />} />
     </div>;
 }
 
 export function CuttingEditor({ source, header, pid, instance, revision, title }) {
+    const tabletPanels = useTabletEditorPanels();
+    const tablet = tabletPanels.compact;
     const praxis = source.kind === "praxis";
     const [nestingResult, setNestingResult] = useState(null);
     const [parts, setParts] = useState(null);
@@ -302,8 +305,9 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                 {praxis && !loadingGeneratedData && !nestingResult?.length && <p className="px-4 py-2 text-sm text-gray-300">
                     Für diesen Vorgang ist noch kein Nesting gespeichert.
                 </p>}
-                <div className="relative flex-1 overflow-hidden">
-                    <div data-tour="project-cut-sheets" className="absolute top-2 xl:top-4 left-2 xl:left-4 right-2 xl:right-4 z-20">
+                <TabletPanelButtons panels={tabletPanels} items={[["left", "Maße & Kanten"], ["right", "Stapel & Bauteile"]]} />
+                <div className={`relative min-h-0 flex-1 overflow-hidden ${tablet ? "flex flex-col" : ""}`}>
+                    <div data-tour="project-cut-sheets" className={tablet ? "shrink-0 p-2" : "absolute top-2 xl:top-4 left-2 xl:left-4 right-2 xl:right-4 z-20"}>
                         <div className="bg-gray-800/95 backdrop-blur border border-gray-700 rounded-xl shadow-xl p-2 xl:p-3">
                             <div className="flex items-center gap-2 xl:gap-3">
                                 <div className="text-xs xl:text-sm text-gray-400 whitespace-nowrap">
@@ -333,7 +337,9 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                         </div>
                     </div>
 
-                    <div data-tour="project-cut-stack" className="absolute top-20 xl:top-24 right-2 xl:right-4 z-20 flex w-[min(24rem,calc(100%-1rem))] flex-col gap-2 xl:gap-3">
+                    <div data-tablet-layout={tablet || undefined} className={tablet ? "tablet-editor-stage relative min-h-0 flex-1" : "contents"}>
+                    <TabletEditorPanel panels={tabletPanels} name="right">
+                    <div data-tour="project-cut-stack" className={`flex flex-col gap-2 xl:gap-3 ${tablet ? "p-2" : "absolute top-20 xl:top-24 right-2 xl:right-4 z-20 w-[min(24rem,calc(100%-1rem))]"}`}>
                         <div className="flex items-center gap-1 xl:gap-3 bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg px-2 xl:px-4 py-2 xl:py-3 shadow-lg">
                             <span className="rounded-lg border border-gray-700 bg-gray-900 px-2 xl:px-4 py-2 whitespace-nowrap text-gray-400 text-xs xl:text-sm">
                                 Stapel {stacks.length ? activeStackIndex + 1 : 0} | {stacks.length}
@@ -443,9 +449,10 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                                 </div>
                             )}
                         </div>
-                    </div>
+                    </div></TabletEditorPanel>
 
-                    <div data-tour="project-cut-part" className="absolute top-20 xl:top-24 left-2 xl:left-4 z-20 max-w-[min(24rem,calc(100%-1rem))]">
+                    <TabletEditorPanel panels={tabletPanels} name="left">
+                    <div data-tour="project-cut-part" className={tablet ? "p-2" : "absolute top-20 xl:top-24 left-2 xl:left-4 z-20 max-w-[min(24rem,calc(100%-1rem))]"}>
                         <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg px-2 xl:px-4 py-2 xl:py-3 shadow-lg max-h-[calc(100vh-12rem)] overflow-y-auto">
                             {activeStack ? (
                                 <>
@@ -506,7 +513,7 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                                 </div>
                             )}
                         </div>
-                    </div>
+                    </div></TabletEditorPanel>
 
                     <div data-tour="project-cut-canvas" className="absolute inset-0">
                         <CutScene
@@ -518,6 +525,7 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                             finishedPartKeys={finishedPartKeys}
                             cncSettings={cncSettings}
                         />
+                    </div>
                     </div>
                 </div>
             {showEticket && activeEticketData && (

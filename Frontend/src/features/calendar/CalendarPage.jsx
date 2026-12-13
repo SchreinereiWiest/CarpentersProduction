@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import SideBar from "../../shared/components/sideBar.jsx";
 import { useAuth } from "../../app/providers/AuthContext.js";
+import MobileSheet from "../../shared/components/MobileSheet.jsx";
+import { useDeviceLayout } from "../../shared/workspace/device-layout.js";
 import CalendarEventForm from "./components/CalendarEventForm.jsx";
 import CalendarFilters from "./components/CalendarFilters.jsx";
 import { DayView, MonthView, WeekView } from "./components/CalendarViews.jsx";
+import MobileCalendarViews from "./components/MobileCalendarViews.jsx";
 import {
   CALENDAR_TYPES,
   addDays,
@@ -28,19 +31,17 @@ export default function CalendarPage() {
   const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const phone = useDeviceLayout() === "phone";
   const projectPeriod = location.state?.projectPeriod || null;
   const admin = user?.role === "admin";
-  const [view, setView] = useState(() => {
-    const requested = searchParams.get("view");
-    if (projectPeriod) return "month";
-    return ["day", "week", "month"].includes(requested) ? requested : "week";
-  });
-  const [focusDate, setFocusDate] = useState(() => {
-    const value = searchParams.get("date") || "";
-    const requested = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
+  const requestedView = searchParams.get("view");
+  const requestedDate = searchParams.get("date") || "";
+  const view = projectPeriod ? "month" : ["day", "week", "month"].includes(requestedView) ? requestedView : phone ? "day" : "week";
+  const focusDate = useMemo(() => {
+    const requested = new Date(/^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? `${requestedDate}T00:00:00` : requestedDate);
     return Number.isNaN(requested.getTime()) ? new Date() : requested;
-  });
+  }, [requestedDate]);
   const [events, setEvents] = useState([]);
   const [projects, setProjects] = useState([]);
   const [filters, setFilters] = useState(initialFilters);
@@ -48,11 +49,13 @@ export default function CalendarPage() {
   const [draftSlot, setDraftSlot] = useState(null);
   const [selectionStart, setSelectionStart] = useState(null);
   const [panelOpen, setPanelOpen] = useState(() => !projectPeriod && typeof window !== "undefined" && window.innerWidth >= 1280);
+  const [mobilePanel, setMobilePanel] = useState(null);
   const [loadedRange, setLoadedRange] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const range = useMemo(() => viewRange(view, focusDate), [view, focusDate]);
+  const weekLength = phone ? 7 : 5;
+  const range = useMemo(() => viewRange(view, focusDate, weekLength), [view, focusDate, weekLength]);
   const rangeFrom = range.from.getTime();
   const rangeTo = range.to.getTime();
   const rangeKey = `${rangeFrom}:${rangeTo}`;
@@ -62,7 +65,8 @@ export default function CalendarPage() {
     const nextEvents = await loadCalendarEvents({
       from: new Date(rangeFrom),
       to: new Date(rangeTo),
-      signal
+      signal,
+      skipOfflineCache: true
     });
     setEvents(nextEvents);
     setSelectedEvent(current => current
@@ -78,6 +82,7 @@ export default function CalendarPage() {
       signal: controller.signal
     })
       .then(nextEvents => {
+        if (controller.signal.aborted) return;
         setEvents(nextEvents);
         setSelectedEvent(current => current
           ? nextEvents.find(event => event.id === current.id) ?? null
@@ -86,7 +91,7 @@ export default function CalendarPage() {
         setError("");
       })
       .catch(loadError => {
-        if (loadError.code !== "ERR_CANCELED") {
+        if (!controller.signal.aborted && loadError.code !== "ERR_CANCELED") {
           setLoadedRange(rangeKey);
           setError("Der Kalender konnte nicht geladen werden.");
         }
@@ -110,28 +115,48 @@ export default function CalendarPage() {
 
   const shownEvents = useMemo(() => visibleEvents(events, filters), [events, filters]);
 
+  const updateCalendar = (date, mode = view) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("date", dateKey(date));
+    next.set("view", mode);
+    setSearchParams(next, { state: location.state });
+  };
+
+  const openForm = () => {
+    if (phone) setMobilePanel("event");
+    else setPanelOpen(true);
+  };
+
   const selectEvent = event => {
+    if (saving) return;
     setSelectedEvent(event);
-    setPanelOpen(true);
+    openForm();
   };
 
   const createAt = (date, allDay) => {
+    if (saving) return;
     setDraftSlot({ date, allDay });
     setSelectedEvent(null);
-    setPanelOpen(true);
+    openForm();
   };
 
   const openDay = date => {
-    setFocusDate(date);
-    setView("day");
+    updateCalendar(date, "day");
   };
 
   const save = async payload => {
     setSaving(true);
+    setError("");
     try {
       const saved = await saveCalendarEvent(payload);
-      await refreshEvents();
+      setEvents(current => {
+        const remaining = current.filter(event => event.id !== saved.id);
+        if (new Date(saved.startAt) >= new Date(rangeTo) || new Date(saved.endAt) <= new Date(rangeFrom)) return remaining;
+        return [...remaining, saved];
+      });
       setSelectedEvent(saved);
+      if (phone) setMobilePanel(null);
+      await refreshEvents().catch(() => setError("Der Termin wurde gespeichert. Der Kalender konnte gerade nicht neu geladen werden."));
     } finally {
       setSaving(false);
     }
@@ -140,10 +165,13 @@ export default function CalendarPage() {
   const remove = async event => {
     if (!window.confirm(`Termin „${event.title}“ wirklich löschen?`)) return;
     setSaving(true);
+    setError("");
     try {
       await removeCalendarEvent(event.id);
+      setEvents(current => current.filter(item => item.id !== event.id));
       setSelectedEvent(null);
-      await refreshEvents();
+      if (phone) setMobilePanel(null);
+      await refreshEvents().catch(() => setError("Der Termin wurde gelöscht. Der Kalender konnte gerade nicht neu geladen werden."));
     } catch (removeError) {
       setError(removeError?.response?.data?.message || "Der Termin konnte nicht gelöscht werden.");
     } finally {
@@ -191,35 +219,55 @@ export default function CalendarPage() {
     (selectedEvent.scope === "production" && !admin)
     || (selectedEvent.scope === "personal" && selectedEvent.ownerUserId !== user?.id)
   ));
+  const periodSelection = projectPeriod ? { start: selectionStart, end: selectionEnd } : null;
+  const onSelectDay = projectPeriod ? selectProjectPeriodDay : null;
+  const form = <CalendarEventForm
+    key={selectedEvent ? `${selectedEvent.id}:${selectedEvent.updatedAt}` : `new:${(draftSlot?.date ?? focusDate).toISOString()}:${draftSlot?.allDay}`}
+    event={selectedEvent}
+    focusDate={draftSlot?.date ?? focusDate}
+    draftAllDay={draftSlot?.allDay}
+    projects={projects}
+    admin={admin}
+    readOnly={eventReadOnly}
+    saving={saving}
+    mobile={phone}
+    onSave={save}
+    onDelete={remove}
+    onNew={() => createAt(focusDate)}
+  />;
+  const filterForm = <CalendarFilters filters={filters}
+    onChange={(key, checked) => setFilters(current => ({ ...current, [key]: checked }))} />;
 
   return (
     <div className="flex h-dvh overflow-hidden bg-slate-950 text-white">
       <SideBar selected={4} />
       <main className="relative flex min-w-0 flex-1 overflow-hidden">
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="border-b border-slate-800 bg-slate-900/95 px-3 py-3 backdrop-blur sm:px-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <header className="shrink-0 border-b border-slate-800 bg-slate-900/95 px-3 py-2 backdrop-blur sm:px-5">
+            <div className={phone ? "grid grid-cols-2 items-center gap-y-1" : "flex flex-wrap items-center justify-between gap-3"}>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setFocusDate(moveFocus(view, focusDate, -1))} aria-label="Vorheriger Zeitraum" className="rounded-lg border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800">‹</button>
-                <button type="button" onClick={() => setFocusDate(new Date())} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">Heute</button>
-                <button type="button" onClick={() => setFocusDate(moveFocus(view, focusDate, 1))} aria-label="Nächster Zeitraum" className="rounded-lg border border-slate-700 px-3 py-2 text-slate-300 hover:bg-slate-800">›</button>
+                <button type="button" onClick={() => updateCalendar(moveFocus(view, focusDate, -1))} aria-label="Vorheriger Zeitraum" className="min-w-9 rounded-lg border border-slate-700 px-2 py-2 text-slate-300 hover:bg-slate-800">‹</button>
+                <button type="button" onClick={() => updateCalendar(new Date())} className="rounded-lg border border-slate-700 px-2 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">Heute</button>
+                <button type="button" onClick={() => updateCalendar(moveFocus(view, focusDate, 1))} aria-label="Nächster Zeitraum" className="min-w-9 rounded-lg border border-slate-700 px-2 py-2 text-slate-300 hover:bg-slate-800">›</button>
               </div>
-              <h1 className="min-w-0 flex-1 text-center text-base font-semibold capitalize text-white sm:text-lg">{formatViewTitle(view, focusDate)}</h1>
-              <div className={`flex items-center gap-2 transition-[margin] ${panelOpen ? "" : "mt-9"}`}>
-                {!projectPeriod && <button type="button" onClick={() => createAt(focusDate)} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 sm:px-4">+ Termin</button>}
-                <button type="button" onClick={() => setPanelOpen(open => !open)} aria-label="Kalendereinstellungen" className={`rounded-lg border px-3 py-2 text-sm ${panelOpen ? "border-sky-500 bg-sky-950 text-sky-300" : "border-slate-700 text-slate-300 hover:bg-slate-800"}`}>☰</button>
+              <h1 className={`min-w-0 flex-1 text-center text-base font-semibold capitalize text-white sm:text-lg ${phone ? "order-first col-span-2" : ""}`}>{formatViewTitle(view, focusDate, weekLength)}</h1>
+              <div className="flex items-center justify-end gap-2">
+                {!projectPeriod && <button type="button" disabled={saving} onClick={() => createAt(focusDate)} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 sm:px-4">+ Termin</button>}
+                <button type="button" onClick={() => phone ? setMobilePanel("filters") : setPanelOpen(open => !open)}
+                  aria-label={phone ? "Kalender filtern" : "Kalendereinstellungen"}
+                  className={`min-w-11 rounded-lg border px-2 py-2 text-sm ${panelOpen && !phone ? "border-sky-500 bg-sky-950 text-sky-300" : "border-slate-700 text-slate-300 hover:bg-slate-800"}`}>☰</button>
               </div>
             </div>
             <div className="mt-3 flex justify-center">
               <div className="grid grid-cols-3 rounded-lg bg-slate-800 p-1">
                 {[["day", "Tag"], ["week", "Woche"], ["month", "Monat"]].map(([value, label]) => (
-                  <button key={value} type="button" disabled={Boolean(projectPeriod && value !== "month")} onClick={() => setView(value)} className={`rounded-md px-4 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-35 ${view === value ? "bg-slate-600 text-white shadow" : "text-slate-400 hover:text-white"}`}>{label}</button>
+                  <button key={value} type="button" aria-pressed={view === value} disabled={Boolean(projectPeriod && value !== "month")} onClick={() => updateCalendar(focusDate, value)} className={`rounded-md px-4 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-35 ${view === value ? "bg-slate-600 text-white shadow" : "text-slate-400 hover:text-white"}`}>{label}</button>
                 ))}
               </div>
             </div>
           </header>
 
-          <div className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
+          <div className={`min-h-0 flex-1 overflow-auto ${phone ? "p-1" : "p-2 sm:p-4"}`}>
             {projectPeriod && <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-700 bg-blue-950/60 p-4 text-sm text-blue-100">
               <div><strong>Projektzeitraum planen: {projectPeriod.projectTitle}</strong><span className="ml-2 text-blue-300">für {projectPeriod.assigneeName}</span><p className="mt-1 text-xs text-blue-200/80">{selectionStart ? `Start ${dateKey(selectionStart)} ist markiert. Das vorläufige Ende ${projectPeriod.preliminaryEnd} dient als Vorschau – klicke jetzt den gewünschten Endtag an.` : `Klicke zuerst den Starttag an. Danach wird der vorläufige Zeitraum bis ${projectPeriod.preliminaryEnd} farbig angezeigt.`}</p></div>
               <button type="button" onClick={() => navigate(-1)} className="rounded-lg border border-blue-600 px-3 py-2 text-xs hover:bg-blue-900">Planung abbrechen</button>
@@ -227,17 +275,24 @@ export default function CalendarPage() {
             {error && <div role="alert" className="mb-3 rounded-lg border border-rose-800 bg-rose-950/50 p-3 text-sm text-rose-300">{error}</div>}
             {loading ? (
               <div className="grid h-64 place-items-center text-sm text-slate-400">Kalender wird geladen…</div>
+            ) : phone ? (
+              <MobileCalendarViews date={focusDate} view={view} events={shownEvents}
+                onSelectDate={day => updateCalendar(day)} onSelectEvent={selectEvent} periodSelection={periodSelection} onSelectPeriodDay={onSelectDay} />
             ) : view === "day" ? (
               <DayView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} />
             ) : view === "week" ? (
               <WeekView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} />
             ) : (
-              <MonthView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} onOpenDay={openDay} periodSelection={projectPeriod ? { start: selectionStart, end: selectionEnd } : null} onSelectDay={projectPeriod ? selectProjectPeriodDay : null} />
+              <MonthView date={focusDate} events={shownEvents} onSelect={selectEvent} onCreateAt={createAt} onOpenDay={openDay} periodSelection={periodSelection} onSelectDay={onSelectDay} />
             )}
           </div>
         </section>
 
-        {panelOpen && (
+        {phone && mobilePanel && <MobileSheet title={mobilePanel === "filters" ? "Kalender filtern" : selectedEvent ? selectedEvent.title : "Neuer Termin"}
+          busy={saving} onClose={() => setMobilePanel(null)}>
+          {mobilePanel === "filters" ? filterForm : form}
+        </MobileSheet>}
+        {!phone && panelOpen && (
           <>
             <button type="button" aria-label="Seitenmenü schließen" onClick={() => setPanelOpen(false)} className="absolute inset-0 z-30 bg-black/50 xl:hidden" />
             <aside className="absolute inset-y-0 right-0 z-40 w-[min(90vw,360px)] overflow-y-auto border-l border-slate-700 bg-slate-800 p-4 shadow-2xl xl:relative xl:z-10 xl:w-80 xl:shrink-0 xl:shadow-none">
@@ -249,25 +304,10 @@ export default function CalendarPage() {
                 <button type="button" onClick={() => setPanelOpen(false)} aria-label="Seitenmenü schließen" className="rounded-lg p-2 text-slate-400 hover:bg-slate-700 hover:text-white">✕</button>
               </div>
 
-              <CalendarEventForm
-                key={selectedEvent ? `${selectedEvent.id}:${selectedEvent.updatedAt}` : `new:${(draftSlot?.date ?? focusDate).toISOString()}:${draftSlot?.allDay}`}
-                event={selectedEvent}
-                focusDate={draftSlot?.date ?? focusDate}
-                draftAllDay={draftSlot?.allDay}
-                projects={projects}
-                admin={admin}
-                readOnly={eventReadOnly}
-                saving={saving}
-                onSave={save}
-                onDelete={remove}
-                onNew={() => createAt(focusDate)}
-              />
+              {form}
 
               <div className="my-6 border-t border-slate-700" />
-              <CalendarFilters
-                filters={filters}
-                onChange={(key, checked) => setFilters(current => ({ ...current, [key]: checked }))}
-              />
+              {filterForm}
             </aside>
           </>
         )}

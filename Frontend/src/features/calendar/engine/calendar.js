@@ -40,14 +40,14 @@ export const monthGridStart = value => {
 export const calendarDays = (start, count) =>
   Array.from({ length: count }, (_, index) => addDays(start, index));
 
-export function viewRange(view, focusDate) {
+export function viewRange(view, focusDate, weekLength = 5) {
   if (view === "day") {
     const from = startOfDay(focusDate);
     return { from, to: addDays(from, 1) };
   }
   if (view === "week") {
     const from = startOfWorkWeek(focusDate);
-    return { from, to: addDays(from, 5) };
+    return { from, to: addDays(from, weekLength) };
   }
   const from = monthGridStart(focusDate);
   return { from, to: addDays(from, 42) };
@@ -98,7 +98,7 @@ export function timedEventPosition(event, day) {
   };
 }
 
-export const formatViewTitle = (view, focusDate) => {
+export const formatViewTitle = (view, focusDate, weekLength = 5) => {
   const date = new Date(focusDate);
   if (view === "day") {
     return new Intl.DateTimeFormat("de-DE", {
@@ -107,7 +107,7 @@ export const formatViewTitle = (view, focusDate) => {
   }
   if (view === "week") {
     const start = startOfWorkWeek(date);
-    const end = addDays(start, 4);
+    const end = addDays(start, weekLength - 1);
     const first = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "short" }).format(start);
     const last = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "short", year: "numeric" }).format(end);
     return `${first} – ${last}`;

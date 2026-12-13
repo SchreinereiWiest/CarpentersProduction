@@ -6,6 +6,7 @@ import { normalizePartIds, visiblePartList } from "@Engine/shared/part-list.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
+import { useDeviceLayout } from "../../../shared/workspace/device-layout.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
 import { getProjectRecord, updateLocalProjectRecord } from "../../../shared/projects/project-records.js";
 import { createPartsListPDF } from "./createPDF.js";
@@ -20,6 +21,7 @@ export default function PartListPage() {
 
 function ProjectPartList({ projectId }) {
     const [query] = useSearchParams();
+    const notesOnly = useDeviceLayout() === "phone" && query.get("ansicht") === "notizen";
     const [project, setProject] = useState(null);
     const [loaded, setLoaded] = useState(false);
     const [loadError, setLoadError] = useState("");
@@ -114,13 +116,13 @@ function ProjectPartList({ projectId }) {
             <div className="z-20 border-b border-gray-700 bg-gray-900"><ProjectBar selected={3} /></div>
             <div ref={editorRef} {...editor.captureProps}
                 className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto p-3 sm:p-5 xl:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)] xl:p-8">
-                {loaded ? <PartListEditor parts={parts} {...catalog} focusedPid={query.get("pid")} busy={Boolean(busy)}
+                {!notesOnly && (loaded ? <PartListEditor parts={parts} {...catalog} focusedPid={query.get("pid")} busy={Boolean(busy)}
                     onChange={nextParts => persist({ nextParts, action: "position" })} />
                     : <section data-tour="project-parts-list" aria-label="Teileliste">
                         <p role={loadError ? "alert" : "status"}>{loadError || "Teileliste wird geladen …"}</p>
-                    </section>}
+                    </section>)}
                 <aside data-tour="project-parts-sidebar" className="min-w-0 space-y-3">
-                    <div data-tour="project-parts-actions" className="flex flex-wrap gap-2">
+                    {!notesOnly && <div data-tour="project-parts-actions" className="flex flex-wrap gap-2">
                         <button type="button" className="ui-button" disabled={!loaded || !visiblePartList(parts).length}
                             onClick={() => createPartsListPDF(visiblePartList(parts))}>PDF</button>
                         <button type="button" className="ui-button" disabled={!loaded || Boolean(busy)}
@@ -130,7 +132,8 @@ function ProjectPartList({ projectId }) {
                             onClick={editor.undo}>Rückgängig</button>
                         <button type="button" className="ui-button" disabled={!loaded || Boolean(busy) || !editor.canRedo}
                             onClick={editor.redo}>Wiederholen</button>
-                    </div>
+                    </div>}
+                    {notesOnly && loadError && !project && <p role="alert" className="ui-alert">{loadError}</p>}
                     {conflicts.length > 0 && <section role="status" className="rounded-lg border border-amber-700 p-3 text-sm text-amber-200">
                         <h2 className="font-semibold">Manuelle Werte beim Update beibehalten</h2>
                         <ul className="ml-4 mt-2 list-disc">

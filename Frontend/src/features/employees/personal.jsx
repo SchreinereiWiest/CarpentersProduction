@@ -7,12 +7,14 @@ import { useEffect } from "react";
 import axios from "axios";
 import { useAuth } from "../../app/providers/AuthContext.js";
 import useCompanySettings from "../../shared/hooks/useCompanySettings.js";
+import { useDeviceLayout } from "../../shared/workspace/device-layout.js";
 
 export default function Personal() {
 
     const { settings, loading: companySettingsLoading } = useCompanySettings();
     const Calendar = useEmployeeCalendar(settings);
     const { user, loading } = useAuth();
+    const phone = useDeviceLayout() === "phone";
 
     useEffect(() => {
         if(!user || loading || companySettingsLoading) return;
@@ -90,7 +92,7 @@ export default function Personal() {
                     gap-4
                 ">
 
-                    <div data-tour="employee-calendar" className="personal-calendar">
+                    <div data-tour="employee-calendar" className={phone ? undefined : "personal-calendar"}>
                         <EmployeeCalendar
 
                             data={Calendar}

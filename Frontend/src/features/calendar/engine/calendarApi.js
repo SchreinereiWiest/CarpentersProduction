@@ -1,9 +1,10 @@
 import axios from "axios";
 
-export async function loadCalendarEvents({ from, to, signal } = {}) {
+export async function loadCalendarEvents({ from, to, signal, skipOfflineCache = false } = {}) {
   const { data } = await axios.get("/api/calendar/events", {
     params: { from: from?.toISOString(), to: to?.toISOString() },
-    signal
+    signal,
+    skipOfflineCache
   });
   return data.events ?? [];
 }

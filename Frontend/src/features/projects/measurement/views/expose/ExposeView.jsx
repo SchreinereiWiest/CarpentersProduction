@@ -1491,6 +1491,7 @@ export default function ExposeView({
   materials = [],
   companySettings,
   readOnly = false,
+  hideToolbar = false,
   saveStatus = "saved",
   onPrint,
   printing = false,
@@ -2046,7 +2047,7 @@ export default function ExposeView({
     <DocumentMetadata.Provider value={metadata}>
     <DocumentSources.Provider value={manifest.sources}>
     <div className="flex h-full min-h-0 flex-col bg-[#0c1217]">
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#2a3741] bg-[#152029] px-4 py-2">
+      {!hideToolbar && <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#2a3741] bg-[#152029] px-4 py-2">
         <div>
           <div className="flex items-center gap-2"><AufmasIcon name="plan" className="size-4 text-[#79b6dc]" /><h2 className="text-sm font-semibold text-[#e5edf3]">{editing ? "Exposé-Druckeditor" : "Exposé-Vorschau"}</h2></div>
           <p className="mt-0.5 text-[10px] text-[#6f818e]">{activePage ? (editing ? `${activePage.label} · Einzelansicht` : `${activePage.label} · Vorschau · Seite ${activePageIndex + 1} von ${pages.length}`) : `${pages.length} Seiten · Gesamtansicht`}</p>
@@ -2091,7 +2092,7 @@ export default function ExposeView({
             <AufmasIcon name="print" className="size-4" /> {printing ? "PDF wird erstellt …" : "Drucken"}
           </button>
         </div>
-      </header>
+      </header>}
 
       {printDialogOpen && <DocumentPrintDialog manifest={manifest} photos={photos} project={project}
         branding={companySettings?.branding} onOptions={readOnly ? null : updateExpose} onPrint={onPrint}

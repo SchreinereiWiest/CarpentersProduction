@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import MobileSheet from "../../shared/components/MobileSheet.jsx";
+import { useDeviceLayout } from "../../shared/workspace/device-layout.js";
 import { CUSTOM_WORK_TYPE_ID } from "../../shared/settings/company-settings.js";
 
 function calculateOffset(start, end) {
@@ -17,6 +19,17 @@ function addMinutes(start, duration) {
     return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
+function TimeEntryDialog({ phone, saving, onClose, children }) {
+    if (phone) return <MobileSheet title="Zeiteintrag bearbeiten" busy={saving} onClose={onClose}>{children}</MobileSheet>;
+
+    return <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
+        <div className="w-full max-w-[450px] rounded-xl bg-gray-900 p-4 text-white sm:p-6">
+            <h2 className="mb-6 text-xl font-semibold">Zeiteintrag bearbeiten</h2>
+            {children}
+        </div>
+    </div>;
+}
+
 export default function EditTimeModal({
     open,
     slot,
@@ -30,7 +43,7 @@ export default function EditTimeModal({
     workTypes
 }) {
 
-    // console.log("editSlot", slot);
+    const phone = useDeviceLayout() === "phone";
 
     const block = useMemo(
         () => blocks.find(b => b.id === slot?.position?.block),
@@ -107,17 +120,8 @@ export default function EditTimeModal({
     };
 
     return (
-
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
-
-            <div className="w-full max-w-[450px] rounded-xl bg-gray-900 p-4 text-white sm:p-6">
-
-                <h2 className="mb-6 text-xl font-semibold">
-
-                    Zeiteintrag bearbeiten
-
-                </h2>
-
+        <TimeEntryDialog phone={phone} saving={saving} onClose={onClose}>
+            <div>
                 <div className="space-y-4">
 
                     <div>
@@ -370,9 +374,9 @@ export default function EditTimeModal({
 
                 {error && <p className="mt-4 text-sm text-red-300" role="alert">{error}</p>}
 
-                <div className="mt-8 flex justify-between">
+                <div className={`mt-4 flex flex-wrap justify-between gap-2 ${phone ? "mobile-sheet__actions justify-end" : ""}`}>
 
-                    <button
+                    {!phone && <button
 
                         onClick={() => onDelete(slot)}
                         disabled={saving}
@@ -383,9 +387,9 @@ export default function EditTimeModal({
 
                         Löschen
 
-                    </button>
+                    </button>}
 
-                    <div className="space-x-2">
+                    <div className="ml-auto flex flex-wrap gap-2">
 
                         <button
 
@@ -427,9 +431,6 @@ export default function EditTimeModal({
                 </div>
 
             </div>
-
-        </div>
-
+        </TimeEntryDialog>
     );
-
 }

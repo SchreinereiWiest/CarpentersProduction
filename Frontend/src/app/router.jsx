@@ -1,13 +1,15 @@
 import PraxisPage from "../features/praxis/PraxisPage.jsx";
+import MobileMorePage from "../features/work-areas/MobileMorePage.jsx";
 import ProductionHome from "../features/work-areas/ProductionHome.jsx";
-import { Navigate, Route, Routes, useParams } from "react-router";
+import { Link, Navigate, Route, Routes, useParams } from "react-router";
 
 import CacheRefreshBoundary from "../shared/components/offline/CacheRefreshBoundary.jsx";
 import OfflineStatusCenter from "../shared/components/offline/OfflineStatusCenter.jsx";
 import OfficeHome from "../features/work-areas/OfficeHome.jsx";
 import { AssignmentManagementPage, PersonalAssignmentsPage } from "../features/assignments/AssignmentPages.jsx";
 import PreparationHome from "../features/work-areas/PreparationHome.jsx";
-import WorkAreaAccess from "../features/work-areas/WorkAreaLayout.jsx";
+import WorkAreaAccess, { WorkAreaLayout } from "../features/work-areas/WorkAreaLayout.jsx";
+import MobileWorkspaceGuard from "../shared/components/MobileWorkspaceGuard.jsx";
 import DashboardPage from "../features/dashboard/pages/DashboardPage.jsx";
 import LoginPage from "../features/auth/pages/LoginPage.jsx";
 import ContactsPage from "../features/customers/pages/CustomersPage.jsx";
@@ -63,6 +65,7 @@ function LegacyCadRedirect() {
 const protectedPage = (element, requiredRole = "user", requiredFeatures = []) => (
   <ProtectedRoute requiredRole={requiredRole} requiredFeatures={requiredFeatures}>{element}</ProtectedRoute>
 );
+const editor = (page, title, options) => <MobileWorkspaceGuard title={title} {...options}>{page}</MobileWorkspaceGuard>;
 
 export default function AppRouter() {
   return (
@@ -77,6 +80,7 @@ export default function AppRouter() {
           <Route path="/init" element={protectedPage(<OnboardingPage />, "admin")} />
           <Route path="/" element={protectedPage(<DashboardPage />, undefined)} />
           <Route path="/Aufgaben" element={protectedPage(<PersonalAssignmentsPage />)} />
+          <Route path="/Mehr" element={protectedPage(<MobileMorePage />)} />
           <Route path="/Buero" element={protectedPage(<OfficeHome />, "admin")} />
           <Route path="/Buero/Auftraege" element={protectedPage(<AssignmentManagementPage />, "admin")} />
 
@@ -102,25 +106,25 @@ export default function AppRouter() {
 
           <Route path="/Arbeitsvorbereitung" element={protectedPage(<WorkAreaAccess areaId="preparation"><PreparationHome /></WorkAreaAccess>)} />
           <Route path="/Fertigung" element={protectedPage(<ProductionHome />, "user", ["work-preparation"])} />
-          <Route path="/Fertigung/Praxis/:jobId?" element={protectedPage(<PraxisPage />, "user", ["work-preparation"])} />
+          <Route path="/Fertigung/Praxis/:jobId?" element={protectedPage(editor(<PraxisPage />, "Fertigungspraxis"), "user", ["work-preparation"])} />
           <Route path="/Projects" element={protectedPage(<ProjectOverviewPage />)} />
           <Route path="/Calendar" element={protectedPage(<CalendarPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/:projectId" element={protectedPage(<ProjectHomePage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Aufmas/:projectId" element={protectedPage(<MeasurementPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects/Aufmas/:projectId" element={protectedPage(editor(<MeasurementPage />, "Aufmaß & Exposé"), "user", ["work-preparation"])} />
           <Route path="/Projects/CAD/:projectId" element={protectedPage(<LegacyCadRedirect />, "user", ["work-preparation"])} />
           <Route path="/Projects/List/Draft/:draftId?" element={protectedPage(<PartListDraftPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/List/:projectId" element={protectedPage(<PartListPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Nesting/:projectId" element={protectedPage(<NestingPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Cut/:projectId" element={protectedPage(<CuttingPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects/Nesting/:projectId" element={protectedPage(editor(<NestingPage />, "Nesting"), "user", ["work-preparation"])} />
+          <Route path="/Projects/Cut/:projectId" element={protectedPage(editor(<CuttingPage />, "Zuschnitt"), "user", ["work-preparation"])} />
           <Route path="/Projects/Time/:projectId" element={protectedPage(<TimeTrackingPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Create" element={protectedPage(<CabinetEditorPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects/Create" element={protectedPage(editor(<CabinetEditorPage />, "Projekt anlegen"), "user", ["work-preparation"])} />
           <Route path="/Projects/Create/List" element={protectedPage(<PartListDraftPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Create/:id" element={protectedPage(<LegacyPartListProjectRedirect />, "user", ["work-preparation"])} />
           <Route path="/Projects/Preflight/:projectId" element={protectedPage(<ProjectPreflightPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Settings/:projectId" element={protectedPage(<ProjectSettingsPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Cabinet/:projectId" element={protectedPage(<CabinetEditorPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Cnc/:projectId" element={protectedPage(<CncEditorPage />, "user", ["work-preparation"])} />
-          <Route path="/Projects/Cnc/:projectId/Edit/:partId" element={protectedPage(<CncPartEditorPage />, "user", ["work-preparation"])} />
+          <Route path="/Projects/Cabinet/:projectId" element={protectedPage(editor(<CabinetEditorPage />, "Schrankkonfigurator"), "user", ["work-preparation"])} />
+          <Route path="/Projects/Cnc/:projectId" element={protectedPage(editor(<CncEditorPage />, "CNC-Übersicht"), "user", ["work-preparation"])} />
+          <Route path="/Projects/Cnc/:projectId/Edit/:partId" element={protectedPage(editor(<CncPartEditorPage />, "CNC-Bauteileditor", { desktopOnly: true, viewer: "Cnc" }), "user", ["work-preparation"])} />
           <Route path="/Projects/Purchasing/:projectId" element={protectedPage(<ProjectPurchasingPage />, "user", ["work-preparation", "shop"])} />
           <Route path="/Projects/Attachments/:projectId" element={protectedPage(<ProjectAttachmentsPage />, "user", ["work-preparation"])} />
           <Route path="/Projects/Calculation/:projectId" element={protectedPage(<CalculationPage />, "user", ["work-preparation", "calculation"])} />
@@ -137,7 +141,7 @@ export default function AppRouter() {
           <Route path="/Kontakte/info/:userid/projekte" element={protectedPage(<ContactDetailsPage section="projects" />, "admin", ["crm"])} />
           <Route path="/Kontakte/info/:userid/dokumente" element={protectedPage(<ContactDetailsPage section="documents" />, "admin", ["crm"])} />
           <Route path="/Kontakte/edit/:userid" element={protectedPage(<EditContactPage />, "admin", ["crm"])} />
-          <Route path="/Kontakte/NewProject/:userId" element={protectedPage(<CabinetEditorPage />, "admin", ["crm", "work-preparation"])} />
+          <Route path="/Kontakte/NewProject/:userId" element={protectedPage(editor(<CabinetEditorPage />, "Projekt anlegen"), "admin", ["crm", "work-preparation"])} />
           <Route path="/Kommissionen/:commissionId" element={protectedPage(<CommissionPage />, "admin", ["crm", "work-preparation", "calculation"])} />
           <Route path="/Belege/neu" element={protectedPage(<CommercialDocumentEditorPage />, "admin", ["crm"])} />
           <Route path="/Belege/:documentId" element={protectedPage(<CommercialDocumentEditorPage />, "user", ["crm"])} />
@@ -145,6 +149,9 @@ export default function AppRouter() {
           <Route path="/CompanySettings" element={protectedPage(<CompanySettingsPage />, "user")} />
           <Route path="/User" element={protectedPage(<UserProfilePage />)} />
           <Route path="/Offline/Merge/:conflictKey" element={protectedPage(<OfflineMergePage />, "user", ["work-preparation"])} />
+          <Route path="*" element={protectedPage(<WorkAreaLayout title="Seite nicht gefunden">
+            <Link to="/" className="ui-button">Zur Startseite</Link>
+          </WorkAreaLayout>)} />
           </Routes>
           </GuidedHelpProvider>
           </OnboardingGate>

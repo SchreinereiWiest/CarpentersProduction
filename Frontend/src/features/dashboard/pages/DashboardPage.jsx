@@ -8,6 +8,8 @@ import { useAuth } from "../../../app/providers/AuthContext.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import { loadCompanySettings } from "../../../shared/settings/company-settings.js";
 import { HOME_MODULES, normalizeHomePreferences } from "@Engine/dashboard/home.mjs";
+import { useDeviceLayout } from "../../../shared/workspace/device-layout.js";
+import MobileToday from "./MobileToday.jsx";
 
 const roleLabels = { user: "Mitarbeiter", manager: "Manager", admin: "Administrator" };
 const dayFormatter = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" });
@@ -113,6 +115,7 @@ function DocumentInboxModule({ documents, tags }) {
 
 export default function DashboardPage() {
     const { user } = useAuth();
+    const phone = useDeviceLayout() === "phone";
     const [dashboard, setDashboard] = useState(null);
     const [companySettings, setCompanySettings] = useState(null);
     const [error, setError] = useState("");
@@ -126,7 +129,7 @@ export default function DashboardPage() {
 
     useEffect(() => {
         let active = true;
-        Promise.all([axios.get("/api/dashboard"), loadCompanySettings()])
+        Promise.all([axios.get("/api/dashboard"), phone ? null : loadCompanySettings()])
             .then(([dashboardResponse, settings]) => {
                 if (!active) return;
                 setDashboard(dashboardResponse.data);
@@ -134,7 +137,7 @@ export default function DashboardPage() {
             })
             .catch(requestError => active && setError(requestError.response?.data?.message || "Die Startseite konnte nicht geladen werden."));
         return () => { active = false; };
-    }, []);
+    }, [phone]);
 
     const preferences = useMemo(() => normalizeHomePreferences(dashboard?.preferences?.home, user?.role), [dashboard?.preferences?.home, user?.role]);
     const moduleLabels = new Map(HOME_MODULES.map(module => [module.id, module.label]));
@@ -161,12 +164,16 @@ export default function DashboardPage() {
     const renderModule = id => ({
         assignments: <AssignmentModule assignments={dashboard.workAssignments || []} completed={dashboard.completedAssignments || []} busyId={assignmentBusyId} onOpen={id => setAssignmentDialog({ assignmentId: id })} onCreate={() => setAssignmentDialog({})} onComplete={assignmentId => updateAssignment(assignmentId, "complete")} onDismiss={assignmentId => updateAssignment(assignmentId, "dismiss")} />,
         appointments: <AppointmentModule events={dashboard.events || []} admin={user?.role === "admin"} />,
-        week: <WeekModule start={dashboard.week.start} events={dashboard.events || []} />,
+        week: dashboard.week && <WeekModule start={dashboard.week.start} events={dashboard.events || []} />,
         managerDocuments: <ManagerDocumentsModule documents={dashboard.assignedDocuments || []} />,
         approvedPurchases: <PurchasesModule purchases={dashboard.releasedPurchases || []} />,
         openDeliveries: <DeliveriesModule deliveries={dashboard.openDeliveries || []} />,
         documentInbox: <DocumentInboxModule documents={dashboard.inboxDocuments || []} tags={companySettings?.userInterface?.home?.documentTags || []} />
     })[id];
+
+    if (phone) return <div className="flex h-dvh w-full overflow-hidden">
+        <MobileToday dashboard={dashboard} error={error} canOpenCalendar={user?.features?.includes("work-preparation")} />
+    </div>;
 
     return <div className="flex h-dvh w-full overflow-hidden bg-slate-950 text-white">
         <SideBar selected={0} />

@@ -145,7 +145,7 @@ export default function WorkAssignmentModal({ assignmentId, source, isOffice = f
   return <dialog ref={dialog} aria-labelledby={titleId} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
-  }} className="m-auto max-h-[90dvh] w-[min(94vw,48rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-black/65 sm:p-6">
+  }} className="m-auto max-h-[min(90dvh,var(--mobile-viewport-height,90dvh))] w-[min(94vw,48rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl backdrop:bg-black/65 sm:p-6">
     <header className="mb-5 flex items-start justify-between gap-4">
       <div>
         <h2 id={titleId} className="text-xl font-semibold">{assignment?.title || "Neuer Auftrag"}</h2>

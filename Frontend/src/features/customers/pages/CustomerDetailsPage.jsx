@@ -82,6 +82,11 @@ function ContactOverview({ customer, calendarEvents, editState }) {
                 <p>{address.street} {address.houseNumber}</p>
                 <p>{address.postalCode} {address.city}</p>
                 {address.country && <p>{address.country}</p>}
+                {address.street && address.city && <a className="ui-link inline-flex min-h-11 items-center"
+                  target="_blank" rel="noopener noreferrer"
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([address.street, address.houseNumber, address.postalCode, address.city, address.country].filter(Boolean).join(" "))}`}>
+                  In Karten öffnen
+                </a>}
                 {(address.floor || address.elevatorAvailable || address.parkingInfo) && <p className="mt-1 text-xs text-gray-400">
                   {[address.floor && `Etage ${address.floor}`, address.elevatorAvailable && "Aufzug vorhanden", address.parkingInfo].filter(Boolean).join(" · ")}
                 </p>}

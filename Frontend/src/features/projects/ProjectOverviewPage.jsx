@@ -5,6 +5,7 @@ import SideBar from '../../shared/components/sideBar.jsx'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../app/providers/AuthContext.js';
 import { canAccessRequiredRole } from '../../app/routing/roleAuthorization.js';
+import { useDeviceLayout } from '../../shared/workspace/device-layout.js';
 import ProjectImportDialog from './import/ProjectImportDialog.jsx';
 import { getProjectRecords } from '../../shared/projects/project-records.js';
 import { formatGermanDate } from '../../shared/utils/date.js';
@@ -38,6 +39,7 @@ export default function ProjectOverviewPage() {
 
 function ProjectOverview({ user, phase, onboardingTour }) {
     const navigate = useNavigate();
+    const phone = useDeviceLayout() === "phone";
     const { settings } = useCompanySettings();
 
     const [projects, setProjects] = useState([]);
@@ -148,7 +150,7 @@ function ProjectOverview({ user, phase, onboardingTour }) {
             <div className="mx-4 sm:mx-8">
                 <PageHeader title="Projekte" description={["planung", "fertigung"].includes(phase) && <Link className="ui-link" to={`/Projects?bereich=${phase === "fertigung" ? "fertigung" : "av"}`}>
                     {phase === "fertigung" ? "Fertigungsansicht" : "Planungsphasen"} · Alle Projekte anzeigen
-                </Link>} actions={<div data-tour="projects-actions" className="flex flex-wrap gap-2">
+                </Link>} actions={!phone && <div data-tour="projects-actions" className="flex flex-wrap gap-2">
                     <Link to="/Projects/Create" state={{ mode: "create" }} className="ui-button ui-button--primary">Projekt anlegen</Link>
                     <Link to="/Projects/List/Draft" className="ui-button">Manuelle Teileliste</Link>
                     <button type="button" className="ui-button" onClick={() => setShowImport(true)}>Projekt importieren</button>

@@ -130,6 +130,58 @@ describe("SVG-Nesting-Viewport", () => {
     fireEvent.pointerUp(svg, { pointerId: 2, pointerType: "touch", clientX: 650, clientY: 500 });
   });
 
+  it("verschiebt einen Strip auf dem Tablet erst beim Ablegen im Pool", () => {
+    const onRemoveStrip = vi.fn();
+    const { container } = renderScene({ tablet: true, onRemoveStrip });
+    const svg = container.querySelector("svg");
+    const partRect = svg.querySelector("[data-nesting-part]");
+    prepareSvgGeometry(svg);
+
+    const touch = (clientX, clientY) => ({ pointerId: 1, pointerType: "touch", clientX, clientY });
+    fireEvent.pointerDown(partRect, touch(20, 20));
+    fireEvent.pointerUp(svg, touch(20, 21));
+    fireEvent.pointerDown(partRect, touch(20, 20));
+    fireEvent.pointerMove(svg, touch(20, -150));
+    fireEvent.pointerCancel(svg, touch(20, -150));
+    expect(onRemoveStrip).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(partRect, touch(20, 20));
+    fireEvent.pointerMove(svg, touch(-80, 20));
+    fireEvent.pointerUp(svg, touch(-80, 20));
+    expect(onRemoveStrip).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(partRect, touch(20, 20));
+    fireEvent.pointerMove(svg, touch(20, -150));
+    fireEvent.pointerUp(svg, touch(20, -150));
+    expect(onRemoveStrip).toHaveBeenCalledExactlyOnceWith(strip);
+  });
+
+  it("wählt einen gepoolten Strip per Tap aus und platziert ihn per Touch-Drag", () => {
+    const onPlaceStrip = vi.fn();
+    const onInvalidPlacement = vi.fn();
+    const setActiveStrip = vi.fn();
+    const pooled = { ...strip, id: "pool-1" };
+    const { container } = renderScene({
+      tablet: true, result: { ...result, emptyStrips: [pooled] },
+      setActiveStrip, onPlaceStrip, onInvalidPlacement
+    });
+    const svg = container.querySelector("svg");
+    const pooledPart = svg.querySelector("[data-in-pool] [data-nesting-part]");
+    prepareSvgGeometry(svg);
+
+    const touch = (clientX, clientY) => ({ pointerId: 1, pointerType: "touch", clientX, clientY });
+    fireEvent.pointerDown(pooledPart, touch(20, -400));
+    fireEvent.pointerUp(svg, touch(21, -400));
+    expect(setActiveStrip).toHaveBeenCalledWith(expect.objectContaining({ id: pooled.id }));
+    expect(onInvalidPlacement).not.toHaveBeenCalled();
+    expect(onPlaceStrip).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(pooledPart, touch(20, -400));
+    fireEvent.pointerMove(svg, touch(270, 20));
+    fireEvent.pointerUp(svg, touch(270, 20));
+    expect(onPlaceStrip).toHaveBeenCalledExactlyOnceWith(pooled.id, { sheet: 0, x: 250, y: 0, createNewPlate: false });
+  });
+
   it("folgt beim horizontalen Panning pixelgenau der Bildschirmmatrix", () => {
     const { container } = renderScene({ activeStrip: null, activePartId: null });
     const svg = container.querySelector("svg");

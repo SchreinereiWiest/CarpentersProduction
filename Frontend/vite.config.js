@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 const offlineServiceWorker = () => {
   const template = readFileSync(fileURLToPath(new URL('./sw-template.js', import.meta.url)), 'utf8')
+  const shellAssets = ['/index.html', '/manifest.webmanifest', '/app-icon.svg', '/app-icon-192.png', '/app-icon-512.png']
   const renderWorker = (urls, buildId) => template
     .replaceAll('__PRECACHE_URLS__', JSON.stringify(urls))
     .replaceAll('__BUILD_ID__', buildId)
@@ -19,7 +20,7 @@ const offlineServiceWorker = () => {
         response.setHeader('Content-Type', 'text/javascript; charset=utf-8')
         response.setHeader('Cache-Control', 'no-cache')
         response.end(renderWorker(
-          ['/index.html', '/manifest.webmanifest', '/favicon.svg'],
+          shellAssets,
           'development'
         ))
       })
@@ -28,7 +29,7 @@ const offlineServiceWorker = () => {
     const buildAssets = Object.values(bundle)
       .map(item => `/${item.fileName}`)
       .filter(fileName => fileName !== '/sw.js')
-    const urls = [...new Set(['/index.html', '/manifest.webmanifest', '/favicon.svg', ...buildAssets])]
+    const urls = [...new Set([...shellAssets, ...buildAssets])]
     const buildId = buildAssets.join('-').replace(/[^a-zA-Z0-9]/g, '').slice(0, 24) || 'dev'
     this.emitFile({
       type: 'asset',

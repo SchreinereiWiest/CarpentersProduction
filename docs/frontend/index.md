@@ -59,6 +59,7 @@ Frontend/src/
 - [Rollenabhängige Startseite](dashboard.md)
 - [UI-/UX-Konzept](ui-ux-concept.md)
 - [Arbeitsbereiche und Einstellungen](work-areas-settings.md)
+- [Smartphone und Fertigungs-Tablets](mobile-support.md)
 - [Projektmodule](project-modules.md)
 - [Funktionsreferenz](functions.md)
 - [Risiken & Qualitätsregeln](quality.md)

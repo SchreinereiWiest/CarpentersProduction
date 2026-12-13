@@ -1,4 +1,6 @@
 import { awaitProjectSaves } from "../../../../shared/cache/project-save-status.js";
+import { TabletEditorPanel, TabletPanelButtons } from "../../../../shared/workspace/TabletEditorPanels.jsx";
+import { useTabletEditorPanels } from "../../../../shared/workspace/useTabletEditorPanels.js";
 import { queuePartListSave } from "../../part-list/projectPartList.js";
 import axios from "axios";
 import {
@@ -56,8 +58,6 @@ import ProjectBar
 
 import SideBar
     from "../../../../shared/components/sideBar.jsx";
-import MobileWorkspaceGuard
-    from "../../../../shared/components/MobileWorkspaceGuard.jsx";
 import {syncProjectForProduction, getProjectFile, uploadProjectFile} from "../../../../shared/cache/project-cache.js";
 import {getGlobalFile} from "../../../../shared/cache/global-cache.js";
 import {downloadFile, uploadJSONFile} from "../../../../shared/api/file-api.js";
@@ -72,6 +72,7 @@ const createViewerFallback = () => ({
 
 
 export default function CncEditor() {
+    const tabletPanels = useTabletEditorPanels();
 
     const {
         projectId
@@ -706,7 +707,6 @@ export default function CncEditor() {
                 selected={2}
             />
 
-            <MobileWorkspaceGuard title="CNC-Editor" />
 
 
             <main className="
@@ -740,12 +740,17 @@ export default function CncEditor() {
                  * CNC Bereich
                  * ================================================= */}
 
+                <TabletPanelButtons panels={tabletPanels} items={[["left", "Bauteile"], ["bottom", "Bearbeitungen"]]}>
+                    <span className="self-center text-sm text-gray-400">Vorschau · Bearbeitung am Desktop</span>
+                </TabletPanelButtons>
+
                 <div className="
                     flex-1
                     min-h-0
                 ">
 
-                    <div className="
+                    <div data-tablet-layout={tabletPanels.compact || undefined} className="
+                        tablet-editor-stage
                         grid
                         h-full
                         min-h-0
@@ -757,7 +762,7 @@ export default function CncEditor() {
                          * Bauteil-/Gruppensidebar
                          * ================================================= */}
 
-                        <CncPartSidebar
+                        <TabletEditorPanel panels={tabletPanels} name="left"><CncPartSidebar
 
                             groups={
                                 groups
@@ -779,20 +784,20 @@ export default function CncEditor() {
                                 handleSelectPart
                             }
 
-                        />
+                        /></TabletEditorPanel>
 
 
                         {/* =================================================
                          * Hauptbereich
                          * ================================================= */}
 
-                        <main className="
+                        <main className={`
                             min-w-0
                             min-h-0
                             grid
-                            grid-rows-[minmax(0,1fr)_minmax(0,1fr)]
+                            ${tabletPanels.compact ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)_minmax(0,1fr)]"}
                             bg-gray-900
-                        ">
+                        `}>
 
 
                             {/* =================================================
@@ -820,6 +825,7 @@ export default function CncEditor() {
                                     items-center
                                     gap-2
                                     px-3
+                                    overflow-x-auto
                                 ">
 
 
@@ -917,9 +923,11 @@ export default function CncEditor() {
                                             <span className="ml-2 whitespace-nowrap text-[11px] text-gray-400">
                                                 Anschlag <span className="font-semibold text-emerald-300">{resolvedProgramHeader.stopLabel}</span> · {resolvedProgramHeader.cornerLabel} · {resolvedProgramHeader.edgeAtStop === "back" ? "Rücken" : "Frontkante"}
                                             </span>
+                                            {!tabletPanels.compact && <>
                                             <button type="button" disabled={headerSaving} onClick={() => void persistProgramHeader({ ...currentProgramHeader, sx: currentProgramHeader.sx !== true })} className={`rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50 ${currentProgramHeader.sx ? "border-emerald-500 bg-emerald-900/50 text-emerald-300" : "border-gray-700 bg-gray-900 text-gray-500"}`}>SX</button>
                                             <button type="button" disabled={headerSaving} onClick={() => void persistProgramHeader({ ...currentProgramHeader, sy: currentProgramHeader.sy !== true })} className={`rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50 ${currentProgramHeader.sy ? "border-emerald-500 bg-emerald-900/50 text-emerald-300" : "border-gray-700 bg-gray-900 text-gray-500"}`}>SY</button>
                                             <button type="button" disabled={headerSaving} onClick={() => setHeaderDraft({ ...currentProgramHeader })} className="whitespace-nowrap rounded border border-emerald-900 px-2 py-1 text-[11px] text-emerald-300 hover:bg-emerald-950/50 disabled:opacity-50">Header ändern</button>
+                                            </>}
                                             {resolvedProgramHeader.comment && <span className="max-w-40 truncate text-[10px] text-gray-600" title={resolvedProgramHeader.comment}>{resolvedProgramHeader.comment}</span>}
                                             {headerSaving && <span className="whitespace-nowrap text-[10px] text-amber-300">Speichert…</span>}
                                         </>}
@@ -969,7 +977,7 @@ export default function CncEditor() {
                                             Code ansehen
                                         </button>
 
-                                        <button
+                                        {!tabletPanels.compact && <button
                                             type="button"
                                             onClick={() => {
                                                 const editablePid = selectedPart?._cncBasePid ?? selectedPart?.PID;
@@ -988,7 +996,7 @@ export default function CncEditor() {
                                             className="rounded border border-violet-700 bg-violet-950/40 px-3 py-1.5 text-xs font-medium text-violet-200 transition hover:bg-violet-900/60 disabled:cursor-not-allowed disabled:border-gray-700 disabled:bg-gray-800 disabled:text-gray-500"
                                         >
                                             Bauteil bearbeiten
-                                        </button>
+                                        </button>}
 
                                         <button
                                             type="button"
@@ -1048,6 +1056,7 @@ export default function CncEditor() {
                                             }
 
                                             programHeader={resolvedProgramHeader}
+                                            touchControls={tabletPanels.compact}
 
 
                                         />
@@ -1063,7 +1072,7 @@ export default function CncEditor() {
                              * Eigenschaften
                              * ================================================= */}
 
-                            <section className="
+                            <TabletEditorPanel panels={tabletPanels} name="bottom"><section className="
                                 min-w-0
                                 min-h-0
                                 overflow-hidden
@@ -1089,7 +1098,7 @@ export default function CncEditor() {
 
                                 />
 
-                            </section>
+                            </section></TabletEditorPanel>
 
 
                         </main>
@@ -1106,7 +1115,7 @@ export default function CncEditor() {
                 result={codeResult}
                 onClose={() => setCodeResult(null)}
             />}
-            {headerDraft && <ProgramHeaderDialog
+            {!tabletPanels.compact && headerDraft && <ProgramHeaderDialog
                 header={headerDraft}
                 locations={activePostprocessorDescriptor?.machiningLocations ?? []}
                 onChange={setHeaderDraft}

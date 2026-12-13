@@ -23,7 +23,6 @@ import {
 
 import SideBar from "../../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../../shared/components/projectBar.jsx";
-import MobileWorkspaceGuard from "../../../../shared/components/MobileWorkspaceGuard.jsx";
 import { getProjectFile, uploadProjectFile } from "../../../../shared/cache/project-cache.js";
 import { getGlobalFile } from "../../../../shared/cache/global-cache.js";
 import { downloadFile, uploadJSONFile } from "../../../../shared/api/file-api.js";
@@ -476,7 +475,7 @@ function CncPartEditor() {
     return (
         <div className="flex h-screen overflow-hidden bg-gray-950 text-white">
             <SideBar selected={2} />
-            <MobileWorkspaceGuard title="CNC-Bauteileditor" />
+
             <main ref={editorRef} className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 <div className="shrink-0 border-b border-gray-700 bg-gray-900"><ProjectBar selected={6} /></div>
                 <header data-tour="project-cnc-editor-actions" className="flex h-16 shrink-0 items-center gap-3 border-b border-gray-700 bg-gray-900 px-4">

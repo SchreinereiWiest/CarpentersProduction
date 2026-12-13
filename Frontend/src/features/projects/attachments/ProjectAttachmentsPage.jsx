@@ -10,6 +10,7 @@ import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
 import PaperlessDocumentViewer from "../../../shared/components/PaperlessDocumentViewer.jsx";
 import { useAuth } from "../../../app/providers/AuthContext.js";
+import { useDeviceLayout } from "../../../shared/workspace/device-layout.js";
 import { getProjectRecord } from "../../../shared/projects/project-records.js";
 import {
     getLocalProject,
@@ -55,6 +56,7 @@ function AttachmentPreview({ attachment, focused = false }) {
 
 function UploadModal({ existingFiles, onClose, onUploaded, onDeleted }) {
     const { projectId } = useParams();
+    const phone = useDeviceLayout() === "phone";
     const [files, setFiles] = useState([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -136,7 +138,7 @@ function UploadModal({ existingFiles, onClose, onUploaded, onDeleted }) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && onClose()}>
-            <section role="dialog" aria-modal="true" aria-labelledby="attachment-modal-title" className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-gray-700 bg-gray-900 shadow-2xl">
+            <section role="dialog" aria-modal="true" aria-labelledby="attachment-modal-title" className="max-h-[min(90dvh,var(--mobile-viewport-height,90dvh))] w-full max-w-2xl overflow-y-auto rounded-2xl border border-gray-700 bg-gray-900 shadow-2xl">
                 <div className="flex items-center justify-between border-b border-gray-700 px-6 py-4">
                     <div>
                         <h2 id="attachment-modal-title" className="text-xl font-semibold">Anlagen bearbeiten</h2>
@@ -153,6 +155,10 @@ function UploadModal({ existingFiles, onClose, onUploaded, onDeleted }) {
                         <span className="mt-1 text-sm text-gray-400">Mehrere Pläne können gemeinsam hochgeladen werden.</span>
                         <input type="file" accept="image/jpeg,application/pdf" multiple onChange={selectFiles} className="sr-only" />
                     </label>
+                    {phone && <label className="ui-button relative cursor-pointer focus-within:outline-2 focus-within:outline-[var(--ui-accent)]">
+                        Foto aufnehmen
+                        <input type="file" accept="image/jpeg" capture="environment" onChange={selectFiles} className="sr-only" />
+                    </label>}
                     {files.length > 0 && <p className="text-sm text-gray-300">{files.length} Datei{files.length === 1 ? "" : "en"} ausgewählt</p>}
                     <div className="flex justify-end gap-3">
                         <button type="button" onClick={onClose} disabled={busy} className="rounded-lg border border-gray-600 px-4 py-2 text-sm hover:bg-gray-800 disabled:opacity-50">Abbrechen</button>
@@ -344,6 +350,8 @@ export default function ProjectAttachments() {
                                             </div>
                                         </details>
                                     </div>
+                                    {attachment.mimeType === "application/pdf" && <a className="ui-link flex min-h-11 items-center px-3 text-sm"
+                                        href={attachment.url} target="_blank" rel="noopener noreferrer">PDF öffnen</a>}
                                     <div className="flex min-h-0 flex-1 items-center justify-center bg-gray-950/60"><AttachmentPreview attachment={attachment} /></div>
                                 </article>
                             ))}

@@ -65,6 +65,7 @@ export default function CabinetViewport({
     onAddGuide,
     onSelectGuide,
     onUpdateGuide,
+    touchControls = false,
     showGrid = false
 }) {
     const containerRef = useRef(null);
@@ -93,6 +94,7 @@ export default function CabinetViewport({
     }));
     const [spacePressed, setSpacePressed] = useState(false);
     const [isPanning, setIsPanning] = useState(false);
+    const [panMode, setPanMode] = useState(false);
     const panState = useRef({ active: false });
     const guideDrag = useRef(null);
 
@@ -172,8 +174,9 @@ export default function CabinetViewport({
         return () => container.removeEventListener("wheel", handleWheel);
     }, [handleWheel]);
 
+    const touchPan = touchControls && panMode;
     const handlePointerDown = event => {
-        const shouldPan = event.button === 1 || (event.button === 0 && spacePressed);
+        const shouldPan = touchPan || event.button === 1 || (event.button === 0 && spacePressed);
         if (!shouldPan) return;
         event.preventDefault();
         panState.current = {
@@ -219,6 +222,11 @@ export default function CabinetViewport({
         if (guide.fromOtherPage || mode === "combined") return true;
         return guide.layer === "dual" || guide.layer === (mode === "front" ? "front" : "interior");
     });
+    const zoom = factor => setViewBox(current => {
+        const width = Math.max(80, Math.min(30000, current.width * factor));
+        const height = current.height * width / current.width;
+        return { width, height, x: current.x + (current.width - width) / 2, y: current.y + (current.height - height) / 2 };
+    });
     const frontGapLabels = useMemo(() => {
         if (mode !== "front" && mode !== "combined") return [];
         return sourceCabinets.flatMap((current, index) => {
@@ -247,14 +255,19 @@ export default function CabinetViewport({
             });
         });
     }, [mode, placements, sourceCabinets]);
-    const cursor = activeGuideTool ? "crosshair" : isPanning ? "grabbing" : spacePressed ? "grab" : "default";
+    const cursor = isPanning ? "grabbing" : touchPan || spacePressed ? "grab" : activeGuideTool ? "crosshair" : "default";
 
     return (
         <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#111315]">
+            {touchControls && <div className="absolute bottom-3 left-3 z-20 flex flex-wrap gap-1">
+                <button type="button" className="ui-button" aria-label="Ansicht verkleinern" onClick={() => zoom(1.25)}>−</button>
+                <button type="button" className="ui-button" aria-label="Ansicht vergrößern" onClick={() => zoom(0.8)}>+</button>
+                <button type="button" className="ui-button" aria-pressed={touchPan} onClick={() => setPanMode(current => !current)}>Verschieben</button>
+            </div>}
             <button
                 type="button"
                 onClick={fitCabinets}
-                className="absolute bottom-3 right-3 z-20 rounded-md border border-white/10 bg-[#1d2023]/95 px-3 py-2 text-xs text-gray-300 shadow-lg hover:border-amber-500/50 hover:text-white"
+                className={`absolute bottom-3 z-20 rounded-md border border-white/10 bg-[#1d2023]/95 px-3 py-2 text-xs text-gray-300 shadow-lg hover:border-amber-500/50 hover:text-white ${touchControls ? "right-16" : "right-3"}`}
             >
                 Alle einpassen
             </button>
@@ -264,6 +277,13 @@ export default function CabinetViewport({
                 viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`}
                 preserveAspectRatio="xMidYMid meet"
                 style={{ cursor, touchAction: "none", userSelect: "none" }}
+                onPointerDownCapture={event => {
+                    if (touchPan) {
+                        event.stopPropagation();
+                        handlePointerDown(event);
+                    }
+                }}
+                onClickCapture={event => { if (touchPan) event.stopPropagation(); }}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}

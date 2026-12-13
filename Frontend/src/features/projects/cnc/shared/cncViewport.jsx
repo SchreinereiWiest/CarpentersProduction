@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import CncPartsLayer
     from "./view/cncPartsLayer.jsx";
 
@@ -23,9 +24,12 @@ export default function CncViewport({
     compensationPaths = [],
     programHeader = null,
     onCanvasPoint,
-    pointPicking = false
+    pointPicking = false,
+    touchControls = false
 }) {
-
+    const [viewport, setViewport] = useState({ scale: 1, x: 0, y: 0 });
+    const [panMode, setPanMode] = useState(false);
+    const drag = useRef(null);
 
     if (
         !part
@@ -68,6 +72,13 @@ export default function CncViewport({
 
     const padding =
         100;
+    const fullWidth = width + padding * 2;
+    const fullHeight = height + padding * 2;
+    const scale = touchControls ? viewport.scale : 1;
+    const boxWidth = fullWidth / scale;
+    const boxHeight = fullHeight / scale;
+    const panning = touchControls && panMode;
+    const zoom = factor => setViewport(current => ({ ...current, scale: Math.max(1, Math.min(4, current.scale * factor)) }));
     const mirrorX = programHeader?.displayMirrorX === true;
     const mirrorY = programHeader?.displayMirrorY === true;
     const machiningTransform = `translate(${mirrorX ? width : 0} ${mirrorY ? height : 0}) scale(${mirrorX ? -1 : 1} ${mirrorY ? -1 : 1})`;
@@ -114,7 +125,12 @@ export default function CncViewport({
             h-full
             w-full
         ">
-
+            {touchControls && <div className="absolute bottom-3 right-16 z-10 flex flex-wrap gap-1">
+                <button type="button" className="ui-button" aria-label="CNC-Ansicht verkleinern" onClick={() => zoom(0.8)}>−</button>
+                <button type="button" className="ui-button" aria-label="CNC-Ansicht vergrößern" onClick={() => zoom(1.25)}>+</button>
+                <button type="button" className="ui-button" aria-pressed={panning} onClick={() => setPanMode(current => !current)}>Verschieben</button>
+                <button type="button" className="ui-button" onClick={() => setViewport({ scale: 1, x: 0, y: 0 })}>Einpassen</button>
+            </div>}
 
 
 
@@ -131,12 +147,7 @@ export default function CncViewport({
                     w-full
                 "
 
-                viewBox={`
-                    ${-padding}
-                    ${-padding}
-                    ${width + padding * 2}
-                    ${height + padding * 2}
-                `}
+                viewBox={`${width / 2 - boxWidth / 2 + (touchControls ? viewport.x : 0)} ${height / 2 - boxHeight / 2 + (touchControls ? viewport.y : 0)} ${boxWidth} ${boxHeight}`}
 
                 preserveAspectRatio="
                     xMidYMid meet
@@ -155,7 +166,23 @@ export default function CncViewport({
                         y: Number((mirrorY ? height - local.y : local.y).toFixed(3))
                     });
                 }}
-                style={{ cursor: pointPicking ? "crosshair" : undefined }}
+                onPointerDownCapture={event => {
+                    if (!panning) return;
+                    const screenScale = event.currentTarget.getScreenCTM()?.a;
+                    if (!screenScale) return;
+                    event.stopPropagation();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, screenScale, viewport };
+                }}
+                onPointerMove={event => {
+                    const start = drag.current;
+                    if (start?.id !== event.pointerId) return;
+                    setViewport({ ...start.viewport, x: start.viewport.x - (event.clientX - start.x) / start.screenScale,
+                        y: start.viewport.y - (event.clientY - start.y) / start.screenScale });
+                }}
+                onLostPointerCapture={() => { drag.current = null; }}
+                onClickCapture={event => { if (panning) event.stopPropagation(); }}
+                style={{ cursor: panning ? "grab" : pointPicking ? "crosshair" : undefined, touchAction: panning ? "none" : undefined }}
             >
 
 
