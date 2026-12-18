@@ -41,7 +41,7 @@ Vorher → nachher pro Ansicht.
 
 ### Bediengrenzen und Gründe
 
-Unter 1000 px effektiver Tablet-Höhe rücken die Sidebar-Schaltflächen zusammen. Hauptnavigation und untere Links scrollen unabhängig. Unter 700 px rücken Cabinet-Menüschalter in die Speicherzeile. Die Seitenliste und die Linienwerkzeuge liegen auf der Arbeitsfläche und weichen dem jeweiligen geöffneten Panel. Die Hauptplatten im Nesting liegen links auf der Tablet-Arbeitsfläche, solange der Schnittplan zu ist. Unter 1300 px Breite öffnet der Schraubenschlüssel die Nesting-Aktionen.
+Unter 1000 px effektiver Tablet-Höhe rücken die Sidebar-Schaltflächen zusammen. Hauptnavigation und untere Links scrollen unabhängig. Bis einschließlich 860 px effektiver Höhe rücken die Cabinet-Menüschalter auf dem Tablet in die Speicherzeile. Die Seitenliste und die Linienwerkzeuge liegen auf der Arbeitsfläche und weichen dem jeweiligen geöffneten Panel. Die Hauptplatten im Nesting liegen links auf der Tablet-Arbeitsfläche, solange der Schnittplan zu ist. Unter 1300 px Breite öffnet der Schraubenschlüssel die Nesting-Aktionen.
 
 | Ansicht | Einsatz im Querformat | Prüfziel für die Arbeitsfläche |
 |---|---|---|

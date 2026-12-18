@@ -82,7 +82,7 @@ export default function CabinetEditor() {
 function CabinetEditorContent() {
     const tabletPanels = useTabletEditorPanels();
     const { height } = useWorkspaceViewport();
-    const shortTablet = tabletPanels.compact && height < 700;
+    const shortTablet = tabletPanels.compact && height <= 860;
 
     // conmstant Section alle Editor daten
     const navigate = useNavigate();

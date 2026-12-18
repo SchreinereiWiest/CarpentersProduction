@@ -47,7 +47,7 @@ export default function MobileCalendarViews({
                         aria-label={`${longDate.format(day)}, ${count} ${count === 1 ? "Termin" : "Termine"}${singleEvent ? `, ${singleEvent.title}` : ""}`}
                         title={singleEvent?.title}
                         onClick={() => onSelectPeriodDay ? onSelectPeriodDay(day) : onSelectDate(day)}
-                        className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center rounded-md px-0.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] ${selectedStyle} ${marked && month && count > 0 ? "ring-1 ring-inset ring-[var(--ui-accent)]" : ""}`}>
+                        className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center rounded-md px-px text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] ${selectedStyle} ${marked && month && count > 0 ? "ring-1 ring-inset ring-[var(--ui-accent)]" : ""}`}>
                         {month && count > 0 && (
                             <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
                                 {singleEvent ? <span className="block h-full" style={{ backgroundColor: `${color}33` }} />

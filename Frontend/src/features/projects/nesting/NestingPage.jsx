@@ -822,9 +822,9 @@ export function NestingEditor({ source, header, revision, title }) {
     const sheets = nestingResult?.length > 0 && <div role="group" aria-label="Hauptplatten" data-tour="project-nesting-sheets"
         className={tablet
             ? "editor-floating-list left-2 max-w-36"
-            : "absolute z-20 inset-x-2 top-2 flex items-center gap-2 rounded-xl border border-gray-700 bg-gray-800/95 p-2 shadow-xl xl:inset-x-4 xl:top-4"}>
-        <span className="whitespace-nowrap text-xs text-gray-400">Hauptplatten</span>
-        <div className={tablet ? "grid min-w-0 gap-1" : "flex gap-2 overflow-x-auto"}>
+            : "absolute z-20 inset-x-2 top-2 flex items-center gap-2 rounded-xl border border-gray-700 bg-gray-800/95 p-2 shadow-xl backdrop-blur xl:inset-x-4 xl:top-4 xl:gap-3 xl:p-3"}>
+        <span className={`whitespace-nowrap text-xs text-gray-400 ${tablet ? "" : "xl:text-sm"}`}>Hauptplatten</span>
+        <div className={tablet ? "grid min-w-0 gap-1" : "flex min-w-0 gap-2 overflow-x-auto"}>
             {nestingResult.map((sheetPlate, index) => {
                 const active = index === activeSheetIndex;
                 return <button key={index} type="button" aria-pressed={active} disabled={savingLayout}
@@ -835,10 +835,12 @@ export function NestingEditor({ source, header, revision, title }) {
                         setShowEticket(false);
                         setPlacementMessage("");
                     }}
-                    className={`flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs ${active
+                    className={`flex items-center whitespace-nowrap rounded-lg border px-2 text-xs ${tablet
+                        ? "min-w-0 gap-1.5 py-1.5"
+                        : "shrink-0 gap-2 py-2 xl:gap-3 xl:px-4"} ${active
                         ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:bg-gray-700 hover:text-white"}`}>
                     <span className="opacity-70">#{index + 1}</span>
-                    <span className="truncate font-medium" title={sheetPlate.storageMaterialFallback
+                    <span className={tablet ? "truncate font-medium" : "text-sm font-medium"} title={sheetPlate.storageMaterialFallback
                         ? `${sheetPlate.MID}: Standard-Plattenmaße` : sheetPlate.MID}>
                         {sheetPlate.MID}{sheetPlate.storageMaterialFallback ? "*" : ""}
                     </span>

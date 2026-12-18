@@ -51,7 +51,7 @@ describe("Kalender-Engine", () => {
     const allDay = { startAt: "2026-10-28T00:00:00", endAt: "2026-10-29T00:00:00" };
     const nextDay = { startAt: "2026-10-29T00:00:00", endAt: "2026-10-29T01:00:00" };
 
-    expect(dayEventShares([nextDay, overnight], day)).toEqual([{ event: overnight, percent: 25 }]);
+    expect(dayEventShares([nextDay, overnight], day)).toEqual([{ event: overnight, percent: 100 }]);
     expect(dayEventShares([allDay, overnight], day)).toEqual([
       { event: overnight, percent: 20 },
       { event: allDay, percent: 80 }

@@ -92,9 +92,7 @@ export function dayEventShares(events, day) {
   }).filter(({ duration }) => duration > 0).sort((left, right) => left.start - right.start);
 
   const bookedTime = durations.reduce((total, { duration }) => total + duration, 0);
-  // Overlapping appointments share the available height if their combined duration exceeds the day.
-  const scale = Math.max(endOfCell - startOfCell, bookedTime);
-  return durations.map(({ event, duration }) => ({ event, percent: duration / scale * 100 }));
+  return durations.map(({ event, duration }) => ({ event, percent: duration / bookedTime * 100 }));
 }
 
 export const visibleEvents = (events, filters) =>
