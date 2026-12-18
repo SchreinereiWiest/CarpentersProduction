@@ -6,13 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useSearchParams } from "react-router";
 
-import { uploadJSONFile } from "../../../shared/api/file-api.js";
-import { uploadGlobalFile } from "../../../shared/cache/global-cache.js";
 import { useAuth } from "../../../app/providers/AuthContext.js";
 import { useTheme } from "../../../app/theme/ThemeContext.js";
 import { THEMES } from "../../../app/theme/theme.js";
 import { EDITOR_ACTIONS, bindingsForAction, eventToKeybinding } from "../../../shared/workspace/keybindings.js";
-import { persistWorkspacePreferences } from "../../../shared/workspace/workspace-settings.js";
+import {
+    effectiveUserInterface, interfacePreferencesKey, readInterfacePreferences, saveLocalInterfacePreferences
+} from "../../../shared/workspace/workspace-settings.js";
 import { availableHomeModules, normalizeHomePreferences } from "@Engine/dashboard/home.mjs";
 import {
     DEFAULT_COMPANY_SETTINGS,
@@ -34,8 +34,13 @@ const interfaceTabs = [
     ["workspace", "Fensterlayout"]
 ];
 
+const changedFields = (current, baseline) => Object.fromEntries(
+    Object.entries(current).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(baseline[key]))
+);
+
 export default function UserInterfaceSettingsPanel({ section } = {}) {
     const { user } = useAuth();
+    const preferencesKey = interfacePreferencesKey(user);
     const { theme, setTheme } = useTheme();
     const [searchParams] = useSearchParams();
     const isAdmin = user?.role === "admin";
@@ -67,13 +72,18 @@ export default function UserInterfaceSettingsPanel({ section } = {}) {
     useEffect(() => {
         let active = true;
 
-        Promise.all([
+        Promise.allSettled([
             loadCompanySettings(),
             axios.get("/api/user/me/preferences")
         ])
-            .then(([settings, preferencesResponse]) => {
+            .then(([online, preferencesResponse]) => {
                 if (!active) return;
-                const home = normalizeHomePreferences(preferencesResponse.data?.preferences?.home, user?.role);
+                const local = readInterfacePreferences(user);
+                const settings = normalizeCompanySettings({
+                    ...(online.value ?? DEFAULT_COMPANY_SETTINGS),
+                    userInterface: effectiveUserInterface(online.value?.userInterface, local)
+                });
+                const home = normalizeHomePreferences(local.home ?? preferencesResponse.value?.data?.preferences?.home, user?.role);
                 editor.reset({ companySettings: settings, homePreferences: home });
                 markSaved([settings, home]);
             })
@@ -93,7 +103,7 @@ export default function UserInterfaceSettingsPanel({ section } = {}) {
         return () => {
             active = false;
         };
-    }, [user?.role]);
+    }, [preferencesKey, user]);
 
     const setShowTips = showTips => {
         setCompanySettings(previous => ({
@@ -158,59 +168,24 @@ export default function UserInterfaceSettingsPanel({ section } = {}) {
         });
     };
 
-    const save = async () => {
+    const save = () => {
         if (loading || savePending.current) return;
         savePending.current = true;
         setSaving(true);
         setMessage(null);
 
         try {
-            if (activeTab === "home") {
-                const normalizedHome = normalizeHomePreferences(homePreferences, user?.role);
-                await axios.put("/api/user/me/preferences", { home: normalizedHome });
-                editor.sync(current => current.homePreferences === homePreferences
-                    ? { ...current, homePreferences: normalizedHome } : current);
-                markSaved(([settings]) => [settings, normalizedHome]);
-            }
-            if (activeTab !== "home") {
-                const normalized = normalizeCompanySettings(companySettings);
-                if (isAdmin) {
-                    await uploadGlobalFile({
-                        file: "settings-company.json",
-                        data: normalized,
-                        uploadFunction: {
-                            upload: uploadJSONFile,
-                            path: "/api/settings/company"
-                        }
-                    });
-                } else {
-                    const personalUserInterface = Object.fromEntries(
-                        Object.entries(normalized.userInterface).filter(([key]) => key !== "home")
-                    );
-                    await axios.put("/api/user/me/preferences", { userInterface: personalUserInterface });
-                }
-                editor.sync(current => current.companySettings === companySettings
-                    ? { ...current, companySettings: normalized } : current);
-                markSaved(([, home]) => [normalized, home]);
-                persistWorkspacePreferences(normalized.userInterface);
-            }
-            if (activeTab === "home" && isAdmin) {
-                const normalized = normalizeCompanySettings(companySettings);
-                await uploadGlobalFile({
-                    file: "settings-company.json",
-                    data: normalized,
-                    uploadFunction: {
-                        upload: uploadJSONFile,
-                        path: "/api/settings/company"
-                    }
-                });
-                editor.sync(current => current.companySettings === companySettings
-                    ? { ...current, companySettings: normalized } : current);
-                markSaved(([, home]) => [normalized, home]);
-            }
+            const normalized = normalizeCompanySettings(companySettings);
+            const baseline = saved[0].userInterface;
+            const patch = changedFields(normalized.userInterface, baseline);
+            if (patch.keybindings) patch.keybindings = changedFields(patch.keybindings, baseline.keybindings);
+            const home = normalizeHomePreferences(homePreferences, user?.role);
+            saveLocalInterfacePreferences(user, patch, homePreferences !== saved[1] ? home : undefined);
+            editor.sync(current => ({ ...current, companySettings: normalized, homePreferences: home }));
+            markSaved([normalized, home]);
             setMessage({
                 type: "success",
-                text: activeTab === "home" ? "Startseiten-Einstellungen wurden gespeichert." : "Einstellungen der Benutzeroberfläche wurden gespeichert."
+                text: "Einstellungen wurden auf diesem Gerät gespeichert."
             });
         } catch (error) {
             console.error("Einstellungen der Benutzeroberfläche konnten nicht gespeichert werden:", error);
@@ -250,7 +225,7 @@ export default function UserInterfaceSettingsPanel({ section } = {}) {
                     <div>
                         <h1 className="text-xl font-semibold">Benutzeroberfläche</h1>
                         <p className="mt-1 text-sm text-gray-500">
-                            {isAdmin ? "Darstellung und Bedienhilfen zentral verwalten." : "Darstellung und Bedienhilfen persönlich für deinen Account verwalten."}
+                            Deine Einstellungen auf diesem Gerät haben Vorrang vor den Online-Vorgaben.
                         </p>
                     </div>
                     {section !== "general" && <button
@@ -552,7 +527,7 @@ export default function UserInterfaceSettingsPanel({ section } = {}) {
                             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-blue-400">Große Bildschirme</p>
                             <h2 className="mt-1 text-base font-semibold text-gray-100">Hauptbereich aufteilen</h2>
                             <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-400">
-                                Die Sidebar bleibt global und öffnet ihr Ziel im aktiven Feld. Die Project Bar gehört zum jeweiligen Feld und wechselt dessen Projektansicht ohne Neuladen des gesamten Feldes. Verfügbar ab 1280 px Breite.
+                                Ab 1280 px effektiver Breite können Desktop-Ansichten mehrere Arbeitsfelder öffnen. Tablets nutzen ein Arbeitsfeld mit eigener Skalierung.
                             </p>
                         </div>
                         <div className="mt-5 grid gap-4 sm:grid-cols-3" role="radiogroup" aria-label="Fensterlayout auswählen">
@@ -583,7 +558,7 @@ export default function UserInterfaceSettingsPanel({ section } = {}) {
                             <div>
                                 <h3 className="text-sm font-semibold text-gray-100">Allgemeine Skalierung</h3>
                                 <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-400">
-                                    In der Einzelansicht wird die gesamte Oberfläche skaliert. In Split View und 2 × 2 View gilt die Skalierung nur innerhalb der einzelnen Felder; die globale Sidebar behält ihre Größe.
+                                    Die Skalierung ändert die verfügbare Breite und Höhe. Bei 80 % werden aus 800 px beispielsweise 960 px. In Split View und 2 × 2 View wird innerhalb der Arbeitsfelder skaliert.
                                 </p>
                             </div>
                             <div className="mt-4 flex max-w-2xl flex-wrap items-center gap-4">

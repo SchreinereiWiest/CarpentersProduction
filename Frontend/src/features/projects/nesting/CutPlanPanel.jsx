@@ -18,7 +18,7 @@ export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
   if (!plan) return null;
 
   return (
-    <section className="mt-3 border-t border-gray-700 pt-3" aria-label="Schnittplan">
+    <section className="nesting-cut-plan mt-3 border-t border-gray-700 pt-3" aria-label="Schnittplan">
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-500">
@@ -61,7 +61,7 @@ export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
             className={`absolute inset-0 h-full w-full rounded-md border text-left transition ${isActive ? "border-blue-500/40 bg-blue-950/80 ring-1 ring-inset ring-blue-500/40" : "border-gray-700/80 bg-gray-950/70 hover:bg-gray-900"} disabled:cursor-default disabled:opacity-70`}
             title={cut.stripId == null ? "Kein Strip zugeordnet" : `Strip ${cut.stripId} auswählen`}
           />
-          <div className="pointer-events-none relative grid w-full grid-cols-[24px_1fr] gap-2 px-2 py-2 text-left">
+          <div className="nesting-cut-plan__row pointer-events-none relative grid w-full grid-cols-[24px_1fr] gap-2 px-2 py-2 text-left">
             <span className="flex size-6 items-center justify-center rounded-full bg-white text-[10px] font-bold text-gray-950">
               {cut.number}
             </span>

@@ -2,20 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import SideBar from "../components/sideBar.jsx";
+import { useAuth } from "../../app/providers/AuthContext.js";
 import { loadCompanySettings } from "../settings/company-settings.js";
 import GlobalKeybindings from "./GlobalKeybindings.jsx";
 import MobileShell from "./MobileShell.jsx";
 import { useDeviceLayout } from "./device-layout.js";
 import { canLeaveEditor } from "./editor-history.js";
 import {
-    getStoredWorkspacePreferences,
+    cacheOnlineUserInterface,
+    effectiveUserInterface,
+    interfacePreferencesKey,
     isWorkspacePane,
-    persistWorkspacePreferences,
-    WORKSPACE_PREFERENCES_EVENT,
-    WORKSPACE_PREFERENCES_STORAGE_KEY
+    normalizeWorkspacePreferences,
+    useInterfacePreferences
 } from "./workspace-settings.js";
-
-const LARGE_WORKSPACE_QUERY = "(min-width: 1280px)";
+import { useWorkspaceViewport, WorkspaceScaleContext, workspaceViewportFactor } from "./workspace-viewport.js";
 
 function paneCount(layout) {
     if (layout === "grid") return 4;
@@ -29,98 +30,64 @@ function paneSource(path) {
     return `${url.pathname}${url.search}${url.hash}`;
 }
 
-function useLargeWorkspace() {
-    const [matches, setMatches] = useState(() =>
-        typeof window !== "undefined" && window.matchMedia(LARGE_WORKSPACE_QUERY).matches
-    );
-
-    useEffect(() => {
-        const media = window.matchMedia(LARGE_WORKSPACE_QUERY);
-        const update = event => setMatches(event.matches);
-        media.addEventListener("change", update);
-        return () => media.removeEventListener("change", update);
-    }, []);
-
-    return matches;
-}
-
 export function ScaledWorkspace({ children, scalePercent }) {
-    if (scalePercent === 100) return children;
-
     const scaleStyle = getWorkspaceScaleStyle(scalePercent);
 
     return (
-        <div className="workspace-scale-viewport">
-            <div className="workspace-scale-content" style={scaleStyle}>
-                {children}
+        <WorkspaceScaleContext.Provider value={workspaceViewportFactor(scalePercent)}>
+            <div className="workspace-scale-viewport">
+                <div className="workspace-scale-content" style={scaleStyle}>
+                    {children}
+                </div>
             </div>
-        </div>
+        </WorkspaceScaleContext.Provider>
     );
 }
 
-export function getWorkspaceScaleStyle(scalePercent) {
-    const scale = scalePercent / 100;
-    const inverseScale = 1 / scale;
-
+function getWorkspaceScaleStyle(scalePercent) {
+    const factor = workspaceViewportFactor(scalePercent);
     return {
-        "--workspace-scale": scale,
-        "--workspace-scaled-viewport-height": `${100 * inverseScale}dvh`,
-        width: `${100 * inverseScale}%`,
-        height: `${100 * inverseScale}%`,
-        transform: `scale(${scale})`
+        "--workspace-scaled-viewport-height": `${100 * factor}dvh`,
+        width: `${100 * factor}%`,
+        height: `${100 * factor}%`,
+        transform: factor === 1 ? undefined : `scale(${1 / factor})`
     };
 }
 
 export default function WorkspaceRoot({ children }) {
     const location = useLocation();
     const navigate = useNavigate();
+    const user = useAuth()?.user;
+    const preferencesKey = interfacePreferencesKey(user);
+    const storedPreferences = useInterfacePreferences(user);
+    const preferences = normalizeWorkspacePreferences(effectiveUserInterface(null, storedPreferences));
     const paneMode = isWorkspacePane();
     const guidedTour = new URLSearchParams(location.search).has("guidedTour");
     const storedTour = typeof window !== "undefined" && Boolean(window.sessionStorage.getItem("carpenters-guided-help"));
     const standaloneRoute = location.pathname === "/login" || location.pathname === "/init" || guidedTour || storedTour;
-    const largeWorkspace = useLargeWorkspace();
+    const viewport = useWorkspaceViewport();
+    const largeWorkspace = viewport.width * workspaceViewportFactor(preferences.workspaceScalePercent) >= 1280;
     const device = useDeviceLayout();
     const currentRoute = `${location.pathname}${location.search}${location.hash}`;
-    const settingsLoaded = useRef(false);
-    const [preferences, setPreferences] = useState(getStoredWorkspacePreferences);
-    const [activePane, setActivePane] = useState(0);
-    const [panes, setPanes] = useState(() => Array.from({
-        length: paneCount(getStoredWorkspacePreferences().workspaceLayout)
-    }, (_, index) => index === 0 ? currentRoute : null));
-    const [paneRoutes, setPaneRoutes] = useState(() => Array.from({
-        length: paneCount(getStoredWorkspacePreferences().workspaceLayout)
-    }, (_, index) => index === 0 ? currentRoute : null));
+    const multiPane = largeWorkspace && device === "desktop" && !standaloneRoute && preferences.workspaceLayout !== "single";
+    const count = paneCount(preferences.workspaceLayout);
+    const [selectedPane, setActivePane] = useState(0);
+    const activePane = Math.min(selectedPane, count - 1);
+    const [panes, setPanes] = useState(() => [currentRoute, null, null, null]);
+    const [paneRoutes, setPaneRoutes] = useState(() => [currentRoute, null, null, null]);
+    const [panesVisible, setPanesVisible] = useState(multiPane);
     const frameRefs = useRef([]);
     const readyFrames = useRef([]);
     const activeFrameRef = useRef(null);
 
-    useEffect(() => {
-        const applyPreferences = next => {
-            const count = paneCount(next.workspaceLayout);
-            setPreferences(next);
-            setPanes(previous => Array.from({ length: count }, (_, index) =>
-                previous[index] ?? (index === 0 ? currentRoute : null)
-            ));
-            setPaneRoutes(previous => Array.from({ length: count }, (_, index) =>
-                previous[index] ?? (index === 0 ? currentRoute : null)
-            ));
-            setActivePane(previous => Math.min(previous, count - 1));
-        };
-        const update = event => applyPreferences(
-            event.detail || getStoredWorkspacePreferences()
-        );
-        const updateFromStorage = event => {
-            if (event.key === WORKSPACE_PREFERENCES_STORAGE_KEY) {
-                applyPreferences(getStoredWorkspacePreferences());
-            }
-        };
-        window.addEventListener(WORKSPACE_PREFERENCES_EVENT, update);
-        window.addEventListener("storage", updateFromStorage);
-        return () => {
-            window.removeEventListener(WORKSPACE_PREFERENCES_EVENT, update);
-            window.removeEventListener("storage", updateFromStorage);
-        };
-    }, [currentRoute]);
+    if (panesVisible !== multiPane) {
+        setPanesVisible(multiPane);
+        if (multiPane) {
+            setActivePane(0);
+            setPanes(previous => [currentRoute, ...previous.slice(1)]);
+            setPaneRoutes(previous => [currentRoute, ...previous.slice(1)]);
+        }
+    }
 
     useEffect(() => {
         if (paneMode) {
@@ -170,19 +137,18 @@ export default function WorkspaceRoot({ children }) {
     }, [currentRoute, navigate, paneMode]);
 
     useEffect(() => {
-        if (paneMode || standaloneRoute || settingsLoaded.current) return undefined;
-        settingsLoaded.current = true;
+        if (paneMode || standaloneRoute || !preferencesKey) return undefined;
         let active = true;
         loadCompanySettings()
             .then(settings => {
                 if (!active) return;
-                persistWorkspacePreferences(settings.userInterface);
+                cacheOnlineUserInterface(user, settings.userInterface);
             })
             .catch(() => undefined);
         return () => {
             active = false;
         };
-    }, [standaloneRoute, paneMode]);
+    }, [standaloneRoute, paneMode, preferencesKey, user]);
 
     useEffect(() => {
         activeFrameRef.current = frameRefs.current[activePane] ?? null;
@@ -231,9 +197,8 @@ export default function WorkspaceRoot({ children }) {
         );
     }
 
-    if (preferences.workspaceLayout === "single"
-        || !largeWorkspace || device !== "desktop" || standaloneRoute) {
-        const scaleContent = largeWorkspace && !standaloneRoute && device === "desktop";
+    if (!multiPane) {
+        const scaleContent = !standaloneRoute && device !== "phone";
         const phoneShell = device === "phone" && !["/login", "/init"].includes(location.pathname);
         return (
             <GlobalKeybindings keybindings={preferences.keybindings}>
@@ -260,7 +225,7 @@ export default function WorkspaceRoot({ children }) {
                 />
                 <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
                     <div className={`workspace-grid ${gridClass}`}>
-                        {panes.map((path, index) => {
+                        {panes.slice(0, count).map((path, index) => {
                             const active = index === activePane;
                             return (
                                 <section

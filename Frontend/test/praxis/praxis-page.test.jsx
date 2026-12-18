@@ -96,6 +96,10 @@ const open = path => render(<MemoryRouter initialEntries={[path]}>
 </MemoryRouter>);
 
 async function click(name, role = "button") {
+    if (name === "Nesting berechnen") {
+        const toggle = screen.queryByRole("button", { name: "Nesting-Aktionen", expanded: false });
+        if (toggle) fireEvent.click(toggle);
+    }
     const item = await screen.findByRole(role, { name, exact: true });
     if (role === "button") await waitFor(() => expect(item).toBeEnabled());
     fireEvent.click(item);

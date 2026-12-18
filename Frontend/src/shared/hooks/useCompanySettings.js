@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "../../app/providers/AuthContext.js";
+import { effectiveUserInterface, useInterfacePreferences } from "../workspace/workspace-settings.js";
 
 import {
     DEFAULT_COMPANY_SETTINGS,
@@ -6,8 +8,9 @@ import {
 } from "../settings/company-settings.js";
 
 export default function useCompanySettings() {
-    const [settings, setSettings] = useState(DEFAULT_COMPANY_SETTINGS);
+    const [settings, setSettings] = useState(null);
     const [loading, setLoading] = useState(true);
+    const preferences = useInterfacePreferences(useAuth()?.user);
 
     useEffect(() => {
         let mounted = true;
@@ -28,5 +31,9 @@ export default function useCompanySettings() {
         };
     }, []);
 
-    return { settings, loading };
+    const effective = useMemo(() => ({
+        ...(settings ?? DEFAULT_COMPANY_SETTINGS),
+        userInterface: effectiveUserInterface(settings?.userInterface, preferences)
+    }), [settings, preferences]);
+    return { settings: effective, loading };
 }

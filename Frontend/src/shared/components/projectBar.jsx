@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
 import ProtectedElement from "../../app/routing/ProtectedElement.jsx";
 import { useDeviceLayout } from "../workspace/device-layout.js";
+import { useWorkspaceViewport } from "../workspace/workspace-viewport.js";
 
 const groups = [
   { label: "Projekt", links: [
@@ -66,7 +67,10 @@ const groups = [
 export default function ProjectBar({ selected = 0, projectId: providedProjectId, onNavigate }) {
   const { projectId: routeProjectId } = useParams();
   const projectId = providedProjectId ?? routeProjectId;
-  const phone = useDeviceLayout() === "phone";
+  const device = useDeviceLayout();
+  const { width, height } = useWorkspaceViewport();
+  const phone = device === "phone";
+  const shortTablet = device === "tablet" && height < 700;
   const stripRef = useRef(null);
   const activeRef = useRef(null);
 
@@ -76,9 +80,10 @@ export default function ProjectBar({ selected = 0, projectId: providedProjectId,
     if (!strip || !link) return;
     const bounds = strip.getBoundingClientRect();
     const active = link.getBoundingClientRect();
-    if (active.left < bounds.left) strip.scrollLeft += active.left - bounds.left - 4;
-    else if (active.right > bounds.right) strip.scrollLeft += active.right - bounds.right + 4;
-  }, [selected, projectId, phone]);
+    const logicalPerVisualPixel = bounds.width > 0 ? strip.offsetWidth / bounds.width : 1;
+    if (active.left < bounds.left) strip.scrollLeft += (active.left - bounds.left) * logicalPerVisualPixel - 4;
+    else if (active.right > bounds.right) strip.scrollLeft += (active.right - bounds.right) * logicalPerVisualPixel + 4;
+  }, [selected, projectId, phone, shortTablet, width]);
 
   function handleNavigation(event) {
     if (!onNavigate || event.defaultPrevented || event.button !== 0 ||
@@ -97,7 +102,7 @@ export default function ProjectBar({ selected = 0, projectId: providedProjectId,
   return (
     <nav ref={stripRef} aria-label="Projektnavigation" data-keybinding-target="project-bar" data-tour="project-bar"
       className="project-bar w-full shrink-0 overflow-x-auto overflow-y-hidden bg-gray-800">
-      <div className="flex w-max min-w-full py-1">
+      <div className={`flex w-max min-w-full ${shortTablet ? "py-0.5" : "py-1"}`}>
         {groups.map(({ label, links }) => (
           <div key={label} role="group" aria-label={label} className="border-r border-gray-700 px-2 last:border-r-0">
             <div className={`px-1 text-[11px] font-semibold leading-4 ${links.some(link => link.index === selected) ? "ui-accent-text" : "text-gray-400"}`}>
@@ -109,8 +114,8 @@ export default function ProjectBar({ selected = 0, projectId: providedProjectId,
                 const link = <Link key={index} ref={active ? activeRef : undefined} onClick={handleNavigation}
                   to={`/Projects/${path ? `${path}/` : ""}${projectId}`}
                   aria-current={active ? "page" : undefined} aria-label={label} title={label} data-tour={tour}
-                  className="ui-nav-link inline-flex size-13 shrink-0 items-center justify-center rounded-md">
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="size-6" aria-hidden="true">{icon}</svg>
+                  className={`ui-nav-link inline-flex ${shortTablet ? "size-10" : "size-13"} shrink-0 items-center justify-center rounded-md`}>
+                  <svg viewBox="0 0 24 24" fill="currentColor" className={shortTablet ? "size-5" : "size-6"} aria-hidden="true">{icon}</svg>
                 </Link>;
                 return feature
                   ? <ProtectedElement key={index} requiredRole="user" requiredFeature={feature}>{link}</ProtectedElement>

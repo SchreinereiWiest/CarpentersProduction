@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { useAuth } from "../../../app/providers/AuthContext.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import { loadCompanySettings } from "../../../shared/settings/company-settings.js";
+import { effectiveUserInterface, useInterfacePreferences } from "../../../shared/workspace/workspace-settings.js";
 import { HOME_MODULES, normalizeHomePreferences } from "@Engine/dashboard/home.mjs";
 import { useDeviceLayout } from "../../../shared/workspace/device-layout.js";
 import MobileToday from "./MobileToday.jsx";
@@ -115,6 +116,7 @@ function DocumentInboxModule({ documents, tags }) {
 
 export default function DashboardPage() {
     const { user } = useAuth();
+    const localPreferences = useInterfacePreferences(user);
     const phone = useDeviceLayout() === "phone";
     const [dashboard, setDashboard] = useState(null);
     const [companySettings, setCompanySettings] = useState(null);
@@ -139,7 +141,8 @@ export default function DashboardPage() {
         return () => { active = false; };
     }, [phone]);
 
-    const preferences = useMemo(() => normalizeHomePreferences(dashboard?.preferences?.home, user?.role), [dashboard?.preferences?.home, user?.role]);
+    const home = localPreferences.home ?? dashboard?.preferences?.home;
+    const preferences = useMemo(() => normalizeHomePreferences(home, user?.role), [home, user?.role]);
     const moduleLabels = new Map(HOME_MODULES.map(module => [module.id, module.label]));
     const updateAssignment = async (id, action) => {
         setAssignmentBusyId(id);
@@ -168,7 +171,7 @@ export default function DashboardPage() {
         managerDocuments: <ManagerDocumentsModule documents={dashboard.assignedDocuments || []} />,
         approvedPurchases: <PurchasesModule purchases={dashboard.releasedPurchases || []} />,
         openDeliveries: <DeliveriesModule deliveries={dashboard.openDeliveries || []} />,
-        documentInbox: <DocumentInboxModule documents={dashboard.inboxDocuments || []} tags={companySettings?.userInterface?.home?.documentTags || []} />
+        documentInbox: <DocumentInboxModule documents={dashboard.inboxDocuments || []} tags={effectiveUserInterface(companySettings?.userInterface, localPreferences).home.documentTags || []} />
     })[id];
 
     if (phone) return <div className="flex h-dvh w-full overflow-hidden">

@@ -1,3 +1,4 @@
+import { useMemo, useSyncExternalStore } from "react";
 import {
     DEFAULT_COMPANY_SETTINGS,
     normalizeKeybindings,
@@ -5,8 +6,9 @@ import {
     normalizeWorkspaceScalePercent
 } from "../settings/company-settings.js";
 
-export const WORKSPACE_PREFERENCES_STORAGE_KEY = "carpenters-workspace-preferences";
-export const WORKSPACE_PREFERENCES_EVENT = "carpenters-workspace-preferences-changed";
+const STORAGE_PREFIX = "carpenters-interface-preferences";
+const PREFERENCES_EVENT = "carpenters-interface-preferences-changed";
+const EMPTY = "{}";
 
 export function normalizeWorkspacePreferences(value) {
     return {
@@ -16,34 +18,78 @@ export function normalizeWorkspacePreferences(value) {
     };
 }
 
-export function getStoredWorkspacePreferences() {
-    if (typeof window === "undefined") {
-        return normalizeWorkspacePreferences(DEFAULT_COMPANY_SETTINGS.userInterface);
-    }
+export function interfacePreferencesKey(user) {
+    return user?.id ? `${STORAGE_PREFIX}:${user.tenant?.id ?? user.tenantId ?? ""}:${user.id}` : null;
+}
 
+function readStorage(key) {
     try {
-        return normalizeWorkspacePreferences(JSON.parse(
-            window.localStorage.getItem(WORKSPACE_PREFERENCES_STORAGE_KEY) || "{}"
-        ));
+        return key ? window.localStorage.getItem(key) ?? EMPTY : EMPTY;
     } catch {
-        return normalizeWorkspacePreferences(DEFAULT_COMPANY_SETTINGS.userInterface);
+        return EMPTY;
     }
 }
 
-export function persistWorkspacePreferences(value) {
-    const normalized = normalizeWorkspacePreferences(value);
-
-    if (typeof window !== "undefined") {
-        window.localStorage.setItem(
-            WORKSPACE_PREFERENCES_STORAGE_KEY,
-            JSON.stringify(normalized)
-        );
-        window.dispatchEvent(new CustomEvent(WORKSPACE_PREFERENCES_EVENT, {
-            detail: normalized
-        }));
+function parseStorage(raw) {
+    try {
+        return JSON.parse(raw) ?? {};
+    } catch {
+        return {};
     }
+}
 
-    return normalized;
+export function mergeUserInterface(fallback, overrides) {
+    return {
+        ...fallback,
+        ...overrides,
+        keybindings: { ...fallback?.keybindings, ...overrides?.keybindings },
+        home: { ...fallback?.home, ...overrides?.home }
+    };
+}
+
+export function effectiveUserInterface(online, preferences) {
+    return mergeUserInterface(online ?? preferences.online ?? DEFAULT_COMPANY_SETTINGS.userInterface, preferences.local);
+}
+
+export function readInterfacePreferences(user) {
+    return parseStorage(readStorage(interfacePreferencesKey(user)));
+}
+
+function writeInterfacePreferences(user, update) {
+    const key = interfacePreferencesKey(user);
+    if (!key) throw new Error("Für lokale Einstellungen fehlt der Benutzer.");
+    const current = readStorage(key);
+    const next = JSON.stringify(update(parseStorage(current)));
+    if (current === next) return;
+    window.localStorage.setItem(key, next);
+    window.dispatchEvent(new Event(PREFERENCES_EVENT));
+}
+
+export function cacheOnlineUserInterface(user, online) {
+    writeInterfacePreferences(user, current => ({ ...current, online }));
+}
+
+export function saveLocalInterfacePreferences(user, patch, home) {
+    writeInterfacePreferences(user, current => ({
+        ...current,
+        local: mergeUserInterface(current.local, patch),
+        home: home ?? current.home
+    }));
+}
+
+function subscribe(callback) {
+    window.addEventListener(PREFERENCES_EVENT, callback);
+    window.addEventListener("storage", callback);
+    return () => {
+        window.removeEventListener(PREFERENCES_EVENT, callback);
+        window.removeEventListener("storage", callback);
+    };
+}
+
+export function useInterfacePreferences(user) {
+    const key = interfacePreferencesKey(user);
+    const raw = useSyncExternalStore(subscribe, () => readStorage(key), () => EMPTY);
+    return useMemo(() => parseStorage(raw), [raw]);
 }
 
 export function isWorkspacePane() {

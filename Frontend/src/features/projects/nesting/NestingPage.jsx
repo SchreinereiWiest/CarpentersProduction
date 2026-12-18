@@ -5,7 +5,7 @@ import { visiblePartList } from "@Engine/shared/part-list.js";
 import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
-import { useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import SideBar from '../../../shared/components/sideBar.jsx';
 import axios from 'axios';
 import { useParams } from 'react-router';
@@ -42,6 +42,8 @@ import { DEFAULT_ETICKET_SETTINGS, normalizeEticketSettings } from "@Engine/etic
 import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
 import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
 import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
+import { useWorkspaceViewport } from "../../../shared/workspace/workspace-viewport.js";
+import SidebarIcon from "../../../shared/components/SidebarIcon.jsx";
 
 const RECALCULATE_LONG_PRESS_MS = 650;
 const ACTIVE_SHEET_PANEL_TOP = "top-20 xl:top-24";
@@ -83,6 +85,12 @@ function alignMaterialSettings(parts, oldNesting, settings) {
 export function NestingEditor({ source, header, revision, title }) {
     const tabletPanels = useTabletEditorPanels();
     const tablet = tabletPanels.compact;
+    const { width, height } = useWorkspaceViewport();
+    const narrowPanel = width < 1000 || height < 700;
+    const panelDensity = tablet && (height < 1000 || narrowPanel) ? (narrowPanel ? "short" : "compact") : undefined;
+    const compactActions = width < 1300;
+    const [actionsOpen, setActionsOpen] = useState(false);
+    const actionsId = useId();
     const praxis = source.kind === "praxis";
     const [metadata, setMetadata] = useState(() => praxis ? null : { projectId: source.id });
     const [cncSettings, setCncSettings] = useState(() => ({
@@ -713,11 +721,18 @@ export function NestingEditor({ source, header, revision, title }) {
         canRedo: !savingLayout && editor.canRedo
     });
 
+    const showActions = !compactActions || actionsOpen;
     const controls = <div data-tour="project-nesting-actions" className={tablet
-        ? "flex shrink-0 items-center gap-1.5 [&>button]:min-h-11"
+        ? "flex min-w-0 items-center gap-1.5"
         : praxis
         ? "flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-700 p-2"
-        : `absolute right-4 top-20 z-20 flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-800/90 px-2 py-2 shadow-lg backdrop-blur xl:top-24 xl:gap-3 xl:px-4 xl:py-3`}>
+        : "absolute right-4 top-20 z-20 flex max-w-[calc(100%-2rem)] items-start gap-2 rounded-lg border border-gray-700 bg-gray-800/90 p-2 shadow-lg backdrop-blur xl:top-24"}>
+        {compactActions && <button type="button" className="ui-button min-h-11 shrink-0 px-2 aria-expanded:border-blue-500"
+            title="Nesting-Aktionen" aria-label="Nesting-Aktionen" aria-controls={actionsId} aria-expanded={showActions}
+            onClick={() => setActionsOpen(open => !open)}><SidebarIcon name="wrench" /></button>}
+        <div id={actionsId} className={showActions
+            ? `flex items-center gap-1.5 ${tablet ? "min-w-0 overflow-x-auto [scrollbar-width:thin] [&>button]:min-h-11 [&>button]:shrink-0" : "flex-wrap"}`
+            : "hidden"}>
         {tablet && activeSheet && <button type="button" className="ui-button"
             disabled={loadingGeneratedData || savingLayout} onClick={() => recalculate()}>Material neu berechnen</button>}
         {(tablet || praxis) && <button type="button" className="ui-button ui-button--primary"
@@ -759,8 +774,6 @@ export function NestingEditor({ source, header, revision, title }) {
             Einstellungen
         </button>
 
-        <button type="button" title="Strg+Z" disabled={savingLayout || !editor.canUndo} onClick={() => restoreLayout("undo")} className="rounded border border-gray-700 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
-        <button type="button" title="Strg+Y" disabled={savingLayout || !editor.canRedo} onClick={() => restoreLayout("redo")} className="rounded border border-gray-700 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
         <button
             type="button"
             title="Strg+S"
@@ -803,7 +816,36 @@ export function NestingEditor({ source, header, revision, title }) {
                 {praxis ? "Material neu berechnen" : "Neu berechnen"}
             </span>
         </button>}
+        </div>
+    </div>;
 
+    const sheets = nestingResult?.length > 0 && <div role="group" aria-label="Hauptplatten" data-tour="project-nesting-sheets"
+        className={tablet
+            ? "editor-floating-list left-2 max-w-36"
+            : "absolute z-20 inset-x-2 top-2 flex items-center gap-2 rounded-xl border border-gray-700 bg-gray-800/95 p-2 shadow-xl xl:inset-x-4 xl:top-4"}>
+        <span className="whitespace-nowrap text-xs text-gray-400">Hauptplatten</span>
+        <div className={tablet ? "grid min-w-0 gap-1" : "flex gap-2 overflow-x-auto"}>
+            {nestingResult.map((sheetPlate, index) => {
+                const active = index === activeSheetIndex;
+                return <button key={index} type="button" aria-pressed={active} disabled={savingLayout}
+                    onClick={() => {
+                        setActiveSheetIndex(index);
+                        setActiveStrip(null);
+                        setActivePartSelection(null);
+                        setShowEticket(false);
+                        setPlacementMessage("");
+                    }}
+                    className={`flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs ${active
+                        ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:bg-gray-700 hover:text-white"}`}>
+                    <span className="opacity-70">#{index + 1}</span>
+                    <span className="truncate font-medium" title={sheetPlate.storageMaterialFallback
+                        ? `${sheetPlate.MID}: Standard-Plattenmaße` : sheetPlate.MID}>
+                        {sheetPlate.MID}{sheetPlate.storageMaterialFallback ? "*" : ""}
+                    </span>
+                    <span className="opacity-70">{sheetPlate.T} mm</span>
+                </button>;
+            })}
+        </div>
     </div>;
 
     return (
@@ -831,43 +873,13 @@ export function NestingEditor({ source, header, revision, title }) {
             {placementMessage || (dirty ? "Ungespeicherte Änderungen" : saveMessage)}
         </p>}
             <div className={`relative min-h-0 flex-1 overflow-hidden ${tablet ? "flex flex-col" : ""}`}>
-                <div data-tour="project-nesting-sheets" className={tablet ? "shrink-0 p-2" : "absolute xl:top-4 top-2 xl:left-4 left-2 xl:right-4 right-2 z-20"}>
-                    <div className="bg-gray-800/95 backdrop-blur border border-gray-700 rounded-xl shadow-xl xl:p-3 p-2">
-                        <div className="flex items-center xl:gap-3 gap-2">
-                            <div className="xl:text-sm text-xs text-gray-400 whitespace-nowrap"> Hauptplatten </div>
-                            <div className="flex gap-2 overflow-x-auto"> {nestingResult?.map( (sheetPlate, index) => {
-                                const
-                                isActive = index === activeSheetIndex; return ( <button key={index} onClick={()=> {
-                                    setActiveSheetIndex(index);
-                                    setActiveStrip(null);
-                                    setActivePartSelection(null);
-                                    setShowEticket(false);
-                                    setPlacementMessage("");
-                                }} className={` flex items-center xl:gap-3 gap-2 xl:px-4 px-2 py-2
-                                    rounded-lg border transition-all duration-200 whitespace-nowrap ${ isActive ?
-                                    "bg-blue-600 border-blue-500 text-white xl:shadow-lg shadow-md shadow-blue-900/30" : "bg-gray-900 border-gray-700 text-gray-400 hover:bg-gray-700 hover:text-white" } `} > <span
-                                        className="text-xs text-gray-400"> #{index + 1}
-                                    </span>
-                                    <span
-                                        className="font-medium xl:text-md text-sm"
-                                        title={sheetPlate.storageMaterialFallback
-                                            ? "Storage-Material nicht gefunden; Standard-Plattenmaße werden verwendet"
-                                            : "Plattenmaße aus dem Storage"}
-                                    >
-                                        {sheetPlate.MID}{sheetPlate.storageMaterialFallback ? "*" : ""}
-                                    </span> #
-                                    <span className="text-xs opacity-70"> {sheetPlate.T} mm </span>
-                                </button> ); } )}
-                            </div>
-                        </div>
-                    </div>
-
-                </div>
-
-                <div data-tablet-layout={tablet || undefined} className={tablet ? "tablet-editor-stage relative min-h-0 flex-1" : "contents"}>
+                {!tablet && sheets}
+                <div data-tablet-layout={tablet || undefined} data-nesting-density={panelDensity}
+                    className={tablet ? "tablet-editor-stage relative min-h-0 flex-1" : "contents"}>
+                {tablet && tabletPanels.active !== "left" && sheets}
                 <TabletEditorPanel panels={tabletPanels} name="left">
                 {activeSheet && ( <div className={tablet ? "p-2" : `absolute left-2 z-20 xl:left-4 ${ACTIVE_SHEET_PANEL_TOP}`}>
-                    <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
+                    <div className="nesting-panel-content bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
                         <div className="text-xs text-gray-400 mb-1"> Aktive Hauptplatte </div>
                         <div className="font-semibold text-white xl:text-md text-sm"> Platte #{activeSheetIndex + 1} </div>
                         <div className="xl:text-sm text-xs text-gray-400 mt-1">{activeSheet.MID}</div>
@@ -897,7 +909,7 @@ export function NestingEditor({ source, header, revision, title }) {
 
                 <TabletEditorPanel panels={tabletPanels} name="right">
                 {activeStrip && ( <div data-tour="project-nesting-selection" className={tablet ? "p-2" : "absolute bottom-4 right-4 z-20 max-w-sm"}>
-                    <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
+                    <div className="nesting-panel-content bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="xl:text-sm text-xs">{isDirect2DNesting ? "Aktives Bauteil" : "Aktiver Strip"}</span> <span className="ml-8 font-semibold text-white xl:text-l text-sm">{activeStrip.id}</span></div>
                         <div className="font-semibold text-white xl:text-lg text-sm"> {activeStrip.placedWidth} x {activeStrip.placedHeight} </div>
                         {activeStrip?.plates?.map(plate => (
@@ -959,9 +971,10 @@ export function NestingEditor({ source, header, revision, title }) {
 
                 <TabletEditorPanel panels={tabletPanels} name="bottom">
                 {( <div className={tablet ? "p-2" : `absolute right-4 z-20 ${praxis ? `${ACTIVE_SHEET_PANEL_TOP} hidden 2xl:block` : "top-38 xl:top-44"}`}>
-                    <div className="bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 xl:py-3 py-2 shadow-lg">
+                    <div className="nesting-panel-content bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 xl:py-3 py-2 shadow-lg">
                         <div className="text-gray-400 mb-1"><span className="text-sm"> Legende: </span> </div>
                         
+                        <div className={panelDensity ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-x-3" : undefined}>
                         {content?.map(list => (
                             
                         <div className="flex gap-4 xl:mt-2 mt-1 xl:text-lm text-sm text-white" key={list.PID}> 
@@ -977,6 +990,7 @@ export function NestingEditor({ source, header, revision, title }) {
                             </div>
                         </div>
                         ))}
+                        </div>
                     </div>
 
                 </div> )}

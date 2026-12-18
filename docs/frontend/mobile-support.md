@@ -4,7 +4,7 @@ Umsetzung zu [#199](https://github.com/SchreinereiWiest/CarpentersProduction/iss
 
 ## Smartphone
 
-Die MobileShell teilt die verfügbare Fläche in Kopfzeile, Seiteninhalt und eine Navigation mit höchstens fünf beschrifteten Zielen. Die Navigation berücksichtigt die Bildschirmränder. Die Höhe folgt beim Öffnen der Tastatur dem sichtbaren Browserbereich. Gespeicherte Split-/Grid- und Skalierungseinstellungen werden auf schmalen Ansichten und auf Tablets mit Touch als primärer Eingabe für die Dauer der Ansicht ausgesetzt. Die Desktop-Vorgaben stehen beim Rückwechsel wieder zur Verfügung.
+Die MobileShell teilt die verfügbare Fläche in Kopfzeile, Seiteninhalt und eine Navigation mit höchstens fünf beschrifteten Zielen. Die Navigation berücksichtigt die Bildschirmränder. Die Höhe folgt beim Öffnen der Tastatur dem sichtbaren Browserbereich. Smartphones verwenden die native Größe. Tablets mit Touch als primärer Eingabe verwenden eine skalierbare Einzelansicht.
 
 | Ziel | Funktion |
 |---|---|
@@ -20,7 +20,7 @@ Im Ausgangsstand zeigte die 390-px-Emulation Inhalt und eine horizontal scrollen
 
 ## Tablet-Prüfung
 
-Der Vergleich verwendet denselben Demo-Datensatz und Chromium-Touch-Emulation mit DPR 2. Die Tabelle enthält Breite × Höhe in CSS-Pixeln für die zentrale Zeichenfläche oder den gekennzeichneten Lesebereich. Die Bereiche wurden mit geschlossenen Zusatzpanels gemessen. Bei Nesting und Zuschnitt gehörten zur früheren Messfläche seitlich darüberliegende Werkzeug- und Infokästen.
+Der Vergleich dokumentiert den ersten Tablet-Ausbau mit demselben Demo-Datensatz und Chromium-Touch-Emulation bei DPR 2. Die Tabelle enthält Breite × Höhe in CSS-Pixeln für die zentrale Zeichenfläche oder den gekennzeichneten Lesebereich. Die Bereiche wurden mit geschlossenen Zusatzpanels gemessen. Bei Nesting und Zuschnitt gehörten zur früheren Messfläche seitlich darüberliegende Werkzeug- und Infokästen.
 
 Vorher → nachher pro Ansicht.
 
@@ -41,12 +41,14 @@ Vorher → nachher pro Ansicht.
 
 ### Bediengrenzen und Gründe
 
+Unter 1000 px effektiver Tablet-Höhe rücken die Sidebar-Schaltflächen zusammen. Hauptnavigation und untere Links scrollen unabhängig. Unter 700 px rücken Cabinet-Menüschalter in die Speicherzeile. Die Seitenliste und die Linienwerkzeuge liegen auf der Arbeitsfläche und weichen dem jeweiligen geöffneten Panel. Die Hauptplatten im Nesting liegen links auf der Tablet-Arbeitsfläche, solange der Schnittplan zu ist. Unter 1300 px Breite öffnet der Schraubenschlüssel die Nesting-Aktionen.
+
 | Ansicht | Einsatz im Querformat | Prüfziel für die Arbeitsfläche |
 |---|---|---|
 | Cabinet, Fronten und Sections | Eigenschaften numerisch bearbeiten, Ansichten wechseln, Korpusse auswählen, Änderungen rückgängig machen und die Vorschau zoomen oder verschieben. Korpusliste, Eigenschaften und Bibliothek öffnen einzeln. Präzise Layoutarbeiten bleiben ein Desktop-Workflow. | Mindestens 650 × 410 px für bemaßte Ansicht und eine nutzbare Höhe bei sichtbaren Toolbars. |
 | Aufmaß | Vorlage auswählen, Zeichnung vergrößern und verschieben, Werkzeuge, Eigenschaften und Ansichten einblenden. Zweifingerzoom verwendet die vorhandenen Pointer-Events. | Mindestens 650 × 400 px für Plansicht und Griffpunkte. |
 | Stückliste | PID, Maße, Material und Kanten lesen, Notizen und vorhandene Positionsaktionen öffnen. | Mindestens 600 px Listenbreite, damit die Tabellenfelder Platz behalten. |
-| Nesting | Plattenplan und Schnittplan lesen, schwenken und per Zweifingerzoom vergrößern. Neben „Auswahl“ stehen Berechnung für ein oder alle Materialien, Einstellungen, Rückgängig, Wiederholen und Speichern. Strips lassen sich in den markierten Pool ziehen und auf freier Plattenfläche wieder ablegen. Die Auswahl bietet für gepoolte Strips „Auf neue Platte legen“. | Mindestens 650 × 400 px freie Planansicht, damit der aktive Strip samt Kennung angezeigt werden kann. |
+| Nesting | Plattenplan und Schnittplan lesen, schwenken und per Zweifingerzoom vergrößern. Die Aktionen bieten Berechnung, Einstellungen und Speichern. Rückgängig und Wiederholen sind per Tastenkürzel erreichbar. Strips lassen sich in den markierten Pool ziehen und auf freier Plattenfläche wieder ablegen. Die Auswahl bietet für gepoolte Strips „Auf neue Platte legen“. | Mindestens 650 × 400 px freie Planansicht, damit der aktive Strip samt Kennung angezeigt werden kann. |
 | Zuschnitt | Plan lesen, Bauteil auswählen, Maße/Kanten und Stapel in zwei einzeln öffnenden Panels ansehen. Die Fertigmeldung bleibt eine explizite Aktion im Stapelpanel. | Mindestens 650 × 400 px für den Plan mit separater Stapelauswahl. |
 | CNC | Bauteil und Bearbeitungen in der Vorschau ansehen, einpassen, zoomen und verschieben. Programmkopf und präzise Operationseingabe bleiben am Desktop. Direkte Links zum Bauteileditor führen von der Hinweisseite zurück in die Vorschau. | Mindestens 650 × 400 px Zeichnungsfläche für Geometrie und Maßangaben. |
 | Exposé | Seiten und Kapitel ansehen, einpassen, zoomen und den vorhandenen PDF-Druckdialog öffnen. Im Aufmaß blendet „Vorschau“ neben „Ansichten“ die Aufmaß-Statusleiste und die Exposé-Leiste gemeinsam aus oder ein. Die freie Layoutbearbeitung bleibt am Desktop. | Mindestens 600 × 400 px scrollbare Dokumentvorschau, damit ein A4-Blatt eingepasst werden kann. |

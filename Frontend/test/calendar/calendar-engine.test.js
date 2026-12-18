@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addDays,
   buildEventPayload,
+  dayEventShares,
   eventOverlapsDay,
   startOfWorkWeek,
   viewRange
@@ -42,6 +43,19 @@ describe("Kalender-Engine", () => {
     };
     expect(eventOverlapsDay(event, new Date("2026-10-29T12:00:00"))).toBe(true);
     expect(eventOverlapsDay(event, new Date("2026-10-31T12:00:00"))).toBe(false);
+  });
+
+  it("begrenzt Farbstreifen auf die Zeit im gewählten Tag und berücksichtigt überlappende Ganztagstermine", () => {
+    const day = new Date("2026-10-28T12:00:00");
+    const overnight = { startAt: "2026-10-27T23:00:00", endAt: "2026-10-28T06:00:00" };
+    const allDay = { startAt: "2026-10-28T00:00:00", endAt: "2026-10-29T00:00:00" };
+    const nextDay = { startAt: "2026-10-29T00:00:00", endAt: "2026-10-29T01:00:00" };
+
+    expect(dayEventShares([nextDay, overnight], day)).toEqual([{ event: overnight, percent: 25 }]);
+    expect(dayEventShares([allDay, overnight], day)).toEqual([
+      { event: overnight, percent: 20 },
+      { event: allDay, percent: 80 }
+    ]);
   });
 
   it("formatiert Projektdaten deutsch", () => {

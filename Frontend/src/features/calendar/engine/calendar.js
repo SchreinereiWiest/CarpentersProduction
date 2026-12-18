@@ -82,6 +82,21 @@ export const eventOverlapsDay = (event, day) => {
   return new Date(event.startAt) < to && new Date(event.endAt) > from;
 };
 
+export function dayEventShares(events, day) {
+  const startOfCell = startOfDay(day).getTime();
+  const endOfCell = addDays(startOfCell, 1).getTime();
+  const durations = events.map(event => {
+    const start = new Date(event.startAt).getTime();
+    const end = new Date(event.endAt).getTime();
+    return { event, start, duration: Math.min(end, endOfCell) - Math.max(start, startOfCell) };
+  }).filter(({ duration }) => duration > 0).sort((left, right) => left.start - right.start);
+
+  const bookedTime = durations.reduce((total, { duration }) => total + duration, 0);
+  // Overlapping appointments share the available height if their combined duration exceeds the day.
+  const scale = Math.max(endOfCell - startOfCell, bookedTime);
+  return durations.map(({ event, duration }) => ({ event, percent: duration / scale * 100 }));
+}
+
 export const visibleEvents = (events, filters) =>
   events.filter(event => filters[eventFilterKey(event)] !== false);
 

@@ -2,24 +2,30 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { eventToKeybinding, matchesKeybinding } from "../../src/shared/workspace/keybindings.js";
 import {
-  getStoredWorkspacePreferences,
-  persistWorkspacePreferences,
-  WORKSPACE_PREFERENCES_STORAGE_KEY
+  cacheOnlineUserInterface,
+  effectiveUserInterface,
+  normalizeWorkspacePreferences,
+  readInterfacePreferences,
+  saveLocalInterfacePreferences
 } from "../../src/shared/workspace/workspace-settings.js";
 
 describe("workspace settings", () => {
   beforeEach(() => window.localStorage.clear());
 
   it("stores the layout and keybindings for immediate use", () => {
-    persistWorkspacePreferences({
+    const user = { id: "local-user", tenant: { id: "store-1" } };
+    cacheOnlineUserInterface(user, { workspaceLayout: "grid", workspaceScalePercent: 90, keybindings: { sidebar: "Ctrl+B" } });
+    saveLocalInterfacePreferences(user, {
       workspaceLayout: "split",
-      workspaceScalePercent: 75,
-      keybindings: { sidebar: "Ctrl+B", projectBar: "Ctrl+P", apply: "Alt+Enter" }
+      keybindings: { apply: "Alt+Enter" }
     });
+    cacheOnlineUserInterface(user, { workspaceLayout: "single", workspaceScalePercent: 75, keybindings: { sidebar: "Ctrl+B" } });
 
-    expect(JSON.parse(window.localStorage.getItem(WORKSPACE_PREFERENCES_STORAGE_KEY)))
-      .toMatchObject({ workspaceLayout: "split", workspaceScalePercent: 75 });
-    expect(getStoredWorkspacePreferences().keybindings.apply).toBe("Alt+Enter");
+    const preferences = normalizeWorkspacePreferences(effectiveUserInterface(null, readInterfacePreferences(user)));
+    expect(preferences).toMatchObject({
+      workspaceLayout: "split", workspaceScalePercent: 75, keybindings: { sidebar: "Ctrl+B", apply: "Alt+Enter" }
+    });
+    expect(readInterfacePreferences({ ...user, tenant: { id: "store-2" } })).toEqual({});
   });
 
   it("creates and matches stable keyboard shortcut labels", () => {

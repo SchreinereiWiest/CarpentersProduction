@@ -16,16 +16,18 @@ vi.mock("../../src/shared/settings/company-settings.js", async importOriginal =>
 });
 
 import UserInterfaceSettingsPanel from "../../src/features/company-settings/panels/userInterfaceSettingsPanel.jsx";
+import { readInterfacePreferences } from "../../src/shared/workspace/workspace-settings.js";
 
 describe("persönliche Oberflächeneinstellungen", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     mocks.user = { id: "user-1", role: "user" };
     axios.get.mockResolvedValue({ data: { preferences: { home: {} } } });
     axios.put.mockResolvedValue({ data: { preferences: {} } });
   });
 
-  it("stellt Usern alle UI-Reiter bereit und speichert sie persönlich", async () => {
+  it("speichert die geänderte Oberfläche im Browser des Benutzers", async () => {
     render(<MemoryRouter><UserInterfaceSettingsPanel /></MemoryRouter>);
 
     expect(await screen.findByRole("tab", { name: "Startseite" })).toBeInTheDocument();
@@ -38,10 +40,9 @@ describe("persönliche Oberflächeneinstellungen", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Tipps anzeigen" }));
     fireEvent.click(screen.getByRole("button", { name: "Einstellungen speichern" }));
 
-    await waitFor(() => expect(axios.put).toHaveBeenCalledWith(
-      "/api/user/me/preferences",
-      expect.objectContaining({ userInterface: expect.objectContaining({ showTips: false }) })
-    ));
+    await waitFor(() => expect(readInterfacePreferences(mocks.user).local).toMatchObject({ showTips: false }));
+    expect(readInterfacePreferences(mocks.user).local).not.toHaveProperty("workspaceScalePercent");
+    expect(axios.put).not.toHaveBeenCalled();
     expect(mocks.upload).not.toHaveBeenCalled();
   });
 });

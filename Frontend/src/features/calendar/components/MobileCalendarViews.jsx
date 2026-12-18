@@ -1,4 +1,7 @@
-import { addDays, calendarDays, dateKey, eventOverlapsDay, monthGridStart, startOfWorkWeek, timeKey, typeDefinition } from "../engine/calendar.js";
+import {
+    addDays, calendarDays, dateKey, dayEventShares, eventOverlapsDay,
+    monthGridStart, startOfWorkWeek, timeKey, typeDefinition
+} from "../engine/calendar.js";
 
 const longDate = new Intl.DateTimeFormat("de-DE", { dateStyle: "full" });
 const weekdays = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
@@ -13,7 +16,8 @@ function eventTime(event, day) {
 export default function MobileCalendarViews({
     date, view, events, onSelectDate, onSelectEvent, periodSelection, onSelectPeriodDay
 }) {
-    const days = view === "month" ? calendarDays(monthGridStart(date), 42) : calendarDays(startOfWorkWeek(date), 7);
+    const month = view === "month";
+    const days = month ? calendarDays(monthGridStart(date), 42) : calendarDays(startOfWorkWeek(date), 7);
     const selected = dateKey(date);
     const today = dateKey(new Date());
     const agenda = events.filter(event => eventOverlapsDay(event, date))
@@ -27,17 +31,35 @@ export default function MobileCalendarViews({
             <div className="grid grid-cols-7">
                 {days.map(day => {
                     const key = dateKey(day);
-                    const count = events.filter(event => eventOverlapsDay(event, day)).length;
+                    const dayEvents = events.filter(event => eventOverlapsDay(event, day));
+                    const count = dayEvents.length;
+                    const singleEvent = month && count === 1 ? dayEvents[0] : null;
+                    const color = singleEvent ? typeDefinition(singleEvent).color : null;
+                    const bands = month && count > 1 ? dayEventShares(dayEvents, day) : [];
                     const inPeriod = periodSelection?.start && key >= dateKey(periodSelection.start) &&
                         key < dateKey(addDays(periodSelection.end ?? periodSelection.start, 1));
                     const marked = onSelectPeriodDay ? Boolean(inPeriod) : key === selected;
+                    const selectedStyle = marked
+                        ? "bg-[var(--theme-accent-soft)] text-[var(--theme-accent-ink)]"
+                        : "hover:bg-[var(--theme-surface-muted)]";
                     return <button key={key} type="button" aria-pressed={marked}
                         aria-current={key === today ? "date" : undefined}
-                        aria-label={`${longDate.format(day)}, ${count} ${count === 1 ? "Termin" : "Termine"}`}
+                        aria-label={`${longDate.format(day)}, ${count} ${count === 1 ? "Termin" : "Termine"}${singleEvent ? `, ${singleEvent.title}` : ""}`}
+                        title={singleEvent?.title}
                         onClick={() => onSelectPeriodDay ? onSelectPeriodDay(day) : onSelectDate(day)}
-                        className={`flex min-h-11 flex-col items-center justify-center rounded-md text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] ${marked ? "bg-[var(--theme-accent-soft)] text-[var(--theme-accent-ink)]" : "hover:bg-[var(--theme-surface-muted)]"}`}>
-                        <span className={view === "month" && day.getMonth() !== date.getMonth() && !marked ? "text-gray-400" : undefined}>{day.getDate()}</span>
-                        {count > 0 && <span className="text-[10px] leading-none ui-accent-text" aria-hidden="true">{count}</span>}
+                        className={`relative flex min-h-11 min-w-0 flex-col items-center justify-center rounded-md px-0.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ui-accent)] ${selectedStyle} ${marked && month && count > 0 ? "ring-1 ring-inset ring-[var(--ui-accent)]" : ""}`}>
+                        {month && count > 0 && (
+                            <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+                                {singleEvent ? <span className="block h-full" style={{ backgroundColor: `${color}33` }} />
+                                    : bands.map(({ event, percent }) => <span key={event.id} className="block"
+                                        style={{ height: `${percent}%`, backgroundColor: `${typeDefinition(event).color}66` }} />)}
+                            </span>
+                        )}
+                        <span className={`relative ${month && day.getMonth() !== date.getMonth() && !marked ? "text-gray-400" : ""}`}>{day.getDate()}</span>
+                        {singleEvent
+                            ? <span aria-hidden="true" className="mobile-calendar-event-title relative line-clamp-2 max-w-full text-[10px] font-medium leading-[11px] [overflow-wrap:anywhere]"
+                                style={{ "--calendar-event-color": color }}>{singleEvent.title}</span>
+                            : count > 0 && <span className="relative text-[10px] leading-none ui-accent-text" aria-hidden="true">{count}</span>}
                     </button>;
                 })}
             </div>

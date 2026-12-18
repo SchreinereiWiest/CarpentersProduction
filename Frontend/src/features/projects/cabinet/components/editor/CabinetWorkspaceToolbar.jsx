@@ -70,7 +70,10 @@ export default function CabinetWorkspaceToolbar({
     onDeleteGuide,
     onApplyGuide,
     measurementVariables = [],
-    actions = null
+    actions = null,
+    floating = false,
+    showPages = true,
+    showGuides = true
 }) {
     const toolActive = orientation => activeGuideTool?.layer === guideLayer && activeGuideTool?.orientation === orientation;
     const modes = [
@@ -80,21 +83,26 @@ export default function CabinetWorkspaceToolbar({
     ];
 
     return (
-        <div className="shrink-0 border-b border-white/10 bg-[#17191b]">
-            <div className="flex h-11 items-center gap-2 border-b border-white/5 px-3">
+        <div className={floating ? "contents" : "shrink-0 border-b border-white/10 bg-[#17191b]"}>
+            {showPages && <div role="group" aria-label="Seiten" className={floating
+                ? "editor-floating-list left-2 max-w-36"
+                : "flex h-11 items-center gap-2 border-b border-white/5 px-3"}>
                 <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-gray-500">Seite</span>
-                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                <div className={floating ? "grid min-w-0 gap-1" : "flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"}>
                     {pages.map(page => (
-                        <ToolButton key={page.id} active={page.id === activePageId} onClick={() => onSelectPage(page.id)}>
+                        <ToolButton key={page.id} active={page.id === activePageId} onClick={() => onSelectPage(page.id)}
+                            aria-pressed={page.id === activePageId} title={page.name} className={floating ? "min-w-0 truncate text-left" : undefined}>
                             {page.name}
                         </ToolButton>
                     ))}
                 </div>
                 {actions && <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">{actions}</div>}
-            </div>
+            </div>}
 
-            <div className="flex min-h-12 items-center gap-2 px-3 py-2">
-                <div className="flex rounded-md border border-white/10 bg-[#111315] p-0.5">
+            {showGuides && <div role="group" aria-label="Linien" className={floating ? "editor-floating-list right-2 w-39" : "contents"}>
+            <div className={floating ? "flex flex-col gap-1" : "flex min-h-12 items-center gap-2 px-3 py-2"}>
+                {floating && <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">Linien</span>}
+                <div className={`flex rounded-md border border-white/10 bg-[#111315] p-0.5 ${floating ? "flex-wrap" : ""}`}>
                     {modes.map(([value, label]) => (
                         <button
                             key={value}
@@ -111,7 +119,7 @@ export default function CabinetWorkspaceToolbar({
                         </button>
                     ))}
                 </div>
-                <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">Linien</span>
+                {!floating && <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">Linien</span>}
                 <ToolButton
                     active={toolActive("horizontal")}
                     onClick={() => setActiveGuideTool(toolActive("horizontal") ? null : { layer: guideLayer, orientation: "horizontal" })}
@@ -132,18 +140,19 @@ export default function CabinetWorkspaceToolbar({
                 >
                     Übertragen
                 </ToolButton>
-                <span className="ml-auto text-[11px] text-gray-600">Horizontal: Maß ab Unterkante · Vertikal: Maß ab links</span>
+                {!floating && <span className="ml-auto text-[11px] text-gray-600">Horizontal: Maß ab Unterkante · Vertikal: Maß ab links</span>}
             </div>
 
             {selectedGuide && (
-                <div className="flex min-h-11 flex-wrap items-center gap-2 border-t border-white/5 bg-[#141618] px-3 py-1.5">
+                <div className={floating ? "grid min-w-0 gap-1 border-t border-white/10 pt-2"
+                    : "flex min-h-11 flex-wrap items-center gap-2 border-t border-white/5 bg-[#141618] px-3 py-1.5"}>
                     <span className="text-xs text-gray-500">Aktive Linie</span>
                     <input
                         type="text"
                         value={selectedGuide.name}
                         onChange={event => onUpdateGuide(selectedGuide.id, { name: event.target.value.replace(/[^\p{L}\p{N}_]/gu, "_") })}
                         aria-label="Variablenname der Hilfslinie"
-                        className="w-32 rounded-md border border-white/10 bg-[#111315] px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-amber-500"
+                        className="w-32 max-w-full rounded-md border border-white/10 bg-[#111315] px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-amber-500"
                     />
                     <GuideFormulaInput guide={selectedGuide} variables={measurementVariables} onUpdateGuide={onUpdateGuide} />
                     <span className="text-[11px] text-gray-500">= {Math.round(Number(selectedGuide.position) * 1000) / 1000} mm</span>
@@ -173,6 +182,7 @@ export default function CabinetWorkspaceToolbar({
                     <ToolButton onClick={() => onDeleteGuide(selectedGuide.id)} className="text-red-300">Löschen</ToolButton>
                 </div>
             )}
+            </div>}
         </div>
     );
 }

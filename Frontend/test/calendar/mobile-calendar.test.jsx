@@ -33,4 +33,23 @@ describe("Mobiler Kalender", () => {
     expect(screen.getByRole("button", { name: /Samstag, 12. Dezember 2026, 0 Termine$/ })).toBeInTheDocument();
     expect(screen.getByText("Keine Termine an diesem Tag.")).toBeInTheDocument();
   });
+
+  it("zeigt in Monatszellen einen farbigen Titel oder eine Zahl mit chronologisch angeordneten Farbstreifen", () => {
+    const later = { id: "later", title: "Fertigung", scope: "production", type: "manufacturing",
+      startAt: new Date(2026, 11, 16, 12).toISOString(), endAt: new Date(2026, 11, 16, 18).toISOString() };
+    const earlier = { id: "earlier", title: "Aufmaß", scope: "production", type: "measurement",
+      startAt: new Date(2026, 11, 16, 8).toISOString(), endAt: new Date(2026, 11, 16, 11).toISOString() };
+
+    render(<MobileCalendarViews date={start} view="month" events={[later, event, earlier]} />);
+    const single = screen.getByRole("button", { name: /Samstag, 12. Dezember 2026, 1 Termin, Montage/ });
+    expect(within(single).getByText("Montage").style.getPropertyValue("--calendar-event-color")).toBe("#ec4899");
+    expect(single.firstElementChild.firstElementChild).toHaveStyle({ backgroundColor: "rgba(236, 72, 153, 0.2)" });
+
+    const multiple = screen.getByRole("button", { name: /Mittwoch, 16. Dezember 2026, 2 Termine$/ });
+    expect(within(multiple).getByText("2")).toBeInTheDocument();
+    expect(within(multiple).queryByText("Aufmaß")).not.toBeInTheDocument();
+    const [first, second] = multiple.firstElementChild.children;
+    expect(first).toHaveStyle({ height: "12.5%", backgroundColor: "rgba(56, 189, 248, 0.4)" });
+    expect(second).toHaveStyle({ height: "25%", backgroundColor: "rgba(245, 158, 11, 0.4)" });
+  });
 });

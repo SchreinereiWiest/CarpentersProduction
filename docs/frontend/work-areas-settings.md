@@ -45,9 +45,9 @@ Die neuen Adressen verwenden `/CompanySettings?setting=<ID>`. Die Tabelle nennt 
 
 | Bisheriges Ziel | Neue Kategorie und Seiten-ID | Panel und vorhandene Speicherung bzw. Aktion |
 |---|---|---|
-| `section=userInterface`, `uitab=home` | Persönlich & Oberfläche · `dashboard` | `userInterfaceSettingsPanel`. Dashboard in Benutzerpräferenzen. Dokument-Tags in Firmenvorgaben mit Admin-Recht. |
+| `section=userInterface`, `uitab=home` | Persönlich & Oberfläche · `dashboard` | `userInterfaceSettingsPanel`. Lokale Modulreihenfolge und Sichtbarkeit. Dokument-Tags können Admins lokal überschreiben. |
 | `section=userInterface&uitab=general` | Persönlich & Oberfläche · `appearance` | `userInterfaceSettingsPanel`. Theme lokal im Browser. |
-| `section=userInterface`, `uitab=workspace\|keybindings\|measurement` | Persönlich & Oberfläche · `workspace`, `keyboard`, `measurement` | `userInterfaceSettingsPanel`. Firmenvorgaben für Admins, persönliche Überschreibungen für andere Benutzer. |
+| `section=userInterface`, `uitab=workspace\|keybindings\|measurement` | Persönlich & Oberfläche · `workspace`, `keyboard`, `measurement` | `userInterfaceSettingsPanel`. Änderungen im Browser für das aktuelle Konto und den aktuellen Mandanten. Online-Werte dienen als Vorgabe. |
 | `section=users` | Unternehmen & Benutzer · `users` | `userSettingsPanel`. Konten, Rollen, Zugriffsrechte, Passwort und bestehende Benutzeraktionen. Admin. |
 | `section=cache` | Persönlich & Oberfläche · `offline` | `cacheSettingsPanel`. Firmenweite bzw. persönliche Cache-Vorgaben und lokale Offline-Projekte. Cache leeren mit Bestätigung. |
 | `section=storage` | System & Erweitert · `files-backups` | `storageSettingsPanel`. Garage-Dateien, Diagnose, Voll- und Datenbankbackup, Wiederherstellen und Löschen. Admin mit AV-Modul, bestehende Systemberechtigungen. |
@@ -65,6 +65,8 @@ Die neuen Adressen verwenden `/CompanySettings?setting=<ID>`. Die Tabelle nennt 
 | `section=advanced&tab=reset` | System & Erweitert · `reset` | `resetSettingsPanel`. Geschützte Rückkehr zur Neueinrichtung mit bestehender Bestätigung. Admin. |
 
 Die bereits eingebetteten Formulare aus dem Onboarding verwenden weiterhin ihre vorhandenen Abschnitte. Die geführte Hilfe verwendet weiterhin den globalen Sidebar-Selektor. Ihre Linkbeschreibungen spiegeln die Arbeitsbereiche wider.
+
+Die Skalierung in „Fensterlayout“ passt die effektive Breite und Höhe an. Bei 80 % stehen aus 800 × 620 px beispielsweise 960 × 744 px für die Layout-Berechnung zur Verfügung. Beim Speichern überschreiben nur lokal geänderte Oberflächenwerte die Online-Vorgaben.
 
 ## Geänderte Bereiche
 

@@ -1,5 +1,6 @@
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
+import { useWorkspaceViewport } from "../../../shared/workspace/workspace-viewport.js";
 import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
 import {useState, useEffect, useMemo, useRef} from "react";
@@ -80,6 +81,8 @@ export default function CabinetEditor() {
 
 function CabinetEditorContent() {
     const tabletPanels = useTabletEditorPanels();
+    const { height } = useWorkspaceViewport();
+    const shortTablet = tabletPanels.compact && height < 700;
 
     // conmstant Section alle Editor daten
     const navigate = useNavigate();
@@ -1448,6 +1451,23 @@ function CabinetEditorContent() {
     }, []);
 
 
+    const panelButtons = <TabletPanelButtons panels={tabletPanels} inline={shortTablet}
+        items={[["left", "Korpusse"], ["right", "Eigenschaften"], ["bottom", "Bibliothek"]]} />;
+    const creationActions = mode === "create" ? <>
+        <button type="button" onClick={handleSkip} onPointerDown={startSkipLongPress}
+            onPointerUp={cancelSkipLongPress} onPointerLeave={cancelSkipLongPress} onPointerCancel={cancelSkipLongPress}
+            onContextMenu={event => event.preventDefault()} disabled={saving || creatingEmptyProject || showEmptyProjectModal}
+            className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-gray-300 hover:bg-white/5 disabled:opacity-40">
+            Überspringen
+        </button>
+        <button type="button" onClick={handleNext} onPointerDown={startSaveLongPress}
+            onPointerUp={cancelSaveLongPress} onPointerLeave={cancelSaveLongPress} onPointerCancel={cancelSaveLongPress}
+            onContextMenu={event => event.preventDefault()} disabled={saving || creatingEmptyProject}
+            className="rounded-md border border-amber-600 bg-amber-600/90 px-4 py-1.5 text-xs font-medium text-black hover:bg-amber-500 disabled:opacity-40">
+            Weiter
+        </button>
+    </> : null;
+
     return (
         <div ref={editorRef} {...editor.captureProps} className="flex h-screen overflow-hidden bg-[#111315] text-white">
             <SideBar selected={2} />
@@ -1460,13 +1480,20 @@ function CabinetEditorContent() {
                     </div>
                 )}
 
-                <header className="flex h-12 shrink-0 items-center gap-3 border-b border-white/10 bg-[#151719] px-4">
-                    <h1 className="text-sm font-semibold text-gray-100">Cabinet Editor</h1>
-                    <span className="h-5 w-px bg-white/10" />
-                    <span className="truncate text-xs text-gray-500">{project?.title ?? "Korpusplanung"}</span>
-                    <div className="ml-auto flex items-center gap-2">
-                        {dirty && !saving && <span role="status" className="text-xs text-amber-300">Ungespeicherte Änderungen</span>}
-                        {!dirty && saveMessage?.type === "success" && <span role="status" className="text-xs text-emerald-300">{saveMessage.text}</span>}
+                <header className={`flex h-12 shrink-0 items-center gap-3 border-b border-white/10 bg-[#151719] ${shortTablet ? "px-2 whitespace-nowrap" : "px-4"}`}>
+                    <h1 className={shortTablet ? "sr-only" : "shrink-0 text-sm font-semibold text-gray-100"}>Cabinet Editor</h1>
+                    {!shortTablet && <><span className="h-5 w-px bg-white/10" />
+                        <span className="truncate text-xs text-gray-500">{project?.title ?? "Korpusplanung"}</span></>}
+                    {shortTablet && panelButtons}
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                        {dirty && !saving && <span role="status" title="Ungespeicherte Änderungen"
+                            className={shortTablet ? "size-2 rounded-full bg-amber-300" : "text-xs text-amber-300"}>
+                            <span className={shortTablet ? "sr-only" : undefined}>Ungespeicherte Änderungen</span>
+                        </span>}
+                        {!dirty && saveMessage?.type === "success" && <span role="status" title={saveMessage.text}
+                            className={shortTablet ? "size-2 rounded-full bg-emerald-300" : "text-xs text-emerald-300"}>
+                            <span className={shortTablet ? "sr-only" : undefined}>{saveMessage.text}</span>
+                        </span>}
                         <button type="button" title="Strg+Z" disabled={!editor.canUndo || loadingGeneratedData} onClick={() => restoreHistory("undo")} className="rounded border border-white/15 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
                         <button type="button" title="Strg+Y" disabled={!editor.canRedo || loadingGeneratedData} onClick={() => restoreHistory("redo")} className="rounded border border-white/15 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
                         {mode !== "create" && (
@@ -1485,6 +1512,7 @@ function CabinetEditorContent() {
                                 {saving ? "Speichern …" : "Speichern"}
                             </button>
                         )}
+                        {shortTablet && creationActions}
                     </div>
                 </header>
                 {saveMessage?.conflicts?.length > 0 && <p role="status" className="px-4 py-2 text-sm text-amber-300">
@@ -1493,7 +1521,7 @@ function CabinetEditorContent() {
                 </p>}
                 {saveMessage?.type === "error" && <p role="alert" className="px-4 py-2 text-sm text-red-300">{saveMessage.text}</p>}
 
-                <TabletPanelButtons panels={tabletPanels} items={[["left", "Korpusse"], ["right", "Eigenschaften"], ["bottom", "Bibliothek"]]} />
+                {!shortTablet && panelButtons}
                 <div className="min-h-0 flex-1">
                     <div data-tablet-layout={tabletPanels.compact || undefined} className="tablet-editor-stage cabinet-editor-layout grid h-full min-h-0 grid-cols-[248px_minmax(520px,1fr)_340px]">
                         <TabletEditorPanel panels={tabletPanels} name="left"><CabinetSidebar
@@ -1520,7 +1548,7 @@ function CabinetEditorContent() {
                             onDeletePage={deletePage}
                         /></TabletEditorPanel>
 
-                        <section className="flex min-h-0 min-w-0 flex-col bg-[#111315]">
+                        <section className="relative flex min-h-0 min-w-0 flex-col bg-[#111315]">
                             <CabinetWorkspaceToolbar
                                 pages={workspace.pages}
                                 activePageId={workspace.activePageId}
@@ -1536,36 +1564,10 @@ function CabinetEditorContent() {
                                 onDeleteGuide={deleteGuide}
                                 onApplyGuide={applyGuide}
                                 measurementVariables={formulaVariables}
-                                actions={mode === "create" ? (
-                                    <>
-                                        <button
-                                            type="button"
-                                            onClick={handleSkip}
-                                            onPointerDown={startSkipLongPress}
-                                            onPointerUp={cancelSkipLongPress}
-                                            onPointerLeave={cancelSkipLongPress}
-                                            onPointerCancel={cancelSkipLongPress}
-                                            onContextMenu={event => event.preventDefault()}
-                                            disabled={saving || creatingEmptyProject || showEmptyProjectModal}
-                                            className="rounded-md border border-white/10 px-3 py-1.5 text-xs text-gray-300 hover:bg-white/5 disabled:opacity-40"
-                                        >
-                                            Überspringen
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleNext}
-                                            onPointerDown={startSaveLongPress}
-                                            onPointerUp={cancelSaveLongPress}
-                                            onPointerLeave={cancelSaveLongPress}
-                                            onPointerCancel={cancelSaveLongPress}
-                                            onContextMenu={event => event.preventDefault()}
-                                            disabled={saving || creatingEmptyProject}
-                                            className="rounded-md border border-amber-600 bg-amber-600/90 px-4 py-1.5 text-xs font-medium text-black hover:bg-amber-500 disabled:opacity-40"
-                                        >
-                                            Weiter
-                                        </button>
-                                    </>
-                                ) : null}
+                                floating={shortTablet}
+                                showPages={!shortTablet || tabletPanels.active !== "left"}
+                                showGuides={!shortTablet || tabletPanels.active !== "right"}
+                                actions={shortTablet ? null : creationActions}
                             />
 
                             <div data-tour="project-cabinet-viewport" className="relative min-h-0 flex-1">

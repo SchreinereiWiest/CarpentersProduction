@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isWorkspacePane } from "./workspace-settings.js";
 
 const PHONE = "(max-width: 639px), (pointer: coarse) and (max-width: 1023px) and (max-height: 500px)";
 const TABLET = "(pointer: coarse) and (min-width: 640px) and (max-width: 1366px)";
@@ -12,6 +13,7 @@ function subscribe(callback) {
 }
 
 function readLayout() {
+    if (isWorkspacePane()) return "desktop";
     if (window.matchMedia?.(PHONE)?.matches) return "phone";
     if (!window.matchMedia?.(TABLET)?.matches) return "desktop";
     return window.matchMedia(PORTRAIT).matches ? "tablet-portrait" : "tablet";
