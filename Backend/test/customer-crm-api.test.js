@@ -37,7 +37,7 @@ test("CRM API speichert Kontaktdaten und ordnet dauerhafte Datei-Uploads mandant
   ]);
 
   const app = express();
-  app.use(express.json(), cookieParser());
+  app.use(express.json({ limit: "20mb" }), cookieParser());
   app.use("/customers", customerRoutes);
   app.use("/files", fileRoutes);
   app.use("/paperless", paperlessRoutes);
@@ -128,6 +128,135 @@ test("CRM API speichert Kontaktdaten und ordnet dauerhafte Datei-Uploads mandant
     assert.equal(loaded.data.customer.preferredPostalAddressId, null);
     assert.deepEqual(loaded.data.customer.addresses, []);
     assert.equal((await request(updatePath, { body: { preferredPostalAddressId: addressId } })).status, 400);
+  });
+
+  await t.test("CSV-Vorschau prüft Rechte, Dubletten und ungültige Zeilen ohne zu schreiben", async () => {
+    const manager = await makeSession(tenant, "manager");
+    const noCrm = await makeSession(await makeTenant(["business-management"]), "admin");
+    await admin.inTenant(() => prisma.customer.update({
+      where: { id: other.id }, data: { customerNumber: "BESTAND-01", email: "  Bestand@Example.test  " }
+    }));
+    await foreign.inTenant(() => prisma.customer.update({
+      where: { id: foreignCustomer.id }, data: { customerNumber: "CSV-NEU-01", email: "neu@example.test" }
+    }));
+
+    const body = {
+      lineNumbers: [2, 4, 5, 6, 8, 9],
+      customers: [
+        { customerNumber: "CSV-NEU-01", companyName: "CSV Büro Süd", salutation: "Fr.", academicTitle: "Prof. Dr.",
+          name2: "Ansprechpartner Müller", email: " Neu@Example.test ", postalCode: "01234", street: "Poststraße", city: "Ulm",
+          newsletterOptIn: true, preferredPostalAddressId: addressId },
+        { lastName: "Doppelt", email: "NEU@example.test" },
+        { lastName: "Doppelt", customerNumber: "BESTAND-01" },
+        { lastName: "Doppelt", email: "bestand@example.test" },
+        { lastName: "Fehlerhaft", email: "keine-e-mail" },
+        { email: "ohne-name@example.test" }
+      ]
+    };
+
+    for (const session of [manager, user, noCrm]) {
+      assert.equal((await request("/customers/import/preview", { session, body })).status, 403);
+      assert.equal((await request("/customers/import", { session, body })).status, 403);
+    }
+    const before = await admin.inTenant(() => prisma.customer.count());
+    const preview = await request("/customers/import/preview", { body });
+    assert.equal(preview.status, 200, JSON.stringify(preview.data));
+    assert.deepEqual([preview.data.new, preview.data.skipped, preview.data.invalid], [1, 3, 2]);
+    assert.deepEqual(preview.data.rows.map(row => row.line), body.lineNumbers);
+    assert.deepEqual(preview.data.rows.slice(1).map(row => row.reasons[0]), [
+      "E-Mail-Adresse innerhalb der CSV wiederholt.", "Kundennummer bereits im Bestand.",
+      "E-Mail-Adresse bereits im Bestand.", "E-Mail-Adresse ist ungültig.", "Name oder Firma fehlt."
+    ]);
+    assert.equal(preview.data.rows[0].values.salutation, "frau");
+    assert.equal(preview.data.rows[0].values.postalCode, "01234");
+    assert.equal(await admin.inTenant(() => prisma.customer.count()), before);
+
+    const finished = await request("/customers/import", { body });
+    assert.equal(finished.status, 201, JSON.stringify(finished.data));
+    assert.deepEqual([finished.data.imported, finished.data.skipped, finished.data.invalid], [1, 3, 2]);
+    const createdContact = await admin.inTenant(() => prisma.customer.findFirst({
+      where: { customerNumber: "CSV-NEU-01" }, include: { addresses: true }
+    }));
+    assert.equal(createdContact.lastName, null);
+    assert.equal(createdContact.firstName, null);
+    assert.equal(createdContact.name2, "Ansprechpartner Müller");
+    assert.equal(createdContact.academicTitle, "Prof. Dr.");
+    assert.equal(createdContact.email, "neu@example.test");
+    assert.equal(createdContact.preferredPostalAddressId, createdContact.addresses[0].id);
+    assert.equal(createdContact.addresses[0].postalCode, "01234");
+    assert.equal(createdContact.newsletterOptIn, false);
+    assert.equal(createdContact.newsletterOptInAt, null);
+    const original = await admin.inTenant(() => prisma.customer.findUnique({ where: { id: other.id } }));
+    assert.equal(original.companyName, "Altbestand");
+    const list = await request("/customers/all?search=Ansprechpartner%20M%C3%BCller");
+    assert.ok(list.data.customers.some(contact => contact.id === createdContact.id));
+  });
+
+  await t.test("CSV-Import prüft Änderungen seit der Vorschau und wiederholt keinen abgeschlossenen Import", async () => {
+    const body = { customers: [
+      { companyName: "Nur Firmenname aus CSV" },
+      { lastName: "Zwischenzeitlich vorhanden", email: "inzwischen@example.test" }
+    ] };
+    const preview = await request("/customers/import/preview", { body });
+    assert.equal(preview.data.new, 2);
+    await admin.inTenant(() => prisma.customer.create({ data: {
+      lastName: "Unverändert", email: "INZWISCHEN@example.test"
+    } }));
+
+    const results = await Promise.all([
+      request("/customers/import", { body }),
+      request("/customers/import", { body })
+    ]);
+    const applied = results.find(item => item.status === 201);
+    const replay = results.find(item => item.status === 200);
+    assert.ok(applied && replay, JSON.stringify(results));
+    assert.equal(applied.data.imported, 1);
+    assert.equal(applied.data.skipped, 1);
+    assert.equal(replay.data.replayed, true);
+    assert.equal(await admin.inTenant(() => prisma.customer.count({ where: { companyName: "Nur Firmenname aus CSV" } })), 1);
+
+    const nextPreview = await request("/customers/import/preview", { body: { ...body, lineNumbers: [5, 8] } });
+    assert.equal(nextPreview.data.new, 0);
+    assert.equal(nextPreview.data.rows[0].line, 5);
+    assert.match(nextPreview.data.rows[0].reasons[0], /mit demselben Import/);
+
+    const distinct = await Promise.all([
+      request("/customers/import", { body: { customers: [{ lastName: "Parallel A", email: "parallel@example.test" }] } }),
+      request("/customers/import", { body: { customers: [{ lastName: "Parallel B", email: "PARALLEL@example.test" }] } })
+    ]);
+    assert.deepEqual(distinct.map(item => item.data.imported).sort(), [0, 1]);
+  });
+
+  await t.test("CSV-Grenzen, Postadressregeln und 1.000 Datensätze", async () => {
+    const url = "/customers/import/preview";
+    assert.equal((await request(url, { body: { customers: [] } })).status, 400);
+    assert.equal((await request(url, { body: { customers: Array.from({ length: 1001 }, () => ({ lastName: "Zu viel" })) } })).status, 400);
+    const checked = await request(url, { body: { customers: [
+      { lastName: "Eins", useFirstAddressAsPostal: foreignCustomer.id },
+      { lastName: "Zwei", useFirstAddressAsPostal: "ja", postalCode: "01234" },
+      { lastName: "Drei", salutation: "Prof." },
+      { lastName: "Vier", name2: "ä".repeat(201) }
+    ] } });
+    assert.equal(checked.data.invalid, 4);
+    const excluded = await request("/customers/import", { body: { customers: [
+      { lastName: "Ohne Postadresse", street: "Straße", postalCode: "00101", city: "Ulm", useFirstAddressAsPostal: "nein" }
+    ] } });
+    assert.equal(excluded.data.imported, 1);
+    const excludedContact = await admin.inTenant(() => prisma.customer.findFirst({ where: { lastName: "Ohne Postadresse" } }));
+    assert.equal(excludedContact.preferredPostalAddressId, null);
+
+    const body = { customers: Array.from({ length: 1000 }, (_, index) => ({
+      lastName: `CSV 1000 ${index}`, customerNumber: `CSV-BULK-${index}`, street: "Straße", postalCode: "00101", city: "Ulm"
+    })) };
+    const preview = await request(url, { body });
+    assert.equal(preview.status, 200, JSON.stringify(preview.data));
+    assert.equal(preview.data.new, 1000);
+    const bulk = await request("/customers/import", { body });
+    assert.equal(bulk.status, 201, JSON.stringify(bulk.data));
+    assert.equal(bulk.data.imported, 1000);
+    assert.equal(await admin.inTenant(() => prisma.customer.count({ where: {
+      customerNumber: { startsWith: "CSV-BULK-" }, preferredPostalAddressId: { not: null }
+    } })), 1000);
   });
 
   await t.test("Carpenters speichert PDF und andere Dateiformate mit geprüftem Kundenkontext", async () => {

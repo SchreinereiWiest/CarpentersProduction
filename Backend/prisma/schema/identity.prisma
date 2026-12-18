@@ -10,6 +10,7 @@ model Tenant {
   slug   String @unique
   status String @default("active")
 
+  customerImportBatches        CustomerImportBatch[]
   memberships                 TenantMembership[]
   license                     TenantLicense?
   syncMutations               SyncMutation[]

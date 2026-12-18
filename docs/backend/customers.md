@@ -67,17 +67,37 @@ zur Verfügung und wird gegen den geöffneten Kunden geprüft.
   derselben Datei für diesen Kunden zurück. Ein vorhandener Beleg kann
   in der Paperless-Verwaltung geprüft und dem Kunden zugeordnet werden.
 
-## Folgearbeit für den CSV-Import
+## CSV-Kontaktimport
 
-- Spaltenmapping für Anrede, akademischen Titel und Name 2 auf Basis von
-  `CustomerSalutation`, `academicTitle` und `name2` ergänzen.
-- Bei mehreren importierten Anschriften die Postadresse in der
-  Import-Vorschau auswählen und nach der Anlage über die gespeicherte ID
-  referenzieren.
-- Regeln für reine Firmenkontakte und historische Datensätze mit fehlendem
-  Nachnamen abstimmen und für den Import wiederverwenden.
-- Newsletter nur mit expliziter Einwilligungsquelle übernehmen. Kanal,
-  Nachweis und Originalzeitpunkt im Importmodell fachlich festlegen.
+Der Button **Kontakte importieren** öffnet den Import in der Kontaktliste.
+Das Onboarding verwendet denselben Ablauf. Beide Einstiege benötigen die
+Admin-Rolle und das CRM-Modul. CSV-Dateien verwenden UTF-8 und Komma oder
+Semikolon. Je Import werden bis zu 1.000 Datenzeilen geprüft. Die
+Spaltenzuordnung lässt sich nach der automatischen Erkennung ändern.
+
+`POST /api/customers/import/preview` nimmt `customers` und optional
+`lineNumbers` entgegen. Die Vorschau zeigt normalisierte Werte und je
+Datenzeile den Status `new`, `duplicate` oder `invalid` mit Gründen.
+Die Vorschau speichert keine Kontakte. `POST /api/customers/import`
+prüft denselben Inhalt erneut und schreibt die gültigen neuen Kontakte
+gemeinsam in einer Transaktion. Im Ergebnis sind `imported`, `skipped`,
+`invalid`, `total` und die Zeilenstatus enthalten. Bei einer Wiederholung
+desselben normalisierten Imports kennzeichnet `replayed` das bereits
+vorhandene Ergebnis.
+
+Dubletten werden innerhalb der Datei und gegen den Bestand desselben
+Mandanten anhand der Kundennummer und der getrimmten, kleingeschriebenen
+E-Mail-Adresse erkannt. Die Kundennummer bleibt eine Zeichenkette.
+Firmenkontakte ohne Nachnamen sind zulässig. Eine Postadresse verweist
+auf die beim Import angelegte Anschrift, sobald Straße, PLZ und Ort
+vollständig sind. Die optionale Spalte **Als Postadresse verwenden**
+(`useFirstAddressAsPostal`) erwartet Ja oder Nein. Eingehende Adress-IDs
+und Angaben zur Newsletter-Einwilligung werden ausgelassen.
+
+Benannte Zuordnungsprofile, mehrere Anschriften je Kontakt und der
+Import nachgewiesener Newsletter-Einwilligungen sind Folgearbeiten.
+Bei geänderten Dateien brauchen Kontakte eine Kundennummer oder E-Mail,
+damit sie zuverlässig als Dubletten erkannt werden.
 
 ## Automatischer Kontaktverlauf per IMAP
 

@@ -1,8 +1,9 @@
 import express from "express";
 import prisma from "../../infrastructure/database/prisma.js";
 import {
-  newcustomer, getCustomers, getCustomerInfo, updateCustomer, searchCustomers, importCustomers
+  newcustomer, getCustomers, getCustomerInfo, updateCustomer, searchCustomers
 } from "./customer.controller.js";
+import { importCustomers, previewCustomerImport } from "./customer-import.controller.js";
 import { authenticate, authorizeRoles, requireFeature } from "../../middleware/auth.middleware.js";
 import {
   createAppointment,
@@ -25,6 +26,7 @@ router.get("/search", requireFeature("work-preparation"), searchCustomers);
 router.use(requireFeature("crm"));
 
 router.post("/new", authorizeRoles("admin", "manager"), newcustomer);
+router.post("/import/preview", authorizeRoles("admin"), previewCustomerImport);
 router.post("/import", authorizeRoles("admin"), importCustomers);
 
 router.get("/all", authorizeRoles("admin", "manager"), getCustomers);

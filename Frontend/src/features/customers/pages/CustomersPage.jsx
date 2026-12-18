@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import axios from "axios";
+import { useAuth } from "../../../app/providers/AuthContext.js";
+import CustomerImportDialog from "../components/CustomerImportDialog.jsx";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import { EmptyState, PageHeader, StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
 import { customerDisplayName, customerPersonName, customerStatusLabels } from "../crm/customerCrmUtils.js";
@@ -9,6 +11,10 @@ const fieldClass = "min-h-10 rounded-lg border border-gray-600 bg-gray-800 px-3 
 
 export default function ContactsPage() {
   const navigate = useNavigate();
+  const user = useAuth()?.user;
+  const canImport = user?.role === "admin" && user.features?.includes("crm");
+  const [showImport, setShowImport] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [params, setParams] = useSearchParams();
   const search = params.get("search") || "";
   const type = params.get("type") || "";
@@ -25,7 +31,7 @@ export default function ContactsPage() {
       .then(({ data }) => { if (!signal.aborted) setResult({ page, search, type, status, data }); })
       .catch(() => { if (!signal.aborted) setResult({ page, search, type, status, error: true }); });
     return () => controller.abort();
-  }, [page, search, type, status]);
+  }, [page, search, type, status, refreshVersion]);
 
   const current = result?.page === page && result.search === search && result.type === type && result.status === status ? result : null;
   const customers = current?.data?.customers ?? [];
@@ -40,8 +46,18 @@ export default function ContactsPage() {
       <SideBar selected={5} />
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 sm:px-7">
-          <PageHeader title="Kontakte" actions={<Link className="ui-button ui-button--primary"
-            data-tour="contacts-new" to="/Kontakte/new">Neuer Kontakt</Link>} />
+          <PageHeader title="Kontakte" actions={
+            <div className="flex flex-wrap items-center gap-2">
+              {canImport && <button type="button" className="ui-button" onClick={() => setShowImport(true)}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+                </svg>
+                Kontakte importieren
+              </button>}
+              <Link className="ui-button ui-button--primary" data-tour="contacts-new" to="/Kontakte/new">Neuer Kontakt</Link>
+            </div>
+          } />
           <div className="flex flex-wrap items-end gap-3">
             <form key={search} data-tour="contacts-search" className="flex min-w-0 flex-1 flex-wrap items-end gap-2"
               onSubmit={event => {
@@ -71,6 +87,9 @@ export default function ContactsPage() {
             </label>
           </div>
           <div data-tour="contacts-list">
+            {Number.isInteger(current?.data?.totalCustomers) && <p className="mb-2 text-sm text-gray-400">
+              {current.data.totalCustomers.toLocaleString("de-DE")} {current.data.totalCustomers === 1 ? "Kontakt" : "Kontakte"}
+            </p>}
             {!current && <p role="status" className="text-sm text-gray-400">Kontakte werden geladen …</p>}
             {current?.error && <p role="alert" className="ui-alert text-sm">Die Kontakte konnten nicht geladen werden.</p>}
             {current?.data && customers.length === 0 && <EmptyState>Keine passenden Kontakte gefunden.</EmptyState>}
@@ -113,6 +132,8 @@ export default function ContactsPage() {
           </nav>}
         </div>
       </main>
+      {showImport && canImport && <CustomerImportDialog onClose={() => setShowImport(false)}
+        onImported={() => setRefreshVersion(version => version + 1)} />}
     </div>
   );
 }

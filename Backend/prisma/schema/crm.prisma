@@ -64,6 +64,18 @@ model Customer {
   @@map("customers")
 }
 
+model CustomerImportBatch {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String @map("tenant_id") @db.Uuid
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  digest    String
+  result    Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([tenantId, digest])
+  @@map("customer_import_batches")
+}
+
 model CustomerAddress {
   id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId String @map("tenant_id") @db.Uuid

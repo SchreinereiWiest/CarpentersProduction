@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { prepareCustomerImport } from "../src/modules/customers/customer-import.validation.js";
 import { customerAddressId, customerContactData, firstCustomerAddress } from "../src/modules/customers/customer-contact.validation.js";
 
 import {
@@ -73,4 +74,27 @@ test("Postadresse braucht eine eigene aktive ID oder eine vollständige Erstansc
   assert.equal(firstCustomerAddress({ street: "Hauptstraße", postalCode: "12345", city: "Ulm" }).preferred, true);
   assert.equal(firstCustomerAddress({ street: "Hauptstraße", postalCode: "12345", city: "Ulm", useFirstAddressAsPostal: false }).preferred, false);
   assert.throws(() => firstCustomerAddress({ street: "Hauptstraße", useFirstAddressAsPostal: true }), { statusCode: 400 });
+});
+
+test("CSV-Vorbereitung validiert 1.000 Zeilen samt Postadresse und erzeugt einen stabilen Import-Schlüssel", () => {
+  const customers = Array.from({ length: 1000 }, (_, index) => ({
+    customerNumber: String(index).padStart(6, "0"), companyName: `Firma ${index}`,
+    salutation: "Fr.", name2: "Büro Süd", street: "Poststraße", postalCode: "01234", city: "Ulm",
+    newsletterOptIn: true
+  }));
+  const first = prepareCustomerImport({ customers });
+  assert.equal(first.rows.length, 1000);
+  assert.equal(first.rows[0].customer.customerNumber, "000000");
+  assert.equal(first.rows[0].customer.salutation, "frau");
+  assert.equal(first.rows[0].customer.newsletterOptIn, false);
+  assert.equal(first.rows[0].address.postalCode, "01234");
+  assert.ok(first.rows.every(row => row.preferred));
+
+  const withDifferentLineNumbers = prepareCustomerImport({
+    customers: customers.map(({ newsletterOptIn: _newsletter, ...row }) => row),
+    lineNumbers: customers.map((_, index) => index + 10)
+  });
+  assert.equal(withDifferentLineNumbers.digest, first.digest);
+  assert.equal(withDifferentLineNumbers.lineNumbers.at(-1), 1009);
+  assert.throws(() => prepareCustomerImport({ customers: [...customers, customers[0]] }), { statusCode: 400 });
 });
