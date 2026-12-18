@@ -4,6 +4,12 @@ enum CustomerStatus {
   inactive
 }
 
+enum CustomerSalutation {
+  herr
+  frau
+  neutral
+}
+
 model Customer {
   id             String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId       String  @map("tenant_id") @db.Uuid
@@ -12,6 +18,12 @@ model Customer {
   firstName   String? @map("first_name")
   lastName    String? @map("last_name")
   companyName String? @map("company_name")
+  salutation  CustomerSalutation?
+  academicTitle String? @map("academic_title")
+  name2 String? @map("name_2")
+
+  preferredPostalAddressId String? @map("preferred_postal_address_id") @db.Uuid
+  preferredPostalAddress CustomerAddress? @relation("CustomerPostalAddress", fields: [preferredPostalAddressId], references: [id], onDelete: SetNull)
 
   email         String?
   phoneMobile   String? @map("phone_mobile")
@@ -38,6 +50,7 @@ model Customer {
   appointments        Appointment[]
   files               File[]
   paperlessDocuments  PaperlessDocument[]
+  paperlessUploads    PaperlessCustomerUpload[]
   commissions         Commission[]
   commercialDocuments CommercialDocument[]
 
@@ -47,6 +60,7 @@ model Customer {
 
   @@unique([tenantId, id])
   @@unique([tenantId, customerNumber])
+  @@index([preferredPostalAddressId])
   @@map("customers")
 }
 
@@ -68,6 +82,7 @@ model CustomerAddress {
   parkingInfo       String? @map("parking_info")
 
   appointments Appointment[]
+  preferredBy Customer[] @relation("CustomerPostalAddress")
 
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")

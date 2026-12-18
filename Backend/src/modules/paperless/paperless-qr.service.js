@@ -126,20 +126,33 @@ async function requestPaperlessSplit(remoteDocumentId, plan) {
   }
 }
 
+const unassignedQrDocument = id => ({
+  id, status: { notIn: ["linked", "dismissed"] }, qrStatus: { not: "splitting" }
+});
+
+async function hasPendingCustomerUpload(remoteDocumentId) {
+  return Boolean(await prisma.paperlessCustomerUpload.findFirst({
+    where: { remoteDocumentId, status: "assignment_pending" },
+    select: { id: true }
+  }));
+}
+
 export async function enqueuePaperlessQrInspection(document) {
+  if (await hasPendingCustomerUpload(document.remoteDocumentId)) return false;
   const configuration = await getPaperlessConfiguration();
   if (!configuration.autoAssignQr) {
-    await prisma.paperlessDocument.update({
-      where: { id: document.id },
+    await prisma.paperlessDocument.updateMany({
+      where: unassignedQrDocument(document.id),
       data: { status: "inbox", qrStatus: "disabled", qrError: null }
     });
     return false;
   }
   const base = process.env.PAPERLESS_INTERNAL_BASE_URL || "http://carpenters-backend:5000/api/internal/paperless";
-  await prisma.paperlessDocument.update({
-    where: { id: document.id },
+  const updated = await prisma.paperlessDocument.updateMany({
+    where: unassignedQrDocument(document.id),
     data: { status: "processing", qrStatus: "queued", qrError: null }
   });
+  if (!updated.count) return false;
   await pushValkeyJob(process.env.MEASUREMENT_OCR_QUEUE || "measurement:ocr:jobs", {
     schemaVersion: 1,
     type: "paperless-document-qr",
@@ -229,9 +242,12 @@ export async function applyPaperlessQrResult(documentId, body) {
   const document = await prisma.paperlessDocument.findFirst({ where: { id: documentId } });
   if (!document) return { accepted: false, missing: true };
   if (document.status === "dismissed") return { accepted: true, assigned: false, dismissed: true };
+  if (document.status === "linked" || await hasPendingCustomerUpload(document.remoteDocumentId)) {
+    return { accepted: true, assigned: document.status === "linked" };
+  }
   if (body.error) {
-    await prisma.paperlessDocument.update({
-      where: { id: document.id },
+    await prisma.paperlessDocument.updateMany({
+      where: unassignedQrDocument(document.id),
       data: { status: "inbox", qrStatus: "failed", qrError: String(body.error).slice(0, 2000) }
     });
     return { accepted: true, assigned: false };
@@ -253,13 +269,24 @@ export async function applyPaperlessQrResult(documentId, body) {
   const splitPlan = buildPaperlessSplitPlan(assignments, pageCount);
 
   if (splitPlan) {
-    await requestPaperlessSplit(document.remoteDocumentId, splitPlan);
+    const claimed = await prisma.paperlessDocument.updateMany({
+      where: unassignedQrDocument(document.id),
+      data: { status: "processing", qrStatus: "splitting" }
+    });
+    if (!claimed.count) return { accepted: true, assigned: false };
+    try {
+      await requestPaperlessSplit(document.remoteDocumentId, splitPlan);
+    } catch (error) {
+      await prisma.paperlessDocument.updateMany({
+        where: { id: document.id, status: "processing", qrStatus: "splitting" },
+        data: { status: "inbox", qrStatus: "failed", qrError: String(error.message).slice(0, 2000) }
+      });
+      throw error;
+    }
     await prisma.$transaction(async transaction => {
-      await transaction.paperlessDocument.update({
-        where: { id: document.id },
+      const updated = await transaction.paperlessDocument.updateMany({
+        where: { id: document.id, status: "processing", qrStatus: "splitting" },
         data: {
-          status: "processing",
-          qrStatus: "splitting",
           qrPayload: {
             detectedAssignments: assignments.length,
             splitPageRanges: splitPlan.pages.map(pages => [pages[0], pages.at(-1)])
@@ -267,6 +294,7 @@ export async function applyPaperlessQrResult(documentId, body) {
           qrError: null
         }
       });
+      if (!updated.count) return;
       await transaction.auditLog.create({
         data: {
           action: "paperless.document.auto_split",
@@ -284,8 +312,8 @@ export async function applyPaperlessQrResult(documentId, body) {
   }
 
   if (!assignment) {
-    await prisma.paperlessDocument.update({
-      where: { id: document.id },
+    await prisma.paperlessDocument.updateMany({
+      where: unassignedQrDocument(document.id),
       data: {
         status: "inbox",
         qrStatus: values.length ? "invalid" : "none",
@@ -299,9 +327,9 @@ export async function applyPaperlessQrResult(documentId, body) {
     return { accepted: true, assigned: false };
   }
 
-  await prisma.$transaction(async transaction => {
-    await transaction.paperlessDocument.update({
-      where: { id: document.id },
+  const assigned = await prisma.$transaction(async transaction => {
+    const updated = await transaction.paperlessDocument.updateMany({
+      where: unassignedQrDocument(document.id),
       data: {
         projectId: assignment.projectId,
         customerId: assignment.customerId,
@@ -324,6 +352,7 @@ export async function applyPaperlessQrResult(documentId, body) {
         linkedAt: new Date()
       }
     });
+    if (!updated.count) return false;
     await transaction.auditLog.create({
       data: {
         action: "paperless.document.auto_link",
@@ -339,8 +368,9 @@ export async function applyPaperlessQrResult(documentId, body) {
         }
       }
     });
+    return true;
   });
-  return { accepted: true, assigned: true };
+  return { accepted: true, assigned };
 }
 
 export async function applyLocalDocumentQrResult(fileId, body) {

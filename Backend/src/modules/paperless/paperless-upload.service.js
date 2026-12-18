@@ -60,7 +60,7 @@ export function isSupportedPaperlessUpload(file) {
   return false;
 }
 
-const safeUploadName = value => {
+export const safeUploadName = value => {
   const baseName = path.basename(String(value || "document"))
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .slice(0, 240);
@@ -77,8 +77,8 @@ async function importConsumedDocument(remoteDocumentId) {
     try {
       await enqueuePaperlessQrInspection(document);
     } catch (error) {
-      await prisma.paperlessDocument.update({
-        where: { id: document.id },
+      await prisma.paperlessDocument.updateMany({
+        where: { id: document.id, status: { notIn: ["linked", "dismissed"] } },
         data: { status: "inbox", qrStatus: "failed", qrError: String(error.message || error).slice(0, 2000) }
       });
     }
@@ -86,7 +86,7 @@ async function importConsumedDocument(remoteDocumentId) {
   return document;
 }
 
-export async function uploadPaperlessDocument(file, actor) {
+export async function requestPaperlessUpload(file, { title, configuration } = {}) {
   if (!isSupportedPaperlessUpload(file)) {
     throw new PaperlessError("Bitte eine gültige PDF- oder JPEG-Datei auswählen.", 415, "PAPERLESS_UPLOAD_TYPE_INVALID");
   }
@@ -94,16 +94,37 @@ export async function uploadPaperlessDocument(file, actor) {
   const fileName = safeUploadName(file.originalname);
   const form = new FormData();
   form.append("document", new Blob([file.buffer], { type: file.mimetype }), fileName);
+  if (title) form.append("title", title);
   const { data } = await paperlessJson("documents/post_document/", {
     method: "POST",
     body: form,
-    timeoutMs: 90_000
+    timeoutMs: 90_000,
+    configuration
   });
   const taskId = paperlessUploadTaskId(data);
   if (!taskId) {
     throw new PaperlessError("Paperless hat keine gültige Verarbeitungs-ID zurückgegeben.", 424, "PAPERLESS_UPLOAD_TASK_INVALID");
   }
 
+  return taskId;
+}
+
+export async function inspectPaperlessUpload(taskId, configuration) {
+  const { data } = await paperlessJson(`tasks/?task_id=${encodeURIComponent(taskId)}`, { timeoutMs: 5_000, configuration });
+  const task = taskList(data).find(item => String(item.task_id || item.taskId) === taskId);
+  const state = String(task?.status || "").toUpperCase();
+  if (TASK_FAILURE_STATES.has(state)) return { status: "failed" };
+  if (!TASK_SUCCESS_STATES.has(state)) return { status: "processing" };
+  const remoteDocumentId = paperlessTaskDocumentId(task);
+  if (!remoteDocumentId) {
+    throw new PaperlessError("Paperless hat keine Dokument-ID für den Upload zurückgegeben.", 424, "PAPERLESS_UPLOAD_DOCUMENT_MISSING");
+  }
+  return { status: "imported", remoteDocumentId };
+}
+
+export async function uploadPaperlessDocument(file, actor) {
+  const taskId = await requestPaperlessUpload(file);
+  const fileName = safeUploadName(file.originalname);
   await prisma.auditLog.create({
     data: {
       actorUserId: actor.id,
@@ -115,23 +136,18 @@ export async function uploadPaperlessDocument(file, actor) {
 
   for (let attempt = 0; attempt < MAX_TASK_POLLS; attempt += 1) {
     if (attempt > 0) await delay(TASK_POLL_INTERVAL_MS);
-    let taskData;
+    let result;
     try {
-      ({ data: taskData } = await paperlessJson(`tasks/?task_id=${encodeURIComponent(taskId)}`, { timeoutMs: 5_000 }));
-    } catch {
+      result = await inspectPaperlessUpload(taskId);
+    } catch (error) {
+      if (error.code === "PAPERLESS_UPLOAD_DOCUMENT_MISSING") throw error;
       break;
     }
-    const task = taskList(taskData).find(item => String(item.task_id || item.taskId) === taskId);
-    if (!task) continue;
-    const state = String(task.status || "").toUpperCase();
-    if (TASK_FAILURE_STATES.has(state)) {
+    if (result.status === "failed") {
       throw new PaperlessError("Paperless konnte das Dokument nicht verarbeiten.", 422, "PAPERLESS_CONSUMPTION_FAILED");
     }
-    if (!TASK_SUCCESS_STATES.has(state)) continue;
-    const remoteDocumentId = paperlessTaskDocumentId(task);
-    if (!remoteDocumentId) {
-      throw new PaperlessError("Paperless hat keine Dokument-ID für den Upload zurückgegeben.", 424, "PAPERLESS_UPLOAD_DOCUMENT_MISSING");
-    }
+    if (result.status !== "imported") continue;
+    const { remoteDocumentId } = result;
     const document = await importConsumedDocument(remoteDocumentId);
     await prisma.auditLog.create({
       data: {

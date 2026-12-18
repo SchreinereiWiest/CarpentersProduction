@@ -26,9 +26,19 @@ export const appointmentStatusLabels = {
 
 export const customerStatusLabels = { active: "Aktiv", inactive: "Inaktiv", lead: "Interessent" };
 
+export const customerSalutationLabels = { herr: "Herr", frau: "Frau", neutral: "Keine (neutral)" };
+
+const joinParts = (...parts) => parts.map(value => value?.trim()).filter(Boolean).join(" ");
+export const customerPersonName = customer => joinParts(customer?.firstName, customer?.lastName);
+export const customerAddressLabel = address => [
+  joinParts(address?.street, address?.houseNumber),
+  joinParts(address?.postalCode, address?.city)
+].filter(Boolean).join(", ");
+
 export const customerDisplayName = customer =>
-  customer?.companyName
-  || [customer?.firstName, customer?.lastName].filter(Boolean).join(" ")
+  customer?.companyName?.trim()
+  || customerPersonName(customer)
+  || customer?.name2?.trim()
   || "Unbenannter Kunde";
 
 export const actorDisplayName = actor =>

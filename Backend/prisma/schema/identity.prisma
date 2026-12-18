@@ -120,6 +120,8 @@ model TenantLicense {
 }
 
 model User {
+  paperlessCustomerUploads PaperlessCustomerUpload[]
+
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
   firstName String? @map("first_name")

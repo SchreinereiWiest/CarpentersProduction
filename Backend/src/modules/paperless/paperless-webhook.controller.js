@@ -57,8 +57,8 @@ export async function receivePaperlessWebhook(req, res) {
     try {
       await enqueuePaperlessQrInspection(document);
     } catch (error) {
-      await prisma.paperlessDocument.update({
-        where: { id: document.id },
+      await prisma.paperlessDocument.updateMany({
+        where: { id: document.id, status: { notIn: ["linked", "dismissed"] } },
         data: { status: "inbox", qrStatus: "failed", qrError: error.message.slice(0, 2000) }
       });
     }

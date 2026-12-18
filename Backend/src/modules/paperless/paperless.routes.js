@@ -1,6 +1,7 @@
 import express from "express";
 import multer from "multer";
 
+import { authorizeCustomer } from "../../middleware/resourceAuthorization.middleware.js";
 import { authenticate, authorizeRoles, requireFeature } from "../../middleware/auth.middleware.js";
 import {
   authorizePaperlessDocument,
@@ -37,7 +38,35 @@ import {
   testPaperlessConnection
 } from "./paperless-settings.controller.js";
 
+import {
+  checkCustomerPaperlessAvailability, listCustomerPaperlessUploads, PAPERLESS_UPLOAD_UUID,
+  presentCustomerPaperlessUpload, retryCustomerPaperlessUpload, submitCustomerPaperlessUpload
+} from "./paperless-customer-upload.service.js";
+
 const router = express.Router();
+
+function customerContext(req, res, next) {
+  const id = req.params.customerId;
+  if (!PAPERLESS_UPLOAD_UUID.test(id || "")) return res.status(400).json({ message: "Ungültige Kunden-ID." });
+  return authorizeCustomer("customerId")(req, res, next);
+}
+
+const checkCustomerUploadFeature = (req, res, next) => req.query.customerId === undefined
+  ? next()
+  : requireFeature("crm")(req, res, next);
+
+function prepareCustomerUpload(req, res, next) {
+  if (req.query.customerId === undefined) return next();
+  if (typeof req.query.customerId !== "string") return res.status(400).json({ message: "Ungültige Kunden-ID." });
+  req.params.customerId = req.query.customerId;
+  return customerContext(req, res, next);
+}
+
+async function uploadDocument(req, res) {
+  if (!req.authorizedCustomer) return uploadPaperlessDocument(req, res);
+  const result = await submitCustomerPaperlessUpload(req.file, req.user, req.authorizedCustomer.id, req.body);
+  return res.status(result.status === "linked" ? 201 : 202).json({ upload: presentCustomerPaperlessUpload(result) });
+}
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024, files: 1 },
@@ -74,7 +103,19 @@ router.get("/status", getPaperlessStatus);
 router.get("/documents", listPaperlessDocuments);
 router.get("/local-documents", listLocalDocuments);
 router.post("/sync", syncPaperlessNow);
-router.post("/upload", receiveUpload, uploadPaperlessDocument);
+router.post("/upload", checkCustomerUploadFeature, prepareCustomerUpload, receiveUpload, uploadDocument);
+router.get("/customer-uploads/availability", requireFeature("crm"), async (_req, res) => {
+  await checkCustomerPaperlessAvailability();
+  res.json({ connected: true });
+});
+router.get("/customer-uploads/:customerId", requireFeature("crm"), customerContext, async (req, res) => {
+  res.json({ uploads: await listCustomerPaperlessUploads(req.authorizedCustomer.id) });
+});
+router.post("/customer-uploads/:customerId/:id/retry", requireFeature("crm"), customerContext, async (req, res) => {
+  if (!PAPERLESS_UPLOAD_UUID.test(req.params.id)) return res.status(400).json({ message: "Ungültige Upload-ID." });
+  const upload = await retryCustomerPaperlessUpload(req.authorizedCustomer.id, req.params.id);
+  return res.json({ upload: presentCustomerPaperlessUpload(upload) });
+});
 router.get("/assignment-options", getAssignmentOptions);
 router.put("/documents/:documentId/assignment", updatePaperlessAssignment);
 router.put("/documents/:documentId/assignee", updatePaperlessAssignee);

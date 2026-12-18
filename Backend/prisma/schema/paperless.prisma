@@ -101,3 +101,33 @@ model PaperlessDocument {
   @@index([assignedToId, status])
   @@map("paperless_documents")
 }
+
+model PaperlessCustomerUpload {
+  id         String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String @map("tenant_id") @db.Uuid
+  customerId String @map("customer_id") @db.Uuid
+  customer Customer @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Cascade)
+
+  requestId String @map("request_id") @db.Uuid
+  projectId String? @map("project_id") @db.Uuid
+  actorId   String? @map("actor_id") @db.Uuid
+  actor     User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  fileName String @map("file_name")
+  checksum String
+  integrationUrl String @map("integration_url")
+  taskId String? @map("task_id") @db.Uuid
+  remoteDocumentId Int? @map("remote_document_id")
+  documentId String? @map("document_id") @db.Uuid
+
+  status String @default("submitting")
+  error String?
+  nextAttemptAt DateTime @map("next_attempt_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, requestId])
+  @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, status, nextAttemptAt])
+  @@map("paperless_customer_uploads")
+}

@@ -12,6 +12,42 @@ const upload = multer({
     storage: multer.memoryStorage()
 });
 
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const canManageCrmFiles = req => ["admin", "manager"].includes(req.user?.role) && req.license?.features?.includes("crm");
+const CUSTOMER_FILE_LIMIT = 50 * 1024 * 1024;
+const customerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: CUSTOMER_FILE_LIMIT, files: 1 } });
+
+const receiveUpload = (req, res, next) => {
+    const parser = req.query.entity === "customer" ? customerUpload : upload;
+    parser.single("file")(req, res, error => {
+        if (error?.code === "LIMIT_FILE_SIZE") {
+            return res.status(413).json({ message: "Kundendateien dürfen höchstens 50 MB groß sein." });
+        }
+        next(error);
+    });
+};
+
+const validateCustomerUpload = (req, res, next) => {
+    if (req.body?.entity !== "customer") return next();
+    if (typeof req.body.entityId !== "string" || !uuid.test(req.body.entityId)) {
+        return res.status(400).json({ message: "Ungültige Kunden-ID." });
+    }
+    if (!req.file?.size) return res.status(400).json({ message: "Bitte eine Datei auswählen, die Inhalt hat." });
+    if (req.file.size > CUSTOMER_FILE_LIMIT) return res.status(413).json({ message: "Kundendateien dürfen höchstens 50 MB groß sein." });
+    if (req.body.requestId !== undefined && (typeof req.body.requestId !== "string" || !uuid.test(req.body.requestId))) {
+        return res.status(400).json({ message: "Ungültige Upload-ID." });
+    }
+    if (req.body.projectId !== undefined) return res.status(400).json({ message: "Kundendateien werden direkt dem Kunden zugeordnet." });
+    const fileName = (typeof req.body.fileName === "string" ? req.body.fileName.trim() : "") || req.file.originalname;
+    if (fileName.length > 240 || /[\u0000-\u001f\u007f/\\]/.test(fileName)) {
+        return res.status(400).json({ message: "Der Anzeigename ist ungültig oder länger als 240 Zeichen." });
+    }
+    req.body.fileName = fileName;
+    req.body.originalName = typeof req.body.originalName === "string" ? req.body.originalName.slice(0, 240) : req.file.originalname;
+    req.body.mimeType = req.file.mimetype;
+    next();
+};
+
 const shopImageUpload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -55,6 +91,9 @@ const PROJECT_IMPORT_CATEGORIES = Object.freeze({
 const router = express.Router();
 
 const requireUploadModule = (req, res, next) => {
+    if (req.body?.entity === "customer" && canManageCrmFiles(req)) {
+        return requireFeature("crm")(req, res, next);
+    }
     const feature = req.body?.entity === "shop"
         ? "shop"
         : req.body?.entity === "management"
@@ -65,6 +104,9 @@ const requireUploadModule = (req, res, next) => {
 
 const requireAuthorizedFileModule = (req, res, next) => {
     const category = req.authorizedFile?.category;
+    if (req.authorizedFile?.customer && !req.authorizedFile.project && !category && canManageCrmFiles(req)) {
+        return requireFeature("crm")(req, res, next);
+    }
     const feature = category === "management-document"
         ? "business-management"
         : category === "shop"
@@ -82,7 +124,7 @@ router.post(
     createUpload
 );
 
-router.post("/upload", authenticate, upload.single("file"), requireUploadModule, authorizeUploadTarget, createUpload);
+router.post("/upload", authenticate, receiveUpload, requireUploadModule, validateCustomerUpload, authorizeUploadTarget, createUpload);
 
 router.post(
     "/project-import-asset",

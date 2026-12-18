@@ -3,6 +3,7 @@ import WorkAssignmentModal from "../../assignments/WorkAssignmentModal.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import QRCode from "qrcode";
+import DocumentUploadDialog from "../../../shared/components/DocumentUploadDialog.jsx";
 import PaperlessDocumentViewer from "../../../shared/components/PaperlessDocumentViewer.jsx";
 import { createPaperlessQrPdf, PAPERLESS_QR_PAPER_FORMATS } from "./paperlessQrPdf.js";
 import { DOCUMENT_DEFAULTS } from "../defaults/ui.defaults.js";
@@ -173,72 +174,24 @@ function AssignmentDialog({ document, library = false, onClose, onAssigned }) {
 }
 
 function ManualDocumentUploadDialog({ connected = true, onClose, onPaperlessUploaded, onLocalUploaded }) {
-    const [storage, setStorage] = useState(connected ? "dms" : "carpenters");
-    const [file, setFile] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
+    const targets = [
+        { id: "paperless", label: "DMS · Paperless", description: "Im Paperless-Dokumenteingang speichern und auf QR-Codes prüfen.",
+            disabled: connected ? "" : "Paperless ist nicht verbunden." },
+        { id: "carpenters", label: "Carpenters", description: "In Garage/S3 und im gemeinsamen Dokumenteingang speichern." }
+    ].map(target => ({ ...target, maxBytes: DOCUMENT_DEFAULTS.maxBytes, mimeTypes: DOCUMENT_DEFAULTS.mimeTypes }));
 
-    useEffect(() => {
-        const closeOnEscape = event => event.key === "Escape" && !busy && onClose();
-        window.addEventListener("keydown", closeOnEscape);
-        return () => window.removeEventListener("keydown", closeOnEscape);
-    }, [busy, onClose]);
-
-    const chooseFile = event => {
-        const selected = event.target.files?.[0] || null;
-        setError("");
-        if (selected && (selected.size > DOCUMENT_DEFAULTS.maxBytes || !DOCUMENT_DEFAULTS.mimeTypes.includes(selected.type))) {
-            setFile(null);
-            event.target.value = "";
-            setError("Bitte eine gültige PDF- oder JPEG-Datei mit maximal 50 MB auswählen.");
-            return;
-        }
-        setFile(selected);
+    const upload = async ({ target, file, onUploadProgress }) => {
+        const body = new FormData();
+        body.append(target === "paperless" ? "document" : "file", file, file.name);
+        if (target === "carpenters") body.append("fileName", file.name);
+        const { data } = await axios.post(target === "paperless" ? "/api/paperless/upload" : "/api/files/management-document",
+            body, { onUploadProgress });
+        return data;
     };
 
-    const submit = async event => {
-        event.preventDefault();
-        if (!file || busy) return;
-        setBusy(true);
-        setError("");
-        try {
-            const body = new FormData();
-            if (storage === "dms") {
-                body.append("document", file, file.name);
-                const { data } = await axios.post("/api/paperless/upload", body);
-                await onPaperlessUploaded(data);
-            } else {
-                body.append("file", file, file.name);
-                body.append("fileName", file.name);
-                await axios.post("/api/files/management-document", body);
-                await onLocalUploaded();
-            }
-            onClose();
-        } catch (uploadError) {
-            setError(uploadError.response?.data?.message || "Der Beleg konnte nicht hochgeladen werden.");
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    return (
-        <div className="fixed inset-0 z-[70] grid place-items-center bg-black/75 p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && !busy && onClose()}>
-            <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="manual-document-upload-title" className="w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl sm:p-6">
-                <div className="flex items-start justify-between gap-4"><div><h2 id="manual-document-upload-title" className="text-xl font-semibold">Beleg manuell hochladen</h2><p className="mt-1 text-sm text-slate-400">Speicherort auswählen und anschließend PDF oder JPEG hochladen.</p></div><button type="button" disabled={busy} onClick={onClose} aria-label="Upload schließen" className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 disabled:opacity-40">✕</button></div>
-
-                {error && <p role="alert" className="mt-4 rounded-lg border border-red-900 bg-red-950/40 p-3 text-sm text-red-300">{error}</p>}
-
-                <fieldset className="mt-5"><legend className="mb-2 text-sm font-medium text-slate-300">Speicherort</legend><div className="grid gap-3 sm:grid-cols-2">
-                    <button type="button" disabled={!connected} aria-label="Speicherort DMS Paperless" aria-pressed={storage === "dms"} onClick={() => setStorage("dms")} className={`rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${storage === "dms" ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500" : "border-slate-700 hover:bg-slate-800"}`}><span className="block font-semibold text-slate-100">DMS · Paperless</span><span className="mt-1 block text-xs leading-5 text-slate-400">Direkt an Paperless senden, ohne Kopie in Garage/S3. Danach folgen QR-Prüfung und Zuordnung.</span></button>
-                    <button type="button" aria-label="Speicherort Carpenters" aria-pressed={storage === "carpenters"} onClick={() => setStorage("carpenters")} className={`rounded-xl border p-4 text-left transition ${storage === "carpenters" ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500" : "border-slate-700 hover:bg-slate-800"}`}><span className="block font-semibold text-slate-100">Carpenters</span><span className="mt-1 block text-xs leading-5 text-slate-400">Intern in Garage/S3 speichern und anschließend hier im gemeinsamen Eingang zuordnen.</span></button>
-                </div></fieldset>
-
-                <label className="mt-5 block cursor-pointer rounded-xl border border-dashed border-slate-600 bg-slate-950/50 p-6 text-center hover:border-blue-500"><span className="block text-sm font-medium text-slate-200">{file ? file.name : "PDF oder JPEG auswählen"}</span><span className="mt-1 block text-xs text-slate-500">Maximal 50 MB</span><input aria-label="Belegdatei auswählen" type="file" accept="application/pdf,image/jpeg" className="sr-only" onChange={chooseFile} disabled={busy} /></label>
-
-                <div className="mt-6 flex flex-wrap justify-end gap-3"><button type="button" disabled={busy} onClick={onClose} className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-40">Abbrechen</button><button type="submit" disabled={!file || busy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-40">{busy ? storage === "dms" ? "Paperless verarbeitet …" : "Wird gespeichert …" : storage === "dms" ? "An Paperless senden" : "In Carpenters speichern"}</button></div>
-            </form>
-        </div>
-    );
+    return <DocumentUploadDialog title="Beleg manuell hochladen" targets={targets}
+        initialTarget={connected ? "paperless" : "carpenters"} onClose={onClose} onUpload={upload}
+        onUploaded={(result, target) => target === "paperless" ? onPaperlessUploaded(result) : onLocalUploaded()} />;
 }
 
 const DocumentCard = ({ document, library = false, onOpen, onAssign, onAssignUser, onUnlink, onDismiss, onDeleteRemote }) => (

@@ -110,17 +110,17 @@ describe("Paperless-Dokumentbereich", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Beleg hochladen" }));
     expect(screen.getByRole("dialog", { name: "Beleg manuell hochladen" })).toBeInTheDocument();
     const dmsFile = new File(["%PDF-test"], "rechnung.pdf", { type: "application/pdf" });
-    fireEvent.change(screen.getByLabelText("Belegdatei auswählen"), { target: { files: [dmsFile] } });
-    fireEvent.click(screen.getByRole("button", { name: "An Paperless senden" }));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/paperless/upload", expect.any(FormData)));
+    fireEvent.change(screen.getByLabelText("Datei auswählen"), { target: { files: [dmsFile] } });
+    fireEvent.click(screen.getByRole("button", { name: "Hochladen" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/paperless/upload", expect.any(FormData), expect.objectContaining({ onUploadProgress: expect.any(Function) })));
     expect(await screen.findByRole("status")).toHaveTextContent("an Paperless übergeben");
 
     fireEvent.click(screen.getByRole("button", { name: "Beleg hochladen" }));
-    fireEvent.click(screen.getByRole("button", { name: "Speicherort Carpenters" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Carpenters/ }));
     const localFile = new File(["%PDF-local"], "interner-beleg.pdf", { type: "application/pdf" });
-    fireEvent.change(screen.getByLabelText("Belegdatei auswählen"), { target: { files: [localFile] } });
-    fireEvent.click(screen.getByRole("button", { name: "In Carpenters speichern" }));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/files/management-document", expect.any(FormData)));
+    fireEvent.change(screen.getByLabelText("Datei auswählen"), { target: { files: [localFile] } });
+    fireEvent.click(screen.getByRole("button", { name: "Hochladen" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith("/api/files/management-document", expect.any(FormData), expect.objectContaining({ onUploadProgress: expect.any(Function) })));
     expect(await screen.findByRole("heading", { name: "Dokumenteingang" })).toBeInTheDocument();
     expect(await screen.findByRole("status")).toHaveTextContent("auf einen QR-Code geprüft");
   });

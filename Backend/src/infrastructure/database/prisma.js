@@ -71,6 +71,7 @@ const TENANT_DELEGATES = new Set([
     "paperlessConfiguration",
     "paperlessFolder",
     "paperlessDocument",
+    "paperlessCustomerUpload",
     "contactHistoryConfiguration",
     "freePbxConfiguration",
     "phoneCall",

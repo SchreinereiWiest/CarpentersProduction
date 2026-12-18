@@ -1,5 +1,6 @@
 import prisma, { systemPrisma } from "../../infrastructure/database/prisma.js";
 import { runWithTenant } from "../../infrastructure/database/tenant-context.js";
+import { processCustomerPaperlessUploads } from "./paperless-customer-upload.service.js";
 import { enqueuePaperlessQrInspection } from "./paperless-qr.service.js";
 import {
   getPaperlessConfiguration,
@@ -13,8 +14,8 @@ const PAGE_SIZE = 100;
 const MAX_PAGES_PER_RUN = 20;
 
 async function markQueueFailure(document, error) {
-  await prisma.paperlessDocument.update({
-    where: { id: document.id },
+  await prisma.paperlessDocument.updateMany({
+    where: { id: document.id, status: { notIn: ["linked", "dismissed"] } },
     data: {
       status: "inbox",
       qrStatus: "failed",
@@ -121,9 +122,14 @@ async function syncAllTenants() {
   for (const tenant of tenants) {
     await runWithTenant(
       { tenantId: tenant.id, userId: "paperless-sync-worker" },
-      () => syncPaperlessDocuments().catch(error => {
-        console.error(`Paperless sync failed for tenant ${tenant.id}:`, error.message);
-      })
+      async () => {
+        await processCustomerPaperlessUploads().catch(error => {
+          console.error(`Paperless customer uploads failed for tenant ${tenant.id}:`, error.message);
+        });
+        await syncPaperlessDocuments().catch(error => {
+          console.error(`Paperless sync failed for tenant ${tenant.id}:`, error.message);
+        });
+      }
     );
   }
 }

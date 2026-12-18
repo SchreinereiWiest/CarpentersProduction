@@ -7,15 +7,33 @@ import crypto from "crypto";
 import prisma from "../infrastructure/database/prisma.js";
 
 import { s3Upload } from "../infrastructure/storage/s3.js"
-import { processStorageDeletions } from "../infrastructure/storage/storage-deletion.service.js";
+import { enqueueStorageDeletions, processStorageDeletions } from "../infrastructure/storage/storage-deletion.service.js";
 import { getTenantId } from "../infrastructure/database/tenant-context.js";
 import { publishFileChange } from "../modules/files/file-change-events.service.js";
 import { enqueueLocalDocumentQrInspection } from "../modules/paperless/paperless-qr.service.js";
 
 import { collectUnusedProjectObjects, lockProjectFiles, rememberDeletedFileVersion } from "../modules/projects/project-file-versions.js";
 
+async function getCustomerUploadByRequest(requestId) {
+    return prisma.file.findUnique({
+        where: { tenantId_uploadRequestId: { uploadRequestId: requestId } },
+        include: { storageObject: { select: { objectKey: true } } }
+    });
+}
+
+function reuseCustomerUpload(res, uploaded, customerId, file) {
+    if (uploaded.customerId !== customerId || uploaded.deletedAt || uploaded.fileSize !== file.size || uploaded.mimeType !== file.mimetype) {
+        return res.status(409).json({ message: "Diese Upload-ID gehört zu einer anderen oder gelöschten Datei." });
+    }
+    const { storageObject, ...fileEntry } = uploaded;
+    return res.json({ success: true, objectKey: storageObject.objectKey, fileEntry });
+}
+
 export async function createUpload(req, res) {
 
+    const customerId = req.authorizedCustomer?.id;
+    const uploadRequestId = customerId ? req.body.requestId : undefined;
+    let storageObject;
     try {
 
         /*
@@ -41,6 +59,10 @@ export async function createUpload(req, res) {
         } = req.body;
 
         const parsedFileSize = file.size;
+        if (uploadRequestId) {
+            const previous = await getCustomerUploadByRequest(uploadRequestId);
+            if (previous) return reuseCustomerUpload(res, previous, customerId, file);
+        }
 
 
         /*
@@ -55,7 +77,7 @@ export async function createUpload(req, res) {
                 break;
 
             case "customer":
-                prefix = `customers/${entityId}`;
+                prefix = `customers/${req.authorizedCustomer.id}`;
                 break;
 
             case "shop":
@@ -87,7 +109,7 @@ export async function createUpload(req, res) {
          * --------------------------------------------------
          */
 
-        const storageObject = await prisma.s3Object.create({
+        storageObject = await prisma.s3Object.create({
 
             data: {
 
@@ -155,11 +177,13 @@ export async function createUpload(req, res) {
                     customerId: entity === "project"
                         ? req.authorizedProject.customerId
                         : entity === "customer"
-                            ? entityId
+                            ? req.authorizedCustomer.id
                             : null,
                     storageObjectId: storageObject.id,
+                    uploadRequestId,
                     uploadedById: req.user.id,
                     fileName,
+                    originalName: entity === "customer" ? req.body.originalName || null : undefined,
                     mimeType: mimeType || file.mimetype,
                     fileSize: parsedFileSize,
                     // uploadCategory is set by a dedicated, role-protected route.
@@ -213,6 +237,22 @@ export async function createUpload(req, res) {
 
     }
     catch (error) {
+        if (customerId && storageObject) {
+            try {
+                await prisma.$transaction(async transaction => {
+                    const removed = await transaction.s3Object.deleteMany({
+                        where: { id: storageObject.id, files: { none: {} } }
+                    });
+                    if (removed.count) await enqueueStorageDeletions(transaction, [storageObject]);
+                });
+                if (uploadRequestId && error.code === "P2002") {
+                    const previous = await getCustomerUploadByRequest(uploadRequestId);
+                    if (previous) return reuseCustomerUpload(res, previous, customerId, req.file);
+                }
+            } catch (cleanupError) {
+                console.error("Cleanup after customer upload failed:", cleanupError);
+            }
+        }
 
         console.error(
             "S3 upload failed:",
@@ -224,8 +264,7 @@ export async function createUpload(req, res) {
             error:
                 "File upload failed",
 
-            message:
-                error.message
+            message: customerId ? "Die Datei konnte nicht in Carpenters gespeichert werden." : error.message
 
         });
 
@@ -301,7 +340,9 @@ export async function streamFileContent(req, res) {
             Key: file.storageObject.objectKey
         }));
         res.set("Content-Type", object.ContentType || file.mimeType || "application/octet-stream");
-        res.set("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(file.fileName || "datei")}`);
+        const directCustomerFile = req.authorizedFile?.customer && !req.authorizedFile.project && !req.authorizedFile.category;
+        const disposition = directCustomerFile ? "attachment" : "inline";
+        res.set("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(file.fileName || "datei")}`);
         res.set("Cache-Control", "private, no-store, max-age=0");
         res.set("X-Content-Type-Options", "nosniff");
         if (object.ContentLength != null) res.set("Content-Length", String(object.ContentLength));

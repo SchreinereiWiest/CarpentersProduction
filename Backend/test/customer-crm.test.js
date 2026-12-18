@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { customerAddressId, customerContactData, firstCustomerAddress } from "../src/modules/customers/customer-contact.validation.js";
 
 import {
   appointmentData,
@@ -33,4 +34,43 @@ test("CRM appointments validate their time range", () => {
   });
   assert.equal(appointment.status, "planned");
   assert.equal(appointment.projectId, "project-1");
+});
+
+test("Kundenanlage verlangt nur den Nachnamen und normalisiert die neuen Stammdaten", () => {
+  assert.throws(() => customerContactData({ companyName: "Muster GmbH", lastName: " " }), {
+    statusCode: 400, field: "lastName", message: "Nachname ist erforderlich"
+  });
+  const result = customerContactData({ firstName: " ", lastName: " Müller ", name2: " Büro Süd ", academicTitle: " Dr. ", salutation: " Frau " });
+  assert.equal(result.firstName, null);
+  assert.equal(result.lastName, "Müller");
+  assert.equal(result.name2, "Büro Süd");
+  assert.equal(result.academicTitle, "Dr.");
+  assert.equal(result.salutation, "frau");
+  assert.throws(() => customerContactData({ lastName: "Müller", salutation: "Prof." }), { statusCode: 400, field: "salutation" });
+});
+
+test("Alte Firmen und Clients behalten fehlenden Nachnamen und neue optionale Felder", () => {
+  const updated = customerContactData({ notes: "Besprochen", lastName: " " }, { lastName: null, newsletterOptIn: true });
+  assert.equal(updated.lastName, null);
+  assert.equal(updated.name2, undefined);
+  assert.equal(updated.newsletterOptIn, undefined);
+  assert.throws(() => customerContactData({ lastName: null }, { lastName: "Müller" }), { statusCode: 400 });
+});
+
+test("Newsletter setzt das Datum nur bei neuer Zustimmung und löscht es beim Abmelden", () => {
+  const result = customerContactData({ lastName: "Müller", newsletterOptIn: true }, { lastName: "Müller", newsletterOptIn: false });
+  assert.ok(result.newsletterOptInAt instanceof Date);
+  assert.equal(customerContactData({ newsletterOptIn: true }, { newsletterOptIn: true }).newsletterOptInAt, undefined);
+  assert.equal(customerContactData({ newsletterOptIn: false }, { newsletterOptIn: true }).newsletterOptInAt, null);
+  assert.throws(() => customerContactData({ lastName: "Müller", newsletterOptIn: "true" }), { statusCode: 400 });
+});
+
+test("Postadresse braucht eine eigene aktive ID oder eine vollständige Erstanschrift", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  assert.equal(customerAddressId(id, "preferredPostalAddressId", [{ id }]), id);
+  assert.throws(() => customerAddressId(id, "addressId", []), { statusCode: 400, field: "addressId" });
+  assert.deepEqual(firstCustomerAddress({}), { address: null, preferred: false });
+  assert.equal(firstCustomerAddress({ street: "Hauptstraße", postalCode: "12345", city: "Ulm" }).preferred, true);
+  assert.equal(firstCustomerAddress({ street: "Hauptstraße", postalCode: "12345", city: "Ulm", useFirstAddressAsPostal: false }).preferred, false);
+  assert.throws(() => firstCustomerAddress({ street: "Hauptstraße", useFirstAddressAsPostal: true }), { statusCode: 400 });
 });

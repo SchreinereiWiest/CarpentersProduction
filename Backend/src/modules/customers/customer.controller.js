@@ -1,4 +1,7 @@
 import prisma from "../../infrastructure/database/prisma.js";
+import {
+    customerAddressData, customerAddressId, customerContactData, firstCustomerAddress
+} from "./customer-contact.validation.js";
 
 const customerOrderBy = [
     { lastName: "asc" },
@@ -7,7 +10,8 @@ const customerOrderBy = [
 
 const customerListInclude = {
     addresses: {
-        where: { deletedAt: null }
+        where: { deletedAt: null },
+        orderBy: { createdAt: "asc" }
     }
 };
 
@@ -48,71 +52,44 @@ export const createCustomerDisplayStatusWhere = status => {
     };
 };
 
-// Api endpoint für alle Kunden felder
+function customerSaveError(res, error) {
+    if (error.statusCode) {
+        return res.status(error.statusCode).json({ message: error.message, field: error.field });
+    }
+    if (error.code === "P2025" || error.code === "P2034") {
+        return res.status(409).json({ message: "Der Kontakt wurde parallel geändert. Bitte neu laden und erneut speichern." });
+    }
+    console.error("Kontakt konnte nicht gespeichert werden:", error);
+    return res.status(500).json({ message: "Der Kontakt konnte nicht gespeichert werden." });
+}
 
 export const newcustomer = async (req, res) => {
-
     try {
-
-        console.log(req.body);
-
-        if (!req.body.firstName || !req.body.lastName) {
-            return res.status(400).json({
-                error: "Vorname und Nachname sind erforderlich"
-            });
-        }
-        
-        const customer = await prisma.customer.create({
-
-            data: {
-
-                // Die Mandantenzuordnung kommt ausschließlich aus der
-                // authentifizierten Sitzung, niemals aus dem Request-Body.
-                tenantId: req.tenant.id,
-
-                firstName: req.body.firstName,
-                lastName: req.body.lastName,
-                companyName: req.body.companyName,
-                email: req.body.email,
-                phoneMobile: req.body.phoneMobile,
-                phoneLandline: req.body.phoneLandline,
-                preferredContact: req.body.preferredContact,
-                newsletterOptIn: req.body.newsletterOptIn,
-                customerStatus: "active",
-                customerRating: req.body.customerRating,
-                source: req.body.source,
-                notes: req.body.notes,
-
-                addresses: {
-                    create: {
-                        // Verschachtelte Prisma-Creates durchlaufen den
-                        // Tenant-Proxy nicht als eigene Operation.
-                        tenantId: req.tenant.id,
-                        street: req.body.street,
-                        houseNumber: req.body.houseNumber,
-                        postalCode: req.body.postalCode,
-                        city: req.body.city,
-                        country: req.body.country,
-                        floor: req.body.floor,
-                        elevatorAvailable: req.body.elevatorAvailable,
-                        parkingInfo: req.body.parkingInfo
-
-                    },
+        const body = req.body ?? {};
+        const data = customerContactData(body);
+        customerAddressId(body.preferredPostalAddressId, "preferredPostalAddressId", []);
+        const { address, preferred } = firstCustomerAddress(body);
+        const customer = await prisma.$transaction(async transaction => {
+            const created = await transaction.customer.create({
+                data: {
+                    ...data,
+                    customerStatus: "active",
+                    ...(address && { addresses: { create: { ...address, tenantId: req.tenant.id } } })
                 },
-            }, include: {
-                addresses: true
-            }
+                include: customerListInclude
+            });
+            if (!preferred) return created;
+            return transaction.customer.update({
+                where: { id: created.id },
+                data: { preferredPostalAddressId: created.addresses[0].id },
+                include: customerListInclude
+            });
         });
-
         return res.status(201).json(customer);
-
-
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal server error" });
+        return customerSaveError(res, error);
     }
-
-}
+};
 
 const importText = (value, maxLength = 500) => {
     const text = String(value ?? "").trim();
@@ -213,7 +190,7 @@ export const getCustomers = async (req, res) => {
     const type = req.query.type;
     const company = { AND: [{ companyName: { not: null } }, { companyName: { not: "" } }] };
     const contactFilters = search ? search.split(/\s+/).map(term => ({
-      OR: ["firstName", "lastName", "companyName", "customerNumber", "email"].map(field => ({
+      OR: ["firstName", "lastName", "name2", "companyName", "customerNumber", "email"].map(field => ({
         [field]: { contains: term, mode: "insensitive" },
       })),
     })) : [];
@@ -282,57 +259,40 @@ export const getCustomers = async (req, res) => {
 
 
 export const updateCustomer = async (req, res) => {
-  try {
+    try {
+        const body = req.body ?? {};
+        const customer = await prisma.$transaction(async transaction => {
+            const existing = await transaction.customer.findFirst({
+                where: { id: req.params.id, deletedAt: null },
+                include: customerListInclude
+            });
+            if (!existing) return null;
 
-    const address = {
-        street: req.body.street,
-        houseNumber: req.body.houseNumber,
-        postalCode: req.body.postalCode,
-        city: req.body.city,
-        country: req.body.country,
-        floor: req.body.floor,
-        elevatorAvailable: req.body.elevatorAvailable,
-        parkingInfo: req.body.parkingInfo
-    };
-    const addresses = req.body.addressId
-        ? { update: { where: { id: req.body.addressId, deletedAt: null }, data: address } }
-        : undefined;
-    const customer = await prisma.customer.update({
-      where: {
-        id: req.params.id,
-      },
+            const data = customerContactData(body, existing);
+            const addressId = customerAddressId(body.addressId, "addressId", existing.addresses);
+            const preferredPostalAddressId = customerAddressId(
+                body.preferredPostalAddressId, "preferredPostalAddressId", existing.addresses
+            );
 
-      data: {
-
-                firstName: req.body.firstName,
-                lastName: req.body.lastName,
-                companyName: req.body.companyName,
-                email: req.body.email,
-                phoneMobile: req.body.phoneMobile,
-                phoneLandline: req.body.phoneLandline,
-                preferredContact: req.body.preferredContact,
-                newsletterOptIn: req.body.newsletterOptIn,
-                customerRating: req.body.customerRating,
-                source: req.body.source,
-                notes: req.body.notes,
-
-                addresses,
-            }, include: {
-                addresses: true
+            if (addressId) {
+                await transaction.customerAddress.update({
+                    where: { id: addressId, customerId: existing.id, deletedAt: null },
+                    data: customerAddressData(body)
+                });
             }
-    });
 
-    res.status(200).json(customer);
-
-  } catch (error) {
-    console.error(error);
-
-    res.status(500).json({
-      error: "Internal server error",
-    });
-  }
+            return transaction.customer.update({
+                where: { id: existing.id, deletedAt: null },
+                data: { ...data, preferredPostalAddressId },
+                include: customerListInclude
+            });
+        }, { isolationLevel: "Serializable" });
+        if (!customer) return res.status(404).json({ message: "Kontakt nicht gefunden." });
+        return res.json(customer);
+    } catch (error) {
+        return customerSaveError(res, error);
+    }
 };
-
 
 export const getCustomerInfo = async (req, res) => {
   try {
@@ -340,9 +300,10 @@ export const getCustomerInfo = async (req, res) => {
    const customer = await prisma.customer.findUnique({
   where: {
     id: req.params.id,
+    deletedAt: null,
   },
   include: {
-    addresses: true,
+    ...customerListInclude,
     paperlessDocuments: {
       orderBy: { linkedAt: "desc" }
     },
@@ -384,12 +345,9 @@ export const createCustomerSearchQuery = (user, search) => {
             OR: mayViewContactData
                 ? [
                     ...nameFilters,
-                    {
-                        companyName: {
-                            contains: search,
-                            mode: "insensitive"
-                        }
-                    }
+                    ...["companyName", "name2"].map(field => ({
+                        [field]: { contains: search, mode: "insensitive" }
+                    }))
                 ]
                 : nameFilters
         },

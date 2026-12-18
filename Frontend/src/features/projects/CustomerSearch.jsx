@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { customerDisplayName } from "../customers/crm/customerCrmUtils.js";
 
 export default function CustomerSearch({
 
@@ -84,7 +85,7 @@ export default function CustomerSearch({
 
                                 selectedCustomer.companyName || selectedCustomer.company ||
 
-                                `${selectedCustomer.firstName} ${selectedCustomer.lastName}`
+                                customerDisplayName(selectedCustomer)
 
                             }
 
@@ -243,7 +244,7 @@ export default function CustomerSearch({
 
                                                 customer.company ||
 
-                                                `${customer.firstName} ${customer.lastName}`
+                                                customerDisplayName(customer)
 
                                             }
 

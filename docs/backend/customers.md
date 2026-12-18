@@ -1,52 +1,83 @@
 # Kunden
 
-## Kunde anlegen
+## Kundenanlage und Bearbeitung
 
-`POST /api/customers/new` ruft `newcustomer` auf und verlangt die Admin- oder Manager-Rolle. `firstName` und `lastName` müssen truthy sein; sonst folgt `400`. Zusammen mit dem Kunden wird immer genau eine Adresse verschachtelt angelegt.
-
-Unterstützte Body-Felder:
+`POST /api/customers/new` und `POST /api/customers/update/:id` benötigen
+das Modul CRM und die Rolle Admin oder Manager. Bei manueller Anlage ist
+`lastName` Pflicht. Leerzeichen an den Namensrändern werden entfernt.
+`firstName` kann fehlen. Altdatensätze ohne Nachnamen bleiben bearbeitbar.
+Ein vorhandener Nachname darf beim Bearbeiten nicht geleert werden.
 
 | Kundendaten | Adressdaten |
 |---|---|
-| `firstName`, `lastName`, `companyName` | `street`, `houseNumber` |
-| `email`, `phoneMobile`, `phoneLandline` | `postalCode`, `city`, `country` |
-| `preferredContact`, `newsletterOptIn` | `floor`, `elevatorAvailable` |
-| `customerStatus`, `customerRating` | `parkingInfo` |
-| `source`, `notes` | |
+| `firstName`, `lastName`, `companyName`, `name2` | `street`, `houseNumber` |
+| `salutation` (`herr`, `frau`, `neutral`), `academicTitle` | `postalCode`, `city`, `country` |
+| `email`, `phoneMobile`, `phoneLandline`, `preferredContact` | `floor`, `elevatorAvailable`, `parkingInfo` |
+| `newsletterOptIn`, `customerRating`, `source`, `notes` | |
 
-Erfolg: `201` mit dem angelegten Kunden einschließlich `addresses`.
+Neue Kontakte erhalten Status `active` und ohne aktive Zustimmung
+`newsletterOptIn=false`. Bei einem Wechsel auf `true` setzt der Server
+`newsletterOptInAt`. Bei Abmeldung wird das Datum gelöscht. Fehlende
+Update-Felder ändern den gespeicherten Wert nicht.
 
-## Kundenliste
+Die Anlage speichert eine ausgefüllte Erstanschrift und setzt sie als
+Postadresse, wenn Straße, PLZ und Ort vorhanden sind. Mit
+`useFirstAddressAsPostal: false` kann diese Auswahl abgewählt werden.
+Beim Bearbeiten bestimmt `addressId` die Anschrift, die aktualisiert wird.
+`preferredPostalAddressId` ändert die getrennte Postadress-Auswahl.
+Beide IDs müssen auf eine aktive Adresse desselben Kunden und Mandanten
+verweisen. `preferredPostalAddressId: null` hebt die Auswahl auf.
+Beim Löschen oder Verschieben der Adresse setzt die Datenbank die Referenz
+zurück. Die Anlage liefert `201`, die Bearbeitung `200` mit Kunde und
+Adressen. Fachliche Eingabefehler liefern `400` mit `message` und gegebenenfalls
+`field`.
 
-`GET /api/customers/all?page=N` ruft `getCustomers` auf. Die Seitengröße ist fest `20`; ohne oder bei nicht numerischem `page` wird Seite 1 verwendet. Sortierung: Nachname, dann Vorname aufsteigend.
+## Kundenliste, Einzelansicht und Suche
 
-```json
-{
-  "customers": [],
-  "currentPage": 1,
-  "totalPages": 0,
-  "totalCustomers": 0
-}
-```
+`GET /api/customers/all?page=N` liefert bis zu 20 Kontakte pro Seite. Die
+Sortierung erfolgt nach Nachname und Vorname innerhalb der Statusgruppe.
+`GET /api/customers/get/:id` liefert den Kontakt einschließlich aktiver
+Adressen. Eine unbekannte ID liefert `200` mit `customer: null`.
 
-Adressen werden eingebettet. Ein Mindestwert für `page` wird nicht erzwungen.
+`GET /api/customers/search?search=TEXT` benötigt die Arbeitsvorbereitung
+und liefert bis zu 15 Treffer. Admins und Manager können auch nach Firma und
+`name2` suchen. Anwender mit der Rolle `user` erhalten ID, Vorname und Nachname.
 
-## Einzelansicht
+## Direkter Dokumentupload
 
-`GET /api/customers/get/:id` ruft `getCustomerInfo` auf und liefert `{ "customer": ... }` einschließlich Adressen. Eine unbekannte ID liefert aktuell `200` mit `customer: null`.
+Unter **Dokumente & Belege** stehen Carpenters (Garage/S3) und Paperless zur
+Auswahl. Beide Ziele akzeptieren Dateien bis 50 MB. Paperless unterstützt PDF
+und JPEG. Eine optionale zusätzliche Projektzuordnung steht für Paperless
+zur Verfügung und wird gegen den geöffneten Kunden geprüft.
 
-## Kunde aktualisieren
+- Carpenters verwendet `POST /api/files/upload?entity=customer` mit
+  `entity=customer`, `entityId`, `file` und optional `fileName`. Eine
+  `requestId` liefert bei einem wiederholten Request denselben Dateieintrag.
+- Paperless verwendet `POST /api/paperless/upload?customerId=<id>` mit
+  `document`, `requestId` und optional `title` und `projectId`. Der
+  Server verlangt zusätzlich das Modul Unternehmensführung. Der Upload
+  ist abgeschlossen, wenn er den Status `linked` erreicht.
+- `GET /api/paperless/customer-uploads/:customerId` liefert die gespeicherten
+  Aufgaben. Der Paperless-Sync-Worker verfolgt Task-IDs auch ohne geöffneten
+  Browser. `POST /api/paperless/customer-uploads/:customerId/:id/retry`
+  wiederholt eine fehlgeschlagene Zuordnung anhand der bereits bekannten
+  Dokument-ID.
+- Unterbricht sich die Verbindung zu Paperless, bevor eine Task-ID ankommt,
+  zeigt Carpenters den unbestätigten Eingang an und hält weitere Uploads
+  derselben Datei für diesen Kunden zurück. Ein vorhandener Beleg kann
+  in der Paperless-Verwaltung geprüft und dem Kunden zugeordnet werden.
 
-`POST /api/customers/update/:id` ruft `updateCustomer` auf. Es übernimmt dieselben Kundenfelder wie die Anlage und aktualisiert genau die über `body.addressId` bezeichnete Adresse mit den Adressfeldern. Erfolg: `200` mit Kunde und Adressen. Fehlende Datensätze und Validierungsprobleme werden pauschal als `500` behandelt.
+## Folgearbeit für den CSV-Import
 
-## Suche
-
-`GET /api/customers/search?search=TEXT` ruft `searchCustomers` auf und verlangt ein gültiges Login. Die Suche ist case-insensitive über `firstName`, `lastName` und `companyName`, ignoriert soft-gelöschte Kunden, sortiert nach Firma und Nachname und liefert maximal 15 Treffer.
-
-Die Feldfreigabe ist rollenbasiert:
-
-- `admin` und `manager` erhalten die vollständigen Kundendaten.
-- `user` erhält nur `id`, `customerNumber`, Vorname, Nachname, Firma und Kundenstatus. Kontaktdaten, Bewertung, Quelle und Notizen werden nicht ausgegeben.
+- Spaltenmapping für Anrede, akademischen Titel und Name 2 auf Basis von
+  `CustomerSalutation`, `academicTitle` und `name2` ergänzen.
+- Bei mehreren importierten Anschriften die Postadresse in der
+  Import-Vorschau auswählen und nach der Anlage über die gespeicherte ID
+  referenzieren.
+- Regeln für reine Firmenkontakte und historische Datensätze mit fehlendem
+  Nachnamen abstimmen und für den Import wiederverwenden.
+- Newsletter nur mit expliziter Einwilligungsquelle übernehmen. Kanal,
+  Nachweis und Originalzeitpunkt im Importmodell fachlich festlegen.
 
 ## Automatischer Kontaktverlauf per IMAP
 

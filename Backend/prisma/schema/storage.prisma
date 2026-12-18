@@ -91,6 +91,7 @@ model File {
 
   fileName     String  @map("file_name")
   originalName String? @map("original_name")
+  uploadRequestId String? @map("upload_request_id") @db.Uuid
 
   mimeType String? @map("mime_type")
   fileSize Int?    @map("file_size")
@@ -118,6 +119,7 @@ model File {
   documentTemplate       DocumentTemplate?
 
   @@unique([tenantId, id])
+  @@unique([tenantId, uploadRequestId])
   @@index([documentFolderId])
   @@map("files")
 }

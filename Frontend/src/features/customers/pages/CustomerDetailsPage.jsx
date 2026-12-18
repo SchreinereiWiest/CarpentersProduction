@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useAuth } from "../../../app/providers/AuthContext.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
@@ -11,9 +11,10 @@ import ProjectImportDialog from "../../projects/import/ProjectImportDialog.jsx";
 import CommercialDocumentModal from "../../commercial/CommercialDocumentModal.jsx";
 import { deleteCommission, loadCustomerCommercial } from "../../commercial/commercialApi.js";
 import { CommercialDocumentsSection, CommissionSection, CustomerProjectsList } from "../components/CustomerCommercialSections.jsx";
+import CustomerDocuments from "../components/CustomerDocuments.jsx";
 import CustomerCommunication from "../crm/CustomerCommunication.jsx";
 import { loadCustomerCrm } from "../crm/customerCrmApi.js";
-import { customerDisplayName, customerStatusLabels, formatCurrency, formatDateTime } from "../crm/customerCrmUtils.js";
+import { customerAddressLabel, customerDisplayName, customerPersonName, customerSalutationLabels, customerStatusLabels, formatCurrency, formatDateTime } from "../crm/customerCrmUtils.js";
 
 const tabs = [
   ["overview", "", "Übersicht"],
@@ -52,6 +53,9 @@ function ContactOverview({ customer, calendarEvents, editState }) {
           <dl className="grid grid-cols-2 gap-3">
             <Detail label="Firma">{customer.companyName}</Detail>
             <Detail label="Kundennummer">{customer.customerNumber}</Detail>
+            <Detail label="Anrede">{customerSalutationLabels[customer.salutation]}</Detail>
+            <Detail label="Titel">{customer.academicTitle}</Detail>
+            <Detail label="Name 2">{customer.name2}</Detail>
             <Detail label="Vorname">{customer.firstName}</Detail>
             <Detail label="Nachname">{customer.lastName}</Detail>
             <Detail label="Bevorzugter Kontaktweg">{customer.preferredContact}</Detail>
@@ -75,12 +79,13 @@ function ContactOverview({ customer, calendarEvents, editState }) {
             {customer.addresses?.map((address, index) => (
               <address key={address.id} className="rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm not-italic">
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-medium">Adresse {index + 1}</p>
+                  <p className="font-medium">Adresse {index + 1}
+                    {customer.preferredPostalAddressId === address.id && <span className="ml-2 text-xs text-slate-300">Postadresse</span>}
+                  </p>
                   <Link className="ui-link" to={`/Kontakte/edit/${customer.id}?adresse=${encodeURIComponent(address.id)}`}
                     state={editState} aria-label={`Adresse ${index + 1} bearbeiten`}>Bearbeiten</Link>
                 </div>
-                <p>{address.street} {address.houseNumber}</p>
-                <p>{address.postalCode} {address.city}</p>
+                <p>{customerAddressLabel(address)}</p>
                 {address.country && <p>{address.country}</p>}
                 {address.street && address.city && <a className="ui-link inline-flex min-h-11 items-center"
                   target="_blank" rel="noopener noreferrer"
@@ -96,35 +101,6 @@ function ContactOverview({ customer, calendarEvents, editState }) {
         </section>
       </div>
     </div>
-  );
-}
-
-function CustomerFiles({ customer, openDocument, openFile }) {
-  return (
-    <section className="space-y-3 rounded-xl border border-gray-700 bg-gray-800 p-4">
-      <h2 className="font-semibold">Kundendateien & Paperless</h2>
-      {!customer.files?.length && !customer.paperlessDocuments?.length && <EmptyState>Keine direkten Kundendateien.</EmptyState>}
-      {customer.files?.map(file => {
-        const name = file.originalName || file.fileName;
-        const description = `${file.category || file.mimeType || "Datei"} · ${formatGermanDate(file.uploadedAt)}`;
-        const previewable = file.mimeType === "application/pdf" || file.mimeType?.startsWith("image/");
-        return (
-          <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-900 p-3">
-            <div className="min-w-0 break-words text-sm"><p>{name}</p><p className="text-xs text-gray-400">{description}</p></div>
-            {previewable && <button type="button" className="ui-button" onClick={() => openFile(file)} aria-label={`${name} öffnen`}>Öffnen</button>}
-          </div>
-        );
-      })}
-      {customer.paperlessDocuments?.map(document => (
-        <button key={document.id} type="button" onClick={() => openDocument(document)} className="flex w-full items-center gap-3 rounded-lg bg-gray-900 p-2 text-left hover:bg-gray-700">
-          <img src={`/api/paperless/documents/${document.id}/thumbnail?v=2`} alt="" loading="lazy" className="h-14 w-11 shrink-0 rounded object-contain" />
-          <span className="min-w-0 break-words text-sm">
-            <span className="ui-link block">{document.title}</span>
-            <span className="block text-xs text-gray-400">Paperless · {document.documentType || document.originalFileName || "Dokument"}{document.project ? ` · ${document.project.title}` : ""}</span>
-          </span>
-        </button>
-      ))}
-    </section>
   );
 }
 
@@ -168,11 +144,11 @@ function ContactWorkspace({ userid, section }) {
     return () => controller.abort();
   }, [userid]);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
     const updated = await loadCustomerCrm(userid);
     if (version === refreshVersion.current) setCrm(updated);
-  };
+  }, [userid]);
   const refreshRelated = async () => {
     const [crmResult, commercialResult] = await Promise.allSettled([refresh(), loadCustomerCommercial(userid)]);
     if (commercialResult.status === "fulfilled") setCommercial(commercialResult.value);
@@ -198,7 +174,7 @@ function ContactWorkspace({ userid, section }) {
     setActionError("");
     try {
       const contentUrl = await getS3FileUrl(file);
-      setViewer({ document: { ...file, source: "carpenters", title: file.originalName || file.fileName }, contentUrl });
+      setViewer({ document: { ...file, source: "carpenters", title: file.fileName || file.originalName }, contentUrl });
     } catch {
       setActionError("Die Kundendatei konnte nicht geöffnet werden.");
     }
@@ -210,7 +186,7 @@ function ContactWorkspace({ userid, section }) {
   const documents = commercial?.documents ?? [];
   const phone = customer?.phoneMobile || customer?.phoneLandline;
   const name = customerDisplayName(customer);
-  const person = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
+  const person = customerPersonName(customer);
 
   return (
     <div className="flex h-dvh overflow-hidden bg-gray-900 text-white">
@@ -265,7 +241,8 @@ function ContactWorkspace({ userid, section }) {
               onFinished={async () => { await refreshRelated(); setSelectedProjectIds(null); }} />
           </div>}
           {customer && section === "documents" && <div className="space-y-4">
-            <CustomerFiles customer={customer} openFile={openFile} openDocument={document => setViewer({ document })} />
+            <CustomerDocuments customer={customer} openFile={openFile} openDocument={document => setViewer({ document })}
+              onRefresh={refresh} canUsePaperless={user?.features?.includes("business-management") && ["admin", "manager"].includes(user?.role)} />
             {commercial && <CommercialDocumentsSection documents={documents}
               onAddDocument={() => setDocumentModalTarget({ type: "free", label: "Freier Kundenbeleg" })} />}
           </div>}

@@ -26,6 +26,7 @@ import {
 import { createPaperlessQrValue, enqueuePaperlessQrInspection } from "./paperless-qr.service.js";
 import { streamPaperlessResponse } from "./paperless-stream.service.js";
 import { syncPaperlessDocuments } from "./paperless-sync.service.js";
+import { assignDocument, resolveAssignment } from "./paperless-assignment.service.js";
 import { uploadPaperlessDocument as uploadDocument } from "./paperless-upload.service.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -114,32 +115,6 @@ export async function getAssignmentOptions(req, res) {
       role: item.role
     }))
   });
-}
-
-async function resolveAssignment(body) {
-  const targetType = String(body?.targetType || "");
-  const targetId = String(body?.targetId || "");
-  if (!UUID.test(targetId)) {
-    const error = new Error("Bitte ein gültiges Zuordnungsziel wählen.");
-    error.statusCode = 400;
-    throw error;
-  }
-  if (targetType === "project") {
-    const project = await prisma.project.findFirst({ where: { id: targetId, deletedAt: null }, select: { id: true, customerId: true } });
-    if (!project) throw Object.assign(new Error("Projekt nicht gefunden."), { statusCode: 404 });
-    return { projectId: project.id, customerId: project.customerId, folderId: null };
-  }
-  if (targetType === "customer") {
-    const customer = await prisma.customer.findFirst({ where: { id: targetId, deletedAt: null }, select: { id: true } });
-    if (!customer) throw Object.assign(new Error("Kunde nicht gefunden."), { statusCode: 404 });
-    return { projectId: null, customerId: customer.id, folderId: null };
-  }
-  if (targetType === "folder") {
-    const folder = await prisma.paperlessFolder.findFirst({ where: { id: targetId }, select: { id: true } });
-    if (!folder) throw Object.assign(new Error("Dokumentordner nicht gefunden."), { statusCode: 404 });
-    return { projectId: null, customerId: null, folderId: folder.id };
-  }
-  throw Object.assign(new Error("Unbekanntes Zuordnungsziel."), { statusCode: 400 });
 }
 
 const localDocumentInclude = {
@@ -483,32 +458,6 @@ export async function dismissLocalDocument(req, res) {
     });
   });
   return res.status(204).end();
-}
-
-async function assignDocument(document, assignment, actor) {
-  return prisma.$transaction(async transaction => {
-    const updated = await transaction.paperlessDocument.update({
-      where: { id: document.id },
-      data: {
-        ...assignment,
-        status: "linked",
-        assignmentSource: "manual",
-        linkedById: actor.id,
-        linkedAt: new Date()
-      },
-      include: paperlessDocumentInclude
-    });
-    await transaction.auditLog.create({
-      data: {
-        actorUserId: actor.id,
-        action: "paperless.document.link",
-        entityType: "PaperlessDocument",
-        entityId: document.id,
-        metadata: { remoteDocumentId: document.remoteDocumentId, ...assignment }
-      }
-    });
-    return updated;
-  });
 }
 
 export async function updatePaperlessAssignment(req, res) {

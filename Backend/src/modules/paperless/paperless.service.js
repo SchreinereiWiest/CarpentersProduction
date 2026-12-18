@@ -67,11 +67,11 @@ async function responseError(response) {
   if (response.status === 404) {
     return new PaperlessError("Das Dokument wurde in Paperless nicht gefunden.", 404, "PAPERLESS_DOCUMENT_NOT_FOUND");
   }
-  return new PaperlessError(
+  return Object.assign(new PaperlessError(
     `Paperless antwortete mit HTTP ${response.status}${detail ? `: ${detail}` : ""}.`,
     424,
     "PAPERLESS_REQUEST_FAILED"
-  );
+  ), { remoteStatus: response.status });
 }
 
 export async function paperlessFetch(path, options = {}) {
@@ -166,32 +166,32 @@ export function normalizeRemoteDocument(document, names = {}) {
   };
 }
 
-async function loadNameMap(path) {
+async function loadNameMap(path, configuration) {
   try {
-    const { data } = await paperlessJson(`${path}?page_size=1000`);
+    const { data } = await paperlessJson(`${path}?page_size=1000`, { configuration });
     return new Map((data.results || data || []).map(item => [Number(item.id), String(item.name || item.title || item.id)]));
   } catch {
     return new Map();
   }
 }
 
-export async function loadPaperlessTaxonomies() {
+export async function loadPaperlessTaxonomies(configuration) {
   const [documentTypes, correspondents, tags] = await Promise.all([
-    loadNameMap("document_types/"),
-    loadNameMap("correspondents/"),
-    loadNameMap("tags/")
+    loadNameMap("document_types/", configuration),
+    loadNameMap("correspondents/", configuration),
+    loadNameMap("tags/", configuration)
   ]);
   return { documentTypes, correspondents, tags };
 }
 
-export async function fetchRemoteDocument(remoteDocumentId, { names } = {}) {
+export async function fetchRemoteDocument(remoteDocumentId, { names, configuration } = {}) {
   const remoteId = Number(remoteDocumentId);
   if (!Number.isSafeInteger(remoteId) || remoteId < 1) {
     throw new PaperlessError("Ungültige Paperless-Dokument-ID.", 400, "PAPERLESS_DOCUMENT_ID_INVALID");
   }
   const [{ data }, taxonomies] = await Promise.all([
-    paperlessJson(`documents/${remoteId}/`),
-    names ? Promise.resolve(names) : loadPaperlessTaxonomies()
+    paperlessJson(`documents/${remoteId}/`, { configuration }),
+    names ? Promise.resolve(names) : loadPaperlessTaxonomies(configuration)
   ]);
   return { raw: data, normalized: normalizeRemoteDocument(data, taxonomies) };
 }
@@ -203,38 +203,43 @@ export async function persistNormalizedPaperlessDocument(normalized, {
   const targetConfiguration = configuration || await getPaperlessConfiguration();
   const existing = await prisma.paperlessDocument.findFirst({
     where: { remoteDocumentId: normalized.remoteDocumentId },
-    select: { id: true, status: true, assignmentSource: true }
+    select: { id: true, status: true, qrStatus: true, assignmentSource: true }
   });
-  const normalizedUpdate = { ...normalized };
-  if (existing?.status === "linked" && existing.assignmentSource === "qr") {
-    delete normalizedUpdate.title;
-    delete normalizedUpdate.documentType;
+  if (!existing) {
+    const document = await prisma.paperlessDocument.create({
+      data: { configurationId: targetConfiguration.id, ...normalized, status: "processing", qrStatus }
+    });
+    return { document, created: true };
   }
-  const document = existing
-    ? await prisma.paperlessDocument.update({
-        where: { id: existing.id },
-        data: {
-          ...normalizedUpdate,
-          ...(["linked", "dismissed"].includes(existing.status)
-            ? {}
-            : { status: "processing", qrStatus, qrError: null })
-        }
-      })
-    : await prisma.paperlessDocument.create({
-        data: {
-          configurationId: targetConfiguration.id,
-          ...normalized,
-          status: "processing",
-          qrStatus
-        }
-      });
-  return { document, created: !existing };
+
+  const metadata = current => {
+    const update = { ...normalized };
+    if (current.status === "linked" && current.assignmentSource === "qr") {
+      delete update.title;
+      delete update.documentType;
+    }
+    return update;
+  };
+
+  const resetQr = !["linked", "dismissed"].includes(existing.status) && existing.qrStatus !== "splitting";
+  try {
+    const document = await prisma.paperlessDocument.update({
+      where: { id: existing.id, status: existing.status, qrStatus: existing.qrStatus },
+      data: { ...metadata(existing), ...(resetQr && { status: "processing", qrStatus, qrError: null }) }
+    });
+    return { document, created: false };
+  } catch (error) {
+    if (error.code !== "P2025") throw error;
+    const current = await prisma.paperlessDocument.findUniqueOrThrow({ where: { id: existing.id } });
+    const document = await prisma.paperlessDocument.update({ where: { id: existing.id }, data: metadata(current) });
+    return { document, created: false };
+  }
 }
 
-export async function upsertPaperlessDocument(remoteDocumentId, { qrStatus = "queued" } = {}) {
-  const configuration = await getPaperlessConfiguration();
-  const { normalized } = await fetchRemoteDocument(remoteDocumentId);
-  const { document } = await persistNormalizedPaperlessDocument(normalized, { configuration, qrStatus });
+export async function upsertPaperlessDocument(remoteDocumentId, { qrStatus = "queued", configuration } = {}) {
+  const targetConfiguration = configuration ?? await getPaperlessConfiguration();
+  const { normalized } = await fetchRemoteDocument(remoteDocumentId, { configuration: targetConfiguration });
+  const { document } = await persistNormalizedPaperlessDocument(normalized, { configuration: targetConfiguration, qrStatus });
   return document;
 }
 
