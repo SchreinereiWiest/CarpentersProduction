@@ -4,6 +4,8 @@ import { FrontLayer } from "./front.view.jsx";
 import { InteriorLayer } from "./interiorLayer.view.jsx";
 import { CarcassLayer } from "./corpus.view.jsx";
 import { flattenLeafFronts, getFrontGapContext } from "@Engine/cabinet/sektions/front/frontGaps.js";
+import FindingMarkers from "../../preflight/FindingMarkers.jsx";
+import { useFindingMarkerInteractions } from "../../preflight/useFindingMarkerInteractions.js";
 
 const FALLBACK_CABINET = {
     id: "fallback-cabinet",
@@ -28,6 +30,11 @@ const FrontGapBadge = ({ x, y, label, width = 58 }) => (
         <text x={0} y={0} dominantBaseline="middle" textAnchor="middle" fill="#f1b464" fontSize={12}>{label}</text>
     </g>
 );
+
+const cabinetPlacement = (cabinet, index, placements) =>
+    placements[cabinet.id] ?? { x: index * numberOr(cabinet.width, 600), y: 0 };
+const cabinetTransform = (cabinet, placement) =>
+    `translate(${numberOr(placement.x)} ${-(numberOr(placement.y) + numberOr(cabinet.height))})`;
 
 const getCanvasBounds = (cabinets, placements) => {
     if (cabinets.length === 0) return { x: 0, y: -720, width: 600, height: 720 };
@@ -66,7 +73,8 @@ export default function CabinetViewport({
     onSelectGuide,
     onUpdateGuide,
     touchControls = false,
-    showGrid = false
+    showGrid = false,
+    preflight
 }) {
     const containerRef = useRef(null);
     const svgRef = useRef(null);
@@ -93,14 +101,18 @@ export default function CabinetViewport({
         height: canvasBounds.height + PADDING * 2
     }));
     const [spacePressed, setSpacePressed] = useState(false);
+    const [viewportSize, setViewportSize] = useState(null);
     const [isPanning, setIsPanning] = useState(false);
     const [panMode, setPanMode] = useState(false);
     const panState = useRef({ active: false });
     const guideDrag = useRef(null);
+    const lastFindingJump = useRef(null);
+    const findingJump = preflight?.jump;
 
     const fitCabinets = useCallback(() => {
         const rect = containerRef.current?.getBoundingClientRect();
         if (!rect || rect.width <= 0 || rect.height <= 0) return;
+        setViewportSize({ width: rect.width, height: rect.height });
         let width = canvasBounds.width + PADDING * 2;
         let height = canvasBounds.height + PADDING * 2;
         const viewportRatio = rect.width / rect.height;
@@ -124,8 +136,26 @@ export default function CabinetViewport({
     }, [fitCabinets]);
 
     useEffect(() => {
+        if (!findingJump || lastFindingJump.current === findingJump) return;
+        const index = sourceCabinets.findIndex(item => item.id === findingJump.cabinetId);
+        if (index < 0) return;
+        lastFindingJump.current = findingJump;
+        const selected = sourceCabinets[index];
+        const placement = cabinetPlacement(selected, index, placements);
+        const { anchor } = findingJump;
+        const x = numberOr(placement.x) + (anchor ? (anchor.x + anchor.x2) / 2 : numberOr(selected.width) / 2);
+        const y = -numberOr(placement.y) - numberOr(selected.height) +
+            (anchor ? (anchor.y + anchor.y2) / 2 : numberOr(selected.height) / 2);
+        // Selecting a finding can pan to a hidden object while preserving the current zoom.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setViewBox(current => x >= current.x && x <= current.x + current.width && y >= current.y && y <= current.y + current.height
+            ? current : { ...current, x: x - current.width / 2, y: y - current.height / 2 });
+    }, [findingJump, placements, sourceCabinets]);
+
+    useEffect(() => {
         const down = event => {
-            if (event.code !== "Space" || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName)) return;
+            if (event.code !== "Space" || event.defaultPrevented ||
+                event.target?.closest?.("button, a[href], input, textarea, select, [contenteditable=true], [role=button]")) return;
             event.preventDefault();
             setSpacePressed(true);
         };
@@ -175,6 +205,9 @@ export default function CabinetViewport({
     }, [handleWheel]);
 
     const touchPan = touchControls && panMode;
+    const markerInteraction = Boolean(preflight?.markers.size && !activeGuideTool && !touchPan && !spacePressed && !isPanning);
+    const hoveredMarker = useFindingMarkerInteractions(svgRef, preflight?.markers, markerInteraction, preflight?.onOpen);
+    const worldPerPixel = viewportSize ? Math.max(viewBox.width / viewportSize.width, viewBox.height / viewportSize.height) : 1;
     const handlePointerDown = event => {
         const shouldPan = touchPan || event.button === 1 || (event.button === 0 && spacePressed);
         if (!shouldPan) return;
@@ -313,10 +346,7 @@ export default function CabinetViewport({
                 <line x1={viewBox.x} y1={0} x2={viewBox.x + viewBox.width} y2={0} stroke="#50555a" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
 
                 {cabinetRenderEntries.map(({ currentCabinet, sourceIndex }) => {
-                    const placement = placements[currentCabinet.id] ?? {
-                        x: sourceIndex * numberOr(currentCabinet.width, 600),
-                        y: 0
-                    };
+                    const placement = cabinetPlacement(currentCabinet, sourceIndex, placements);
                     const active = currentCabinet.id === renderActiveCabinetId;
                     const multiSelected = selectedCabinetIds.includes(currentCabinet.id);
                     const materialColor = active ? "#a96932" : multiSelected ? "#496f78" : "#4B5563";
@@ -331,7 +361,7 @@ export default function CabinetViewport({
                         <g
                             key={currentCabinet.id}
                             data-cabinet-id={currentCabinet.id}
-                            transform={`translate(${numberOr(placement.x)} ${-(numberOr(placement.y) + numberOr(currentCabinet.height))})`}
+                            transform={cabinetTransform(currentCabinet, placement)}
                             onClick={event => {
                                 if (activeGuideTool) return;
                                 if (event.target === event.currentTarget || event.target?.dataset?.elementType === "carcass") {
@@ -447,6 +477,15 @@ export default function CabinetViewport({
                         fill="transparent"
                     />
                 )}
+                {preflight && cabinetRenderEntries.map(({ currentCabinet, sourceIndex }) => {
+                    const clusters = preflight.markers.get(currentCabinet.id);
+                    return clusters && <g key={currentCabinet.id}
+                        transform={cabinetTransform(currentCabinet, cabinetPlacement(currentCabinet, sourceIndex, placements))}>
+                        <FindingMarkers clusters={clusters} markerId={preflight.markerId} activeIndex={preflight.activeIndex}
+                            onOpen={preflight.onOpen} hovered={hoveredMarker}
+                            interactive={markerInteraction} worldPerPixel={worldPerPixel} />
+                    </g>;
+                })}
             </svg>
         </div>
     );

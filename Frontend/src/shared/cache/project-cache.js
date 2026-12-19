@@ -79,28 +79,36 @@ export const getProjectFile = async ({
     projectId,
     file,
     loadFromServer,
-    includeCalculationSource = false
+    includeCalculationSource = false,
+    includeFileVersion = false,
+    force = false
 }) => {
-    const result = (data, calculationSource = null) => includeCalculationSource
-        ? { data, calculationSource }
-        : data;
+    const result = (entry, calculationSource = entry?.calculationSource ?? null) => {
+        const data = entry?.data ?? null;
+        if (!includeCalculationSource && !includeFileVersion) return data;
+        return { data, ...(includeCalculationSource && { calculationSource }), ...(includeFileVersion && {
+            fileVersion: entry ? {
+                id: entry.fileId, version: hasLocalJsonChanges(entry) ? null : entry.serverVersion
+            } : null
+        }) };
+    };
     const cached = await getCachedProjectFile({ projectId, file });
     if (hasLocalJsonChanges(cached) || await isLocalProject(projectId)) {
-        return result(cached?.data ?? null, cached?.calculationSource);
+        return result(cached);
     }
     if (isOffline()) {
-        if (cached && cached.lastValidatedAt !== 0) return result(cached.data, cached.calculationSource);
+        if (cached && cached.lastValidatedAt !== 0) return result(cached);
         return missingOfflineFile(projectId, file);
     }
-    if (isFreshJson(cached)) return result(cached.data, cached.calculationSource);
+    if (!force && isFreshJson(cached)) return result(cached);
 
     try {
-        const { entry, calculationSource } = await refreshProjectFile({ projectId, file, loadFromServer });
-        return result(entry?.data ?? null, entry?.calculationSource ?? calculationSource);
+        const { entry, calculationSource } = await refreshProjectFile({ projectId, file, loadFromServer, force });
+        return result(entry, entry?.calculationSource ?? calculationSource);
     } catch (error) {
         if (!isNetworkError(error)) throw error;
         const latest = await getCachedProjectFile({ projectId, file });
-        if (latest && latest.lastValidatedAt !== 0) return result(latest.data, latest.calculationSource);
+        if (latest && latest.lastValidatedAt !== 0) return result(latest);
         return missingOfflineFile(projectId, file);
     }
 };

@@ -1,3 +1,4 @@
+import axios from "axios";
 import { getMaterialThickness } from "../../../shared/materials/material-utils.js";
 
 export const panelClass = "rounded-xl border border-gray-700 bg-gray-800 p-5";
@@ -25,3 +26,26 @@ export const exceptionObjectLabel = { part: "PID", front: "Front-ID", cabinet: "
 export const formatFindingValue = value => value == null || value === "" ? "–" : typeof value === "number"
   ? value.toLocaleString("de-DE", { maximumFractionDigits: 8 })
   : typeof value === "object" ? JSON.stringify(value) : String(value);
+
+export const findingReference = (object = {}) => [object.cabinetName, object.cabinetId, object.frontName, object.frontId,
+  object.sectionId != null && `Section ${object.sectionId}`, object.functionId != null && `Funktion ${object.functionId}`,
+  object.partName, object.pid && `PID ${object.pid}`, object.side, object.pageId && `Seite ${object.pageId}`,
+  object.relatedCabinetId != null && `Zweiter Korpus ${object.relatedCabinetId}`,
+  object.relatedFrontId != null && `Zweite Front ${object.relatedFrontId}`].filter(value => value || value === 0).join(" · ");
+
+export const preflightIsCurrent = status => ["failed", "review", "released"].includes(status);
+export const preflightErrorMessage = error => error.response?.data?.message ?? error.message ?? "Das Prüfprotokoll konnte nicht geladen werden.";
+export const partListFindingUrl = (projectId, pid) => `/Projects/List/${projectId}${pid ? `?pid=${encodeURIComponent(pid)}` : ""}`;
+
+export async function saveFindingConfirmation(base, run, index, decision) {
+  const { data } = await axios.post(`${base}/runs/${run.id}/findings/${index}/confirmation`, { ...decision, revision: run.revision });
+  return data;
+}
+
+export const findingStyles = {
+  error: { label: "Fehler", symbol: "×", color: "#fda4af" },
+  warning: { label: "Warnung", symbol: "!", color: "#fcd34d" },
+  exception: { label: "Akzeptiert", symbol: "✓", color: "#c4b5fd" },
+  notCheckable: { label: "Nicht prüfbar", symbol: "?", color: "#fdba74" },
+  information: { label: "Information", symbol: "i", color: "#bfdbfe" }
+};

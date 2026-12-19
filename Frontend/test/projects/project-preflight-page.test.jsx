@@ -92,36 +92,24 @@ it("übernimmt die PID aus dem Befund und zeigt die begründete Ausnahme nach er
             profile: currentRun.profile, run: currentRun, history: [currentRun], materials: []
         }
     }));
-    axios.put.mockImplementation(async (_url, profile) => {
-        updated.profile = profile;
-        return { data: profile };
-    });
     axios.post.mockImplementation(async () => {
         currentRun = updated;
-        return { data: { id: updated.id } };
+        return { data: { run: updated } };
     });
 
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Als Ausnahme übernehmen" }));
-    const editor = screen.getByRole("group", { name: "Befund PART-08-L" });
-    expect(within(editor).getByRole("textbox", { name: "PID" })).toHaveValue("000004");
-    const input = within(editor).getByRole("textbox", { name: "Begründung" });
-    expect(input).toHaveFocus();
+    const input = screen.getByRole("textbox", { name: "Begründung (freiwillig)" });
+    expect(input).not.toBeRequired();
     fireEvent.change(input, { target: { value: reason } });
-    fireEvent.click(screen.getByRole("button", { name: "Ausnahme speichern und erneut prüfen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Als akzeptabel anerkennen" }));
 
     expect(await screen.findByText("Erkannte Ausnahme · ursprünglich Fehler")).toBeInTheDocument();
     expect(screen.getByText(`Begründung · ${reason}`)).toBeInTheDocument();
     expect(screen.getByText(/Soll 562 · Ist 570/)).toBeInTheDocument();
-    expect(axios.put).toHaveBeenCalledWith("/api/projects/project-1/preflight/profile", expect.objectContaining({
-        exceptions: [{
-            scope: "part", id: "000004", reason, finding: {
-                ruleId: finding.ruleId, severity: "error", title: finding.title,
-                object: { pid: "000004", cabinetId: "123" }, expected: 562, actual: 570
-            }
-        }]
-    }));
-    expect(axios.post).toHaveBeenCalledWith("/api/projects/project-1/preflight/runs");
+    expect(axios.post).toHaveBeenCalledWith("/api/projects/project-1/preflight/runs/run-original/findings/0/confirmation", {
+        action: "accept", reason, confirmNewRelease: false, revision: "001"
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "PDF herunterladen" }));
     expect(autoTable).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({

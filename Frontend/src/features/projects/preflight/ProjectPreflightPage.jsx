@@ -1,8 +1,7 @@
 import { StatusIndicator } from "../../../shared/components/ui/WorkspaceUi.jsx";
 import { preflightStatuses } from "./preflight-status.js";
-import { findingExceptionKey } from "@Engine/contracts/project/preflight-exceptions.js";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import axios from "axios";
 import SideBar from "../../../shared/components/sideBar.jsx";
 import ProjectBar from "../../../shared/components/projectBar.jsx";
@@ -12,16 +11,18 @@ import { invalidateProject } from "../../../shared/cache/project-indexed-db.js";
 import { clearAufmasWorkspaceCache } from "../measurement/state/workspaceCache.js";
 import PreflightProfile from "./PreflightProfile.jsx";
 import PreflightReport, { FindingSummary } from "./PreflightReport.jsx";
-import { formatDate, newProfile, panelClass, primaryClass, secondaryClass } from "./preflight-ui.js";
-
-const errorMessage = error => error.response?.data?.message ?? error.message ?? "Das Prüfprotokoll konnte nicht geladen werden.";
+import { formatDate, newProfile, panelClass, preflightErrorMessage as errorMessage, preflightIsCurrent,
+  primaryClass, saveFindingConfirmation, secondaryClass } from "./preflight-ui.js";
 
 function PreflightDashboard({ projectId }) {
   const base = `/api/projects/${projectId}/preflight`;
+  const [query] = useSearchParams();
+  const linkedRun = query.get("run");
+  const linkedFinding = query.get("finding");
   const [data, setData] = useState(null);
   const [localOnly, setLocalOnly] = useState(false);
   const [form, setForm] = useState(null);
-  const [focusedException, setFocusedException] = useState(null);
+  const [formRevision, setFormRevision] = useState(null);
   const [suggestion, setSuggestion] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [report, setReport] = useState(null);
@@ -82,7 +83,7 @@ function PreflightDashboard({ projectId }) {
     return () => controller.abort();
   }, [needsProfile, suggestion, requestSuggestion]);
 
-  const reportId = selectedId ?? data?.run?.id;
+  const reportId = selectedId ?? (data?.history.some(entry => entry.id === linkedRun) ? linkedRun : data?.run?.id);
   const reportApproval = data?.history.find(run => run.id === reportId)?.acknowledgedAt;
   useEffect(() => {
     if (!reportId) return;
@@ -94,8 +95,10 @@ function PreflightDashboard({ projectId }) {
   }, [base, reportId, reportApproval]);
 
   useEffect(() => {
-    if (selectedId && report?.id === selectedId) document.getElementById("preflight-report")?.scrollIntoView?.({ block: "start" });
-  }, [selectedId, report?.id]);
+    if (report?.id !== reportId || (!selectedId && !linkedRun)) return;
+    const target = !selectedId && linkedFinding != null ? document.getElementById(`preflight-finding-${linkedFinding}`) : null;
+    (target ?? document.getElementById("preflight-report"))?.scrollIntoView?.({ block: "start" });
+  }, [selectedId, report?.id, reportId, linkedRun, linkedFinding]);
 
   const act = async (operation, success) => {
     setBusy(true);
@@ -112,14 +115,6 @@ function PreflightDashboard({ projectId }) {
     }
   };
 
-  const openFindingException = candidate => {
-    const draft = form ?? data.profile ?? suggestion?.profile ?? newProfile();
-    const key = findingExceptionKey(candidate.finding);
-    const exists = draft.exceptions.some(item => item.finding && findingExceptionKey(item.finding) === key);
-    setForm(exists ? draft : { ...draft, exceptions: [...draft.exceptions, { ...candidate, reason: "" }] });
-    setFocusedException({ key });
-  };
-
   const executeRun = async () => {
     const { data: result } = await axios.post(`${base}/runs`);
     setSelectedId(result.id);
@@ -128,29 +123,29 @@ function PreflightDashboard({ projectId }) {
 
   const closeProfile = () => {
     setForm(null);
-    setFocusedException(null);
+    setFormRevision(null);
   };
 
   const save = event => {
     event.preventDefault();
     const profile = form ?? suggestion?.profile ?? newProfile();
-    const confirmFinding = focusedException && profile.exceptions.some(item =>
-      item.finding && findingExceptionKey(item.finding) === focusedException.key
-    );
     void act(async () => {
-      if (confirmFinding) await syncProjectForProduction(projectId);
-      await axios.put(`${base}/profile`, profile);
+      await axios.put(`${base}/profile`, profile, { headers: { "X-Preflight-Profile-Revision": formRevision ?? data.profileRevision } });
       closeProfile();
-      if (confirmFinding) {
-        try {
-          await executeRun();
-        } catch (error) {
-          await refresh();
-          throw new Error(`Ausnahme gespeichert. Die erneute Prüfung ist fehlgeschlagen: ${errorMessage(error)}`, { cause: error });
-        }
-      }
-    }, confirmFinding ? "Ausnahme gespeichert und Prüfprotokoll aktualisiert." : "Soll-Profil gespeichert.");
+    }, "Soll-Profil gespeichert.");
   };
+
+  const confirmFinding = (index, decision) => act(async () => {
+    await syncProjectForProduction(projectId);
+    try {
+      const { run } = await saveFindingConfirmation(base, report, index, decision);
+      setSelectedId(run.id);
+      setReason("");
+    } catch (error) {
+      if (error.response?.status === 409) await refresh().catch(() => undefined);
+      throw error;
+    }
+  }, decision.action === "accept" ? "Befund akzeptiert und Prüfprotokoll aktualisiert." : "Akzeptanz zurückgenommen und Prüfprotokoll aktualisiert.");
 
   const importProfile = async () => {
     setBusy(true);
@@ -159,6 +154,7 @@ function PreflightDashboard({ projectId }) {
       const result = await requestSuggestion();
       const previous = form ?? suggestion?.profile ?? data.profile;
       setSuggestion(result);
+      setFormRevision(formRevision ?? data.profileRevision);
       setForm({
         ...result.profile,
         tolerance: previous?.tolerance ?? result.profile.tolerance,
@@ -242,13 +238,16 @@ function PreflightDashboard({ projectId }) {
       {form || !data.profile ? (form || suggestion) && <PreflightProfile
         draft={form ?? suggestion.profile} onChange={setForm} materials={data.materials} sources={suggestion?.sources}
         onSave={save} onCancel={closeProfile} onImport={() => void importProfile()}
-        focusedException={focusedException} busy={busy} saved={Boolean(data.profile)} />
+        busy={busy} saved={Boolean(data.profile)} />
         : <section className={`${panelClass} flex flex-wrap items-center justify-between gap-3`}>
           <div>
             <h2 className="text-lg font-semibold">1. Soll-Profil</h2>
             <p className="text-sm text-gray-300">Zwischenfuge {data.profile.innerGap} mm · Korpusstoß {data.profile.jointGap ?? 3} mm · Toleranz {data.profile.tolerance} mm</p>
           </div>
-          <button className={secondaryClass} disabled={busy} onClick={() => setForm(data.profile)}>Soll-Profil bearbeiten</button>
+          <button className={secondaryClass} disabled={busy} onClick={() => {
+            setFormRevision(data.profileRevision);
+            setForm(data.profile);
+          }}>Soll-Profil bearbeiten</button>
         </section>}
       <section className={panelClass}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -262,7 +261,9 @@ function PreflightDashboard({ projectId }) {
         </div>
       </section>
       {report && report.id === reportId && <PreflightReport key={report.id} report={report} projectId={projectId}
-        materials={data.materials} onError={setError} onException={openFindingException} busy={busy} />}
+        materials={data.materials} onError={setError}
+        onDecision={!form && report.id === data.run?.id && preflightIsCurrent(data.status) ? confirmFinding : undefined}
+        released={data.status === "released"} busy={busy} />}
 
       <section className={panelClass}>
         <h2 className="text-lg font-semibold">Prüfhistorie</h2>

@@ -1,25 +1,32 @@
-import { exceptionFromFinding, findingExceptionKey } from "../../../../../Engine/src/contracts/project/preflight-exceptions.js";
+import { exceptionFromFinding, findingConfirmation, findingExceptionKey } from "../../../../../Engine/src/contracts/project/preflight-exceptions.js";
 import { asNumber, MATERIAL_ROLES, overridesFor } from "./profile.js";
 import { checkFrontGeometry, checkWorkspace } from "./geometry-rules.js";
 import { cabinetParts, checkPartList } from "./part-rules.js";
 import { materialCatalog } from "./material-rules.js";
 
-export const PREFLIGHT_ENGINE_VERSION = "1.1.0";
+export const PREFLIGHT_ENGINE_VERSION = "1.2.0";
 
 export function runPreflight({ cabinets, partList, workspace, profile, materials, cncConfig }) {
   const findings = [];
   const summary = { error: 0, warning: 0, exception: 0, information: 0, notCheckable: 0, passed: 0, blocking: 0 };
   const catalog = materialCatalog(materials);
   const confirmedFindings = new Map(profile.exceptions.filter(item => item.finding).map(item =>
-    [findingExceptionKey(item.finding), item.reason]
+    [findingExceptionKey(item.finding), item]
   ));
+  const seenConfirmable = new Set();
   const add = (group, ruleId, severity, object, title, expected, actual, hint, details = {}) => {
     const finding = { ruleId, group, severity, object, title, expected: expected ?? null, actual: actual ?? null,
       hint, exceptions: overridesFor(profile, object).map(item => item.reason), ...details };
-    const candidate = confirmedFindings.size && exceptionFromFinding(finding);
-    const reason = candidate && confirmedFindings.get(findingExceptionKey(candidate.finding));
-    if (reason) {
-      findings.push({ ...finding, severity: "exception", originalSeverity: severity, exceptionReason: reason, blocking: false });
+    const candidate = exceptionFromFinding(finding);
+    if (candidate) {
+      const key = findingExceptionKey(candidate.finding);
+      // Repeated rows for the same object and measurement are one confirmable finding.
+      if (seenConfirmable.has(key)) return;
+      seenConfirmable.add(key);
+    }
+    const confirmation = candidate && findingConfirmation(finding, confirmedFindings);
+    if (confirmation) {
+      findings.push({ ...finding, severity: "exception", originalSeverity: severity, exceptionReason: confirmation.reason, blocking: false });
       summary.exception++;
       return;
     }
@@ -29,13 +36,14 @@ export function runPreflight({ cabinets, partList, workspace, profile, materials
   };
   const ctx = {
     add, catalog, profile, fronts: new Map(),
-    measure(group, ruleId, object, title, expected, actual, hint, severity = "error") {
+    measure(group, ruleId, object, title, expected, actual, hint, severity = "error", details) {
+      const measurement = { tolerance: profile.tolerance, unit: "mm", ...details };
       const desired = asNumber(expected);
       const measured = asNumber(actual);
       if (desired === null || measured === null) {
-        add(group, ruleId, "notCheckable", object, title, expected, actual, hint, { tolerance: profile.tolerance });
+        add(group, ruleId, "notCheckable", object, title, expected, actual, hint, measurement);
       } else if (Math.abs(desired - measured) > profile.tolerance + 1e-8) {
-        add(group, ruleId, severity, object, title, desired, measured, hint, { tolerance: profile.tolerance });
+        add(group, ruleId, severity, object, title, desired, measured, hint, measurement);
       } else {
         summary.passed++;
       }

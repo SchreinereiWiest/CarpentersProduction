@@ -70,9 +70,10 @@ export function normalizeProfile(input, catalog) {
   const exceptions = value.exceptions.map(exception => {
     const id = typeof exception?.id === "string" ? exception.id.trim() : "";
     const reason = typeof exception?.reason === "string" ? exception.reason.trim() : "";
-    if (!["cabinet", "front", "part"].includes(exception?.scope) || !id || id.length > 200 || !reason || reason.length > 500) {
-      throw preflightError("Jede Ausnahme benötigt einen Objektbezug und eine Begründung.");
+    if (!["cabinet", "front", "part"].includes(exception?.scope) || !id || id.length > 200) {
+      throw preflightError("Jede Ausnahme benötigt einen gültigen Objektbezug.");
     }
+    if (reason.length > 500) throw preflightError("Die Begründung darf höchstens 500 Zeichen umfassen.");
     if (exception.finding) {
       const confirmed = exceptionFromFinding(exception.finding);
       if (!confirmed || confirmed.scope !== exception.scope || confirmed.id !== id ||
@@ -81,6 +82,7 @@ export function normalizeProfile(input, catalog) {
       }
       return { ...confirmed, reason };
     }
+    if (!reason) throw preflightError("Jede Sollwert-Ausnahme benötigt eine Begründung.");
     const overrides = settings(exception, knownIds);
     if (exception.innerGap != null && exception.innerGap !== "") overrides.innerGap = mm(exception.innerGap, "Zwischenfuge", 0);
     const outerGaps = OUTER_SIDES.flatMap(side => {

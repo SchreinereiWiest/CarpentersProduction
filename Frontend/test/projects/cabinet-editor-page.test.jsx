@@ -1,20 +1,22 @@
 import GlobalKeybindings from "../../src/shared/workspace/GlobalKeybindings.jsx";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import axios from "axios";
 import { DEFAULT_CABINET } from "@Engine/cabinet/cabinetDefaults.js";
 import CabinetEditorPage from "../../src/features/projects/cabinet/CabinetEditorPage.jsx";
 import { getProjectFile } from "../../src/shared/cache/project-cache.js";
 import { saveCabinetProject } from "../../src/features/projects/cabinet/services/projectSave.js";
+import { getProjectRecord } from "../../src/shared/projects/project-records.js";
 
-vi.mock("axios", () => ({ default: { get: async () => ({ data: { materials: [] } }) } }));
+vi.mock("axios", () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock("../../src/app/providers/AuthContext.js", () => ({
     useAuth: () => ({ user: null, loading: false })
 }));
 vi.mock("../../src/shared/components/sideBar.jsx", () => ({ default: () => null }));
 vi.mock("../../src/shared/components/projectBar.jsx", () => ({ default: () => null }));
 vi.mock("../../src/shared/projects/project-records.js", () => ({
-    getProjectRecord: async () => ({ id: "project-1" })
+    getProjectRecord: vi.fn()
 }));
 vi.mock("../../src/shared/cache/global-cache.js", async importOriginal => ({
     ...await importOriginal(),
@@ -22,11 +24,31 @@ vi.mock("../../src/shared/cache/global-cache.js", async importOriginal => ({
 }));
 vi.mock("../../src/shared/cache/project-cache.js", async importOriginal => ({
     ...await importOriginal(),
-    getProjectFile: vi.fn()
+    getProjectFile: vi.fn(),
+    syncProjectForProduction: async () => undefined
 }));
 vi.mock("../../src/features/projects/cabinet/services/projectSave.js", () => ({
     saveCabinetProject: vi.fn()
 }));
+
+beforeEach(() => {
+    getProjectRecord.mockReset().mockResolvedValue({ id: "project-1" });
+    axios.get.mockReset().mockResolvedValue({ data: { materials: [] } });
+    axios.post.mockReset();
+});
+
+it("bietet für rein lokale Projekte keine Serverprüfung an", async () => {
+    getProjectRecord.mockResolvedValue({ id: "project-1", title: "Lokale Planung", localOnly: true });
+    getProjectFile.mockImplementation(async ({ includeFileVersion }) => includeFileVersion ? { data: null } : null);
+    render(<MemoryRouter initialEntries={["/Projects/Cabinet/project-1"]}>
+        <Routes><Route path="/Projects/Cabinet/:projectId" element={<CabinetEditorPage />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByText("Lokale Planung");
+    const toggle = screen.getByRole("button", { name: "Prüfung anzeigen" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("title", "Lokales Projekt für die Prüfung zuerst hochladen.");
+    expect(axios.get.mock.calls.some(([url]) => url.endsWith("/preflight"))).toBe(false);
+});
 
 it.each([
     { scenario: "a newly opened page", ids: ["first", "second", "third"], existingDestination: false },
@@ -42,9 +64,8 @@ it.each([
     const cabinets = ["Erster Korpus", "Zweiter Korpus", "Dritter Korpus"].map((name, index) => ({
         ...DEFAULT_CABINET, id: ids[index], name
     }));
-    getProjectFile.mockImplementation(async ({ file }) => ({
-        "cabinet.json": cabinets,
-        "cabinetWorkspace.json": {
+    getProjectFile.mockImplementation(async ({ file, includeFileVersion }) => {
+        const data = file === "cabinet.json" ? cabinets : file === "cabinetWorkspace.json" ? {
             version: 2,
             activePageId: sourcePage,
             pages: [
@@ -52,8 +73,9 @@ it.each([
                 ...(existingDestination ? [{ id: 2, name: "Seite 2" }] : [])
             ],
             placements
-        }
-    })[file]);
+        } : null;
+        return includeFileVersion ? { data, fileVersion: null } : data;
+    });
 
     const { container } = render(
         <GlobalKeybindings><MemoryRouter initialEntries={["/projects/cabinet/project-1"]}>
@@ -132,4 +154,107 @@ it.each(["Weiter", "Überspringen"])("öffnet über %s einen erstellbaren Teilel
         expect(draft.cabinets).toBeNull();
         expect(draft.parts).toEqual([]);
     }
+});
+
+it("öffnet gruppierte Befunde auf der richtigen Seite und schützt den Entwurf beim Speichern und erneuten Prüfen", async () => {
+    const documents = {
+        "cabinet.json": { id: "cabinets", version: 1 },
+        "cabinetWorkspace.json": { id: "workspace", version: 1 }
+    };
+    const cabinets = [
+        { ...DEFAULT_CABINET, id: "first", name: "Korpus Eins" },
+        { ...DEFAULT_CABINET, id: "second", name: "Korpus Zwei", fronts: [
+            { id: "front-a", x: 0, y: 0, width: 300, height: 720 },
+            { id: "front-b", x: 302, y: 0, width: 298, height: 720 }
+        ] }
+    ];
+    const workspace = {
+        version: 2, activePageId: "page-1", pages: [{ id: "page-1", name: "Seite 1" }, { id: "page-2", name: "Seite 2" }],
+        placements: { first: { pageId: "page-1", x: 0, y: 0 }, second: { pageId: "page-2", x: 0, y: 0 } }
+    };
+    getProjectFile.mockImplementation(async ({ file, includeFileVersion }) => {
+        const data = file === "cabinet.json" ? cabinets : file === "cabinetWorkspace.json" ? workspace : null;
+        return includeFileVersion ? { data, fileVersion: documents[file] } : data;
+    });
+    const object = { cabinetId: "second", frontId: "front-a", relatedFrontId: "front-b" };
+    const anchor = { x: 301, y: 0, x2: 301, y2: 720 };
+    const finding = {
+        ruleId: "FRONT-04", group: "Fronten", severity: "error", title: "Horizontale Zwischenfuge", object, anchor,
+        expected: 4, actual: 2, tolerance: 0.1, unit: "mm", hint: "Frontposition prüfen."
+    };
+    const overlap = {
+        ...finding, ruleId: "FRONT-03", title: "Fronten überlappen", expected: "Keine Überlappung", actual: "front-b"
+    };
+    const part = { ruleId: "EDGE-05", group: "Kanten", severity: "warning", title: "Kante fehlt", object: { pid: "00012" } };
+    let server = { status: "failed", documents, run: {
+        id: "original", revision: "001", findings: [finding, overlap, part], summary: { error: 2, warning: 1 }
+    } };
+    axios.get.mockImplementation(async url => ({ data: url.endsWith("/preflight") ? server : { materials: [] } }));
+    axios.post.mockImplementation(async (url, decision) => {
+        if (url.endsWith("/confirmation")) {
+            const accepted = { ...finding, severity: "exception", originalSeverity: "error", exceptionReason: "" };
+            const findings = [decision.action === "accept" ? accepted : finding, overlap, part];
+            server = { ...server, run: { id: decision.action, revision: "002", findings,
+                summary: { error: decision.action === "accept" ? 1 : 2, warning: 1, exception: decision.action === "accept" ? 1 : 0 } } };
+        } else {
+            server = { ...server, status: "review", run: { id: "recheck", revision: "003", findings: [], summary: {} } };
+        }
+        return { data: server };
+    });
+    saveCabinetProject.mockImplementationOnce(async () => {
+        const saved = { ...documents, "cabinet.json": { ...documents["cabinet.json"], version: 2 } };
+        server = { ...server, status: "stale", documents: saved };
+        return { status: "saved", documents: saved };
+    });
+
+    const { container } = render(<GlobalKeybindings>
+        <MemoryRouter initialEntries={["/Projects/Cabinet/project-1"]}>
+            <Routes><Route path="/Projects/Cabinet/:projectId" element={<CabinetEditorPage />} /></Routes>
+        </MemoryRouter>
+    </GlobalKeybindings>);
+    const toggle = screen.getByRole("button", { name: "Prüfung anzeigen" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle.nextElementSibling).toBe(screen.getByRole("button", { name: "Speichern" }));
+    expect(axios.get.mock.calls.some(([url]) => url.endsWith("/preflight"))).toBe(false);
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByRole("button", { name: "Befunde (3)" }));
+    expect(container.querySelector("[data-preflight-marker]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Horizontale Zwischenfuge/ }));
+    let popover = await screen.findByRole("dialog", { name: "Horizontale Zwischenfuge" });
+    expect(container.querySelector("[data-cabinet-id='second']")).toBeInTheDocument();
+    expect(screen.queryByText("Ungespeicherte Änderungen")).not.toBeInTheDocument();
+    expect(container.querySelectorAll("[data-preflight-marker]")).toHaveLength(1);
+    expect(within(popover).getByText("0,1 mm")).toBeInTheDocument();
+    fireEvent.click(within(popover).getByRole("button", { name: /Befund 2/ }));
+    popover = screen.getByRole("dialog", { name: "Fronten überlappen" });
+    expect(within(popover).queryByRole("button", { name: "Als akzeptabel anerkennen" })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(popover, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const marker = screen.getByRole("button", { name: "2 Befunde · Fehler" });
+    fireEvent.keyDown(marker, { key: " " });
+    popover = screen.getByRole("dialog", { name: "Horizontale Zwischenfuge" });
+    fireEvent.click(within(popover).getByRole("button", { name: "Als akzeptabel anerkennen" }));
+    expect(await screen.findByText("Befund akzeptiert.")).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith("/api/projects/project-1/preflight/runs/original/findings/0/confirmation",
+        { action: "accept", reason: "", confirmNewRelease: false, revision: "001" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "2 Befunde · Fehler" }), { key: "Enter" });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Akzeptanz zurücknehmen" }));
+    expect(await screen.findByText("Akzeptanz zurückgenommen.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Kante fehlt/ }));
+    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "In Partlist öffnen" }))
+        .toHaveAttribute("href", "/Projects/List/project-1?pid=00012");
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Seite hinzufügen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Seite hinzufügen" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Änderungen noch nicht geprüft. Bitte zuerst speichern.")).toBeInTheDocument();
+    expect(container.querySelector("[data-preflight-marker]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Erneut prüfen" }));
+    expect(await screen.findByText("Keine Abweichungen gefunden.")).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("region", { name: "Prüfung im Cabinet-Editor" })).not.toBeInTheDocument();
 });

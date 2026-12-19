@@ -7,6 +7,7 @@ import { publishFileChange } from "../../files/file-change-events.service.js";
 import { collectUnusedProjectObjects, lockProjectFiles, rememberDeletedFileVersion } from "../project-file-versions.js";
 import { projectAccessWhere } from "../../../middleware/resourceAuthorization.middleware.js";
 import { PROJECT_DOCUMENTS } from "../../../../../Engine/src/contracts/project/project-documents.js";
+import { exceptionFromFinding, findingConfirmation, findingExceptionKey } from "../../../../../Engine/src/contracts/project/preflight-exceptions.js";
 import { PREFLIGHT_CONFIRMATION_REQUIRED } from "../../../../../Engine/src/contracts/project/preflight-workflow.js";
 import { getCncConfig } from "../../../../../Engine/src/cabinet/cnc/compiler/cncHelpers.js";
 import { PREFLIGHT_ENGINE_VERSION, runPreflight } from "./engine.js";
@@ -92,14 +93,14 @@ function matchingMaterials(catalog, keys) {
   ].some(value => search.has(value)));
 }
 
-async function currentState(db, projectId, inputs) {
+async function currentState(db, projectId, inputs, includeFindings = false) {
   const latest = await db.projectPreflightRun.findFirst({
-    where: { projectId }, select: { ...runFields, materialKeys: true }, orderBy: runOrder
+    where: { projectId }, select: { ...runFields, materialKeys: true, ...(includeFindings && { findings: true }) }, orderBy: runOrder
   });
   if (!latest) return { status: classifyPreflight(null, null, PREFLIGHT_ENGINE_VERSION, inputs.project.preflightProfile), run: null };
   const { materialKeys, ...run } = latest;
   const materials = await materialsForKeys(db, materialKeys);
-  return { status: classifyPreflight(run, revision(inputs, materials), PREFLIGHT_ENGINE_VERSION, true), run };
+  return { status: classifyPreflight(run, revision(inputs, materials), PREFLIGHT_ENGINE_VERSION, true), run, materialKeys };
 }
 
 export async function requirePreflightConfirmation(db, projectId) {
@@ -166,16 +167,24 @@ const findRun = async (db, projectId, id, fields) => {
   return run;
 };
 
-export function getPreflight(projectId, user) {
+export function getPreflight(projectId, user, cabinetView) {
   return prisma.$transaction(async db => {
     const inputs = await projectInputs(db, projectId, user);
+    if (cabinetView) {
+      const { status, run } = await currentState(db, projectId, inputs, true);
+      return { status, run, documents: Object.fromEntries(["cabinet.json", "cabinetWorkspace.json"].map(name => {
+        const file = uniqueProjectFile(inputs.files, name);
+        return [name, file ? { id: file.id, version: file.serverVersion } : null];
+      })) };
+    }
     const [state, history, materials] = await Promise.all([
       currentState(db, projectId, inputs),
       db.projectPreflightRun.findMany({ where: { projectId }, select: runFields, orderBy: runOrder }),
       db.material.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, kind: true, materialNumber: true, thickness: true, edgeMaterialId: true, edgeArticleNumber: true } })
     ]);
-    return { ...state, profile: inputs.project.preflightProfile, projectStatus: inputs.project.status,
-      projectTitle: inputs.project.title, history, materials, restoreRevision: revision(inputs, []) };
+    return { status: state.status, run: state.run, profile: inputs.project.preflightProfile, projectStatus: inputs.project.status,
+      projectTitle: inputs.project.title, history, materials, restoreRevision: revision(inputs, []),
+      profileRevision: revisionHash(inputs.project.preflightProfile) };
   }, { isolationLevel: "RepeatableRead" });
 }
 
@@ -192,54 +201,147 @@ export function getPreflightProfileSuggestion(projectId, user) {
   }, { ...transactionOptions, isolationLevel: "RepeatableRead" });
 }
 
-export function savePreflightProfile(projectId, user, input) {
+const confirmationsByFinding = exceptions => new Map(exceptions.filter(item => item.finding).map(item =>
+  [findingExceptionKey(item.finding), item]
+));
+const runConflict = () => preflightError(
+  "Der Prüfstand wurde geändert. Bitte den aktuellen Prüfstand laden und den Befund erneut öffnen.", 409, "PREFLIGHT_CONFLICT"
+);
+const auditConfirmation = (db, projectId, user, action, metadata) => db.auditLog.create({ data: {
+  actorUserId: user.id, action: `project.preflight.finding.${action}`, entityType: "Project", entityId: projectId, metadata
+} });
+
+export function savePreflightProfile(projectId, user, input, expectedProfileRevision) {
   return prisma.$transaction(async db => {
     await lockProjectFiles(db, projectId);
     const { project } = await projectInputs(db, projectId, user);
+    const profileRevision = revisionHash(project.preflightProfile);
+    const profileConflict = () => preflightError("Das Soll-Profil wurde geändert. Bitte das aktuelle Profil erneut öffnen.", 409, "PREFLIGHT_CONFLICT");
+    if (expectedProfileRevision != null && expectedProfileRevision !== profileRevision) throw profileConflict();
     const materials = await db.material.findMany({ select: { id: true, thickness: true } });
     const profile = normalizeProfile(input, materials);
-    if (revisionHash(profile) !== revisionHash(project.preflightProfile)) {
+    const previous = confirmationsByFinding(project.preflightProfile?.exceptions ?? []);
+    const next = confirmationsByFinding(profile.exceptions);
+    for (const [key, item] of next) {
+      if (previous.get(key)?.reason !== item.reason) {
+        throw preflightError("Bestätigungen können nur am aktuellen Befund gespeichert werden.");
+      }
+    }
+    const removed = [...previous].filter(([key]) => !next.has(key));
+    if (removed.length && expectedProfileRevision !== profileRevision) throw profileConflict();
+    if (removed.length && (await currentState(db, projectId, await projectInputs(db, projectId, user))).status === "released") {
+      throw preflightError("Bestätigungen eines freigegebenen Prüfstands bitte direkt am Befund zurücknehmen.", 409);
+    }
+    for (const [, item] of removed) {
+      await auditConfirmation(db, projectId, user, "revoke", { profileRevision, finding: item.finding, reason: item.reason });
+    }
+    if (revisionHash(profile) !== profileRevision) {
       await db.project.update({ where: { id: projectId }, data: { preflightProfile: profile, preflightEpoch: { increment: 1 } } });
     }
     return profile;
   });
 }
 
+async function persistPreflightRun(db, projectId, user, inputs, includeFindings = false) {
+  if (!inputs.project.preflightProfile) throw preflightError("Bitte zuerst ein Soll-Profil speichern.");
+
+  const [cabinets, partList, workspace, cncSettings, materials] = await Promise.all([
+    readJson(uniqueProjectFile(inputs.files, "cabinet.json")),
+    readJson(uniqueProjectFile(inputs.files, "list.json")),
+    readJson(uniqueProjectFile(inputs.files, "cabinetWorkspace.json")),
+    readJson(inputs.cncSettings),
+    db.material.findMany({ select: materialFields, orderBy: sortIds })
+  ]);
+  const profile = withCatalogThickness(inputs.project.preflightProfile, materials);
+  const result = runPreflight({
+    cabinets, partList, workspace, profile, materials, cncConfig: cabinet => getCncConfig(cabinet, cncSettings ?? {})
+  });
+  const run = await db.projectPreflightRun.create({
+    data: {
+      projectId, createdById: user.id, profile, projectSnapshot: pick(inputs.project, projectFields),
+      engineVersion: PREFLIGHT_ENGINE_VERSION, revision: revision(inputs, matchingMaterials(materials, result.materialKeys)),
+      materialKeys: result.materialKeys, findings: immutableJson(result.findings), summary: result.summary
+    },
+    select: { ...runFields, ...(includeFindings && { findings: true }) }
+  });
+  if (inputs.files.length) {
+    await db.projectPreflightFile.createMany({ data: inputs.files.map(file => ({
+      runId: run.id, fileId: file.id, storageObjectId: file.storageObjectId, lastFileVersion: file.serverVersion, metadata: immutableJson(pick(file, fileFields))
+    })) });
+  }
+  const completed = await db.managementProjectStage.findFirst({
+    where: { projectId, stageId: COMPLETED_STAGE }, select: { id: true }
+  });
+  if (inputs.project.status === "archive" || completed) await keepLatestPreflightRun(db, projectId, run.id);
+  return run;
+}
+
 export function createPreflightRun(projectId, user) {
   return prisma.$transaction(async db => {
     await lockProjectFiles(db, projectId);
-    const inputs = await projectInputs(db, projectId, user);
-    if (!inputs.project.preflightProfile) throw preflightError("Bitte zuerst ein Soll-Profil speichern.");
+    return persistPreflightRun(db, projectId, user, await projectInputs(db, projectId, user));
+  }, transactionOptions);
+}
 
-    const [cabinets, partList, workspace, cncSettings, materials] = await Promise.all([
-      readJson(uniqueProjectFile(inputs.files, "cabinet.json")),
-      readJson(uniqueProjectFile(inputs.files, "list.json")),
-      readJson(uniqueProjectFile(inputs.files, "cabinetWorkspace.json")),
-      readJson(inputs.cncSettings),
-      db.material.findMany({ select: materialFields, orderBy: sortIds })
-    ]);
-    const profile = withCatalogThickness(inputs.project.preflightProfile, materials);
-    const result = runPreflight({
-      cabinets, partList, workspace, profile, materials, cncConfig: cabinet => getCncConfig(cabinet, cncSettings ?? {})
-    });
-    const run = await db.projectPreflightRun.create({
-      data: {
-        projectId, createdById: user.id, profile, projectSnapshot: pick(inputs.project, projectFields),
-        engineVersion: PREFLIGHT_ENGINE_VERSION, revision: revision(inputs, matchingMaterials(materials, result.materialKeys)),
-        materialKeys: result.materialKeys, findings: immutableJson(result.findings), summary: result.summary
-      },
-      select: runFields
-    });
-    if (inputs.files.length) {
-      await db.projectPreflightFile.createMany({ data: inputs.files.map(file => ({
-        runId: run.id, fileId: file.id, storageObjectId: file.storageObjectId, lastFileVersion: file.serverVersion, metadata: immutableJson(pick(file, fileFields))
-      })) });
+export function changePreflightFinding(projectId, user, runId, index, input) {
+  return prisma.$transaction(async db => {
+    await lockProjectFiles(db, projectId);
+    const inputs = await projectInputs(db, projectId, user);
+    const state = await currentState(db, projectId, inputs, true);
+    if (!["failed", "review", "released"].includes(state.status) ||
+        state.run.id !== runId || state.run.revision !== input?.revision) throw runConflict();
+
+    const finding = state.run.findings[index];
+    if (!finding) throw preflightError("Befund nicht gefunden.", 404);
+    if (state.status === "released" && input.confirmNewRelease !== true) {
+      throw preflightError("Für den neuen Prüfstand ist eine erneute Fertigungsfreigabe erforderlich. Bitte die Änderung bestätigen.", 409, "PREFLIGHT_RELEASE_CONFIRMATION");
     }
-    const completed = await db.managementProjectStage.findFirst({
-      where: { projectId, stageId: COMPLETED_STAGE }, select: { id: true }
+    const { project } = inputs;
+    const profile = project.preflightProfile;
+    let exception;
+    let exceptions;
+    if (input.action === "accept") {
+      exception = exceptionFromFinding(finding);
+      if (!exception || findingExceptionKey(exception.finding).length > 16000) {
+        throw preflightError("Dieser Befund kann nicht als Ausnahme bestätigt werden.");
+      }
+      if (profile.exceptions.length >= 200) throw preflightError("Maximal 200 projektspezifische Ausnahmen sind möglich.");
+      const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+      if (reason.length > 500) throw preflightError("Die Begründung darf höchstens 500 Zeichen umfassen.");
+      exception = { ...exception, reason };
+      exceptions = [...profile.exceptions, exception];
+    } else if (input.action === "revoke" && finding.severity === "exception") {
+      exception = findingConfirmation({ ...finding, severity: finding.originalSeverity }, confirmationsByFinding(profile.exceptions));
+      if (!exception) throw runConflict();
+      exceptions = profile.exceptions.filter(item => item !== exception);
+    } else {
+      throw preflightError("Für diesen Befund ist die Aktion nicht zulässig.");
+    }
+
+    inputs.project = { ...project, ...await db.project.update({
+      where: { id: projectId },
+      data: { preflightProfile: { ...profile, exceptions }, preflightEpoch: { increment: 1 } },
+      select: { preflightProfile: true, preflightEpoch: true }
+    }) };
+    const run = await persistPreflightRun(db, projectId, user, inputs, true);
+    const changedConfirmation = confirmationsByFinding([exception]);
+    const confirmed = run.findings.some(item => item.severity === (input.action === "accept" ? "exception" : finding.originalSeverity)
+      && findingConfirmation({ ...item, severity: item.originalSeverity ?? item.severity }, changedConfirmation));
+    const latestInputs = await projectInputs(db, projectId, user);
+    const [updatedState, previousMaterials] = await Promise.all([
+      currentState(db, projectId, latestInputs),
+      materialsForKeys(db, state.materialKeys)
+    ]);
+    const previousRevision = revision({ ...latestInputs, project: {
+      ...latestInputs.project, preflightProfile: project.preflightProfile, preflightEpoch: project.preflightEpoch
+    } }, previousMaterials);
+    if (!confirmed || previousRevision !== state.run.revision || updatedState.status === "stale" || updatedState.run?.id !== run.id) {
+      throw runConflict();
+    }
+    await auditConfirmation(db, projectId, user, input.action, {
+      runId, revision: state.run.revision, finding: exception.finding, reason: exception.reason, resultRunId: run.id
     });
-    if (inputs.project.status === "archive" || completed) await keepLatestPreflightRun(db, projectId, run.id);
-    return run;
+    return { status: updatedState.status, run };
   }, transactionOptions);
 }
 

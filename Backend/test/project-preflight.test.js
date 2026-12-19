@@ -42,6 +42,7 @@ test("Tatsächliche Frontfugen statt gespeichertem Fugenparameter prüfen", asyn
     if (gap === 3) {
       assert.deepEqual(findings.map(({ expected, actual }) => ({ expected, actual })), [{ expected: 4, actual: 3 }]);
       assert.equal(findings[0].object.frontId, "f1");
+      assert.deepEqual(findings[0].anchor, { x: 299.5, y: 0, x2: 299.5, y2: 720 });
     } else {
       assert.deepEqual(result.findings, []);
       assert.ok(result.summary.passed > 0);
@@ -118,7 +119,9 @@ test("Fehlende Geometrie, Kollisionen und nicht prüfbare Grundlagen sind sichtb
   const source = cabinet();
   const list = await buildPartList([source], materials);
   source.fronts[1].x = 297;
-  assert.ok(check([source], list).findings.some(item => item.ruleId === "FRONT-03"));
+  const overlap = check([source], list).findings.find(item => item.ruleId === "FRONT-03");
+  assert.ok(overlap.anchor && Number.isFinite(overlap.anchor.x));
+  assert.equal(exceptionFromFinding(overlap), null);
   source.fronts[1].width = -5;
   assert.ok(check([source], list).findings.some(item => item.ruleId === "FRONT-01" && item.severity === "error"));
   source.fronts[1].x = null;
@@ -323,16 +326,16 @@ test("Bestätigte Befunde bleiben als erkannte Ausnahmen mit Soll, Ist und Begr�
   assert.equal(changed.summary.blocking, 1);
 });
 
-test("Ausnahmen aus Frontbefunden behalten den passenden Objektbezug und benötigen eine Begründung", async () => {
+test("Frontbefunde können ohne Begründung akzeptiert werden, Sollwert-Ausnahmen brauchen eine", async () => {
   const source = cabinet(3);
   const partList = await buildPartList([source], materials);
   const deviation = check([source], partList).findings.find(item => item.ruleId === "FRONT-04");
-  const accepted = { ...exceptionFromFinding(deviation), reason: "Geringere Fuge am Griff" };
+  const accepted = { ...exceptionFromFinding(deviation), reason: " " };
   assert.equal(accepted.scope, "front");
   assert.equal(accepted.id, "f1");
   assert.equal(accepted.finding.object.relatedFrontId, "f2");
   assert.throws(() => normalizeProfile({
-    ...profileInput, exceptions: [{ ...accepted, reason: " " }]
+    ...profileInput, exceptions: [{ scope: "front", id: "f1", reason: " ", innerGap: 3 }]
   }, materials), /Begründung/);
   assert.throws(() => normalizeProfile({
     ...profileInput, exceptions: [{ ...accepted, finding: { ...accepted.finding, ruleId: "FRONT-03" } }]
@@ -341,4 +344,11 @@ test("Ausnahmen aus Frontbefunden behalten den passenden Objektbezug und benöti
   const result = check([source], partList, { profile: confirmed });
   assert.equal(result.summary.blocking, 0);
   assert.equal(result.summary.exception, 1);
+  assert.equal(result.findings.find(item => item.ruleId === "FRONT-04").exceptionReason, "");
+  const changedTolerance = check([source], partList, { profile: { ...confirmed, tolerance: 0.2 } });
+  assert.equal(changedTolerance.summary.blocking, 1);
+
+  const { tolerance: _tolerance, ...legacyFinding } = accepted.finding;
+  const legacy = normalizeProfile({ ...profileInput, exceptions: [{ ...accepted, finding: legacyFinding, reason: "Altbestand" }] }, materials);
+  assert.equal(check([source], partList, { profile: legacy }).findings.find(item => item.ruleId === "FRONT-04").exceptionReason, "Altbestand");
 });

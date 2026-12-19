@@ -3,15 +3,15 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { useState } from "react";
 import { Link } from "react-router";
-import { exceptionObjectLabel, formatDate, formatFindingValue as display, materialRoles, panelClass, secondaryClass, severityLabels } from "./preflight-ui.js";
+import { exceptionObjectLabel, findingReference as refText, formatDate, formatFindingValue as display, materialRoles,
+  panelClass, partListFindingUrl, secondaryClass, severityLabels } from "./preflight-ui.js";
+import PreflightFindingConfirmation from "./PreflightFindingConfirmation.jsx";
 
 const severityStyle = { error: "text-red-300", warning: "text-amber-300", exception: "text-violet-300", information: "text-blue-200", notCheckable: "text-orange-300", passed: "text-green-300" };
 const materialName = (materials, id) => {
   const name = materials.find(material => material.id === id)?.name;
   return name ? `${name} [${id}]` : id;
 };
-const refText = object => [object.cabinetName, object.cabinetId, object.frontName, object.frontId,
-  object.sectionId, object.functionId, object.partName, object.pid && `PID ${object.pid}`, object.side].filter(Boolean).join(" · ");
 const exceptionTitle = item => item.finding
   ? `Befund ${item.finding.ruleId} · ${exceptionObjectLabel[item.scope]} ${item.id}`
   : `Ausnahme ${exceptionObjectLabel[item.scope]} ${item.id}`;
@@ -53,7 +53,7 @@ function downloadReport(report, materials) {
       ...report.profile.exceptions.map(item => {
         const { scope, id, reason, finding, ...settings } = item;
         return [exceptionTitle({ scope, id, finding }), finding
-          ? `${finding.title} · ${reason}`
+          ? [finding.title, reason].filter(Boolean).join(" · ")
           : `${reason} · ${display(settings)}`];
       }),
       ...Object.entries(severityLabels).map(([key, label]) => [label, report.summary[key] ?? 0]),
@@ -74,12 +74,13 @@ function downloadReport(report, materials) {
   pdf.save(`pruefprotokoll-${report.id.slice(0, 8)}.pdf`);
 }
 
-export default function PreflightReport({ projectId, report, materials, onError, onException, busy }) {
+export default function PreflightReport({ projectId, report, materials, onError, onDecision, released, busy }) {
   const [group, setGroup] = useState("");
   const [severity, setSeverity] = useState("");
   const [query, setQuery] = useState("");
+  const [activeFinding, setActiveFinding] = useState(null);
   const groups = [...new Set(report.findings.map(finding => finding.group))];
-  const visible = report.findings.filter(finding => (!group || finding.group === group) &&
+  const visible = report.findings.map((finding, index) => ({ finding, index })).filter(({ finding }) => (!group || finding.group === group) &&
     (!severity || finding.severity === severity) && refText(finding.object).toLowerCase().includes(query.trim().toLowerCase()));
   return <section id="preflight-report" className={`${panelClass} scroll-mt-24`} aria-label="Prüfbericht">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -114,7 +115,7 @@ export default function PreflightReport({ projectId, report, materials, onError,
         </li>)}
       </ul>
       {report.profile.exceptions.map(item => <p key={item.finding ? findingExceptionKey(item.finding) : `${item.scope}:${item.id}`}
-        className="mt-2 text-amber-200">{exceptionTitle(item)} · {item.reason}</p>)}
+        className="mt-2 text-amber-200">{exceptionTitle(item)}{item.reason && ` · ${item.reason}`}</p>)}
     </details>
     <div className="my-4 flex flex-wrap gap-2">
       <select className={secondaryClass} aria-label="Regelgruppe" value={group} onChange={event => setGroup(event.target.value)}>
@@ -127,9 +128,9 @@ export default function PreflightReport({ projectId, report, materials, onError,
       <input className={secondaryClass} aria-label="Korpus oder PID suchen" placeholder="Korpus, Front oder PID" value={query} onChange={event => setQuery(event.target.value)} />
     </div>
     <ul className="divide-y divide-gray-700">
-      {visible.map((finding, index) => {
-        const candidate = exceptionFromFinding(finding);
-        return <li key={index} className="py-3 text-sm">
+      {visible.map(({ finding, index }) => {
+        const actionable = onDecision && (finding.severity === "exception" || exceptionFromFinding(finding));
+        return <li id={`preflight-finding-${index}`} key={index} className="scroll-mt-24 py-3 text-sm">
           <p className="text-xs text-gray-400"><span className={severityStyle[finding.severity]}>{severityDescription(finding)}</span> · {finding.ruleId} · {finding.group}</p>
           <h3 className="mt-1 font-semibold">{finding.title}</h3>
           <p className="break-all text-gray-400">{refText(finding.object)}</p>
@@ -138,13 +139,18 @@ export default function PreflightReport({ projectId, report, materials, onError,
           {finding.exceptionReason && <p className="mt-1 text-violet-200">Begründung · {finding.exceptionReason}</p>}
           {Boolean(finding.exceptions.length) && <p className="text-amber-200">{finding.exceptions.join(" · ")}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-3 text-blue-300">
-            {candidate && <button type="button" className={secondaryClass} disabled={busy}
-              onClick={() => onException(candidate)}>Als Ausnahme übernehmen</button>}
+            {actionable && <button type="button" className={secondaryClass} disabled={busy} aria-expanded={activeFinding === index}
+              onClick={() => setActiveFinding(activeFinding === index ? null : index)}>
+              {finding.severity === "exception" ? "Akzeptanz bearbeiten" : "Als Ausnahme übernehmen"}
+            </button>}
             {finding.object.cabinetId && <Link className="hover:underline" to={`/Projects/Cabinet/${projectId}?${new URLSearchParams({
               cabinet: finding.object.cabinetId, ...(finding.object.frontId && { front: finding.object.frontId })
             })}`}>Konstruktion öffnen</Link>}
-            {finding.object.pid && <Link className="hover:underline" to={`/Projects/List/${projectId}?pid=${encodeURIComponent(finding.object.pid)}`}>Bauteil in der Partlist öffnen</Link>}
+            {finding.object.pid && <Link className="hover:underline" to={partListFindingUrl(projectId, finding.object.pid)}>Bauteil in der Partlist öffnen</Link>}
           </div>
+          {actionable && activeFinding === index && <div className="mt-2 max-w-md">
+            <PreflightFindingConfirmation finding={finding} released={released} busy={busy} onDecision={decision => onDecision(index, decision)} />
+          </div>}
         </li>;
       })}
       {!visible.length && <li className="text-sm text-gray-300">{report.findings.length ? "Keine Befunde für diesen Filter." : "Keine Abweichungen gefunden."}</li>}

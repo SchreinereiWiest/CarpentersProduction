@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { findingExceptionKey } from "@Engine/contracts/project/preflight-exceptions.js";
 import { getMaterialThickness } from "../../../shared/materials/material-utils.js";
 import { exceptionObjectLabel, formatFindingValue, materialLabel, materialRoles, panelClass, primaryClass, secondaryClass } from "./preflight-ui.js";
@@ -60,17 +59,7 @@ function MaterialSettings({ value, onChange, materials, sources = [] }) {
   </>;
 }
 
-export default function PreflightProfile({ draft, onChange, materials, sources, onSave, onCancel, onImport, busy, saved, focusedException }) {
-  const reasonInput = useRef(null);
-  useEffect(() => {
-    if (!focusedException) return;
-    reasonInput.current?.scrollIntoView?.({ block: "center" });
-    reasonInput.current?.focus({ preventScroll: true });
-  }, [focusedException]);
-
-  const confirmingFinding = focusedException && draft.exceptions.some(item =>
-    item.finding && findingExceptionKey(item.finding) === focusedException.key
-  );
+export default function PreflightProfile({ draft, onChange, materials, sources, onSave, onCancel, onImport, busy, saved }) {
   const updateException = (index, value) => onChange({
     ...draft, exceptions: draft.exceptions.map((item, current) => current === index ? value : item)
   });
@@ -106,7 +95,7 @@ export default function PreflightProfile({ draft, onChange, materials, sources, 
       </div>
     </fieldset>
     <div className="mt-5 space-y-3">
-      <h3 className="text-sm font-medium">Begründete Ausnahmen</h3>
+      <h3 className="text-sm font-medium">Projektspezifische Ausnahmen</h3>
       {draft.exceptions.map((exception, index) => {
         const { finding, scope, id, reason } = exception;
         const key = finding ? findingExceptionKey(finding) : null;
@@ -128,8 +117,7 @@ export default function PreflightProfile({ draft, onChange, materials, sources, 
               <input className={inputClass} required maxLength={200} value={id} onChange={event => updateException(index, { ...exception, id: event.target.value })} />
             </Field>
           </div>}
-          <Field label="Begründung"><input className={inputClass} required maxLength={500}
-            ref={key !== null && key === focusedException?.key ? reasonInput : undefined}
+          <Field label={finding ? "Begründung (freiwillig)" : "Begründung"}><input className={inputClass} required={!finding} readOnly={Boolean(finding)} maxLength={500}
             value={reason} onChange={event => updateException(index, { ...exception, reason: event.target.value })} /></Field>
           {!finding && <>
             <MaterialSettings value={exception} materials={materials} onChange={value => updateException(index, value)} />
@@ -148,7 +136,7 @@ export default function PreflightProfile({ draft, onChange, materials, sources, 
       })}>Ausnahme hinzufügen</button>
     </div>
     <div className="mt-5 flex flex-wrap gap-2">
-      <button type="submit" className={primaryClass} disabled={busy}>{confirmingFinding ? "Ausnahme speichern und erneut prüfen" : "Soll-Profil speichern"}</button>
+      <button type="submit" className={primaryClass} disabled={busy}>Soll-Profil speichern</button>
       {saved && <button type="button" className={secondaryClass} onClick={onCancel}>Abbrechen</button>}
     </div>
   </form>;

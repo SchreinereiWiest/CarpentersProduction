@@ -1,9 +1,10 @@
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
 import { useWorkspaceViewport } from "../../../shared/workspace/workspace-viewport.js";
+import { isWorkspacePane } from "../../../shared/workspace/workspace-settings.js";
 import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
-import {useState, useEffect, useMemo, useRef} from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, useId, useLayoutEffect } from "react";
 import { useLocation, useParams } from "react-router";
 import CabinetViewport from "./components/view/cabinetViewport.jsx";
 import ProjectBar from '../../../shared/components/projectBar.jsx';
@@ -72,6 +73,11 @@ import {
     loadAttachmentLinks
 } from "../attachments/attachmentLinks.js";
 import { flattenLeafFronts } from "@Engine/cabinet/sektions/front/frontGaps.js";
+import CabinetPreflightPanel, { PreflightToggle } from "./preflight/CabinetPreflightPanel.jsx";
+import { resolveFindingMarkers } from "./preflight/finding-anchors.js";
+import { useCabinetPreflight } from "./preflight/useCabinetPreflight.js";
+
+const noFindings = [];
 export default function CabinetEditor() {
     const { projectId, userId } = useParams();
     const { search } = useLocation();
@@ -80,8 +86,9 @@ export default function CabinetEditor() {
 }
 
 function CabinetEditorContent() {
-    const tabletPanels = useTabletEditorPanels();
-    const { height } = useWorkspaceViewport();
+    const panels = useTabletEditorPanels();
+    const { width, height } = useWorkspaceViewport();
+    const tabletPanels = { ...panels, compact: panels.compact || (isWorkspacePane() && width < 1050) };
     const shortTablet = tabletPanels.compact && height <= 860;
 
     // conmstant Section alle Editor daten
@@ -114,6 +121,15 @@ function CabinetEditorContent() {
     const savePending = useRef(false);
     const [savedRevision, setSavedRevision] = useState(null);
     const [saveMessage, setSaveMessage] = useState(null);
+    const [savedDocuments, setSavedDocuments] = useState(null);
+    const [reloadRevision, setReloadRevision] = useState(0);
+    const latestRevision = useRef(revision);
+    const reloadFrom = useRef(null);
+    useLayoutEffect(() => { latestRevision.current = revision; }, [revision]);
+    const reloadCabinet = () => {
+        reloadFrom.current = latestRevision.current;
+        setReloadRevision(previous => previous + 1);
+    };
 
     const changeModel = (key, update, system) => (system ? editor.sync : editor.commit)(current => {
         const value = typeof update === "function" ? update(current[key]) : update;
@@ -580,7 +596,7 @@ function CabinetEditorContent() {
         setSelectedCabinetIds(previous => previous.filter(id => !removed.has(id)));
     };
 
-    const selectCabinet = (id) => {
+    const selectCabinet = (id, viewOnly = false) => {
 
         if (id !== activeCabinetId) setPropertiesTab("properties");
         setActiveCabinetId(id);
@@ -588,7 +604,7 @@ function CabinetEditorContent() {
         const cabinet = cabinets.find(cabinet => cabinet.id === id);
         const cabinetPageId = workspace.placements?.[id]?.pageId;
         if (cabinetPageId && cabinetPageId !== workspace.activePageId) {
-            setWorkspace(previous => ({ ...previous, activePageId: cabinetPageId }));
+            setWorkspace(previous => ({ ...previous, activePageId: cabinetPageId }), viewOnly);
         }
 
         loadFrontLayoutControls(cabinet);
@@ -915,6 +931,7 @@ function CabinetEditorContent() {
                 overwriteManual
             });
             setSavedRevision(revision);
+            setSavedDocuments(result?.documents ?? null);
             setSaveMessage({
                 type: "success", text: result?.status === "local" ? "Lokal gespeichert" : "Gespeichert",
                 conflicts: result?.conflicts ?? []
@@ -1153,23 +1170,26 @@ function CabinetEditorContent() {
         }
 
         let cancelled = false;
+        const reloadBase = reloadFrom.current;
         const loadFile = (file, endpoint) => getProjectFile({
-            projectId,
-            file,
+            projectId, file, includeFileVersion: true, force: Boolean(reloadBase),
             loadFromServer: { download: downloadFile, path: `/api/projects/generated/${projectId}/${endpoint}` }
         });
 
         const loadGeneratedData = async () => {
             setLoadingGeneratedData(true);
             try {
-                const [data, workspaceData] = await Promise.all([
+                const [cabinetFile, workspaceFile] = await Promise.all([
                     loadFile("cabinet.json", "cabinet"),
                     loadFile("cabinetWorkspace.json", "cabinetWorkspace").catch(error => {
                         if (error.response?.status !== 404 && error.code !== "OFFLINE_RESOURCE_UNAVAILABLE") throw error;
                         return null;
                     })
                 ]);
-                if (cancelled) return;
+                if (cancelled || (reloadBase && reloadBase !== latestRevision.current)) return;
+                const data = cabinetFile?.data;
+                const workspaceData = workspaceFile?.data;
+                setSavedDocuments({ "cabinet.json": cabinetFile?.fileVersion ?? null, "cabinetWorkspace.json": workspaceFile?.fileVersion ?? null });
 
                 if (Array.isArray(data) && data.length) {
                     const inheritedPartListSettings = {
@@ -1191,15 +1211,17 @@ function CabinetEditorContent() {
                             : cabinet
                     )));
 
-                    const baseline = { cabinets: loadedCabinets, workspace: normalizeWorkspace(workspaceData, loadedCabinets) };
-                    editor.reset(baseline);
-                    setSavedRevision(baseline);
                     const query = new URLSearchParams(location.search);
                     const requestedCabinetId = query.get("cabinet");
                     const requestedCabinet = loadedCabinets.find(
                         cabinet => String(cabinet.id) === requestedCabinetId
                     );
                     const selectedCabinet = requestedCabinet ?? loadedCabinets[0];
+                    const loadedWorkspace = normalizeWorkspace(workspaceData, loadedCabinets);
+                    if (requestedCabinet) loadedWorkspace.activePageId = loadedWorkspace.placements[requestedCabinet.id]?.pageId ?? loadedWorkspace.activePageId;
+                    const baseline = { cabinets: loadedCabinets, workspace: loadedWorkspace };
+                    editor.reset(baseline);
+                    setSavedRevision(baseline);
                     setActiveCabinetId(selectedCabinet.id);
                     setSelectedCabinetIds([]);
                     const requestedFront = flattenLeafFronts(selectedCabinet.fronts ?? []).find(front => String(front.id) === query.get("front"));
@@ -1222,14 +1244,17 @@ function CabinetEditorContent() {
                 console.error("Generated data konnte nicht geladen werden", error);
                 setSaveMessage({ type: "error", text: "Die Korpusplanung konnte nicht geladen werden." });
             } finally {
-                if (!cancelled) setLoadingGeneratedData(false);
+                if (!cancelled) {
+                    if (reloadFrom.current === reloadBase) reloadFrom.current = null;
+                    setLoadingGeneratedData(false);
+                }
             }
         };
         loadGeneratedData();
         return () => { cancelled = true; };
     // This load cycle uses the company default and the cabinet/front from the current route.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectId, defaultCabinet, location.search, cabinetDefaultsReady]);
+    }, [projectId, defaultCabinet, location.search, cabinetDefaultsReady, reloadRevision]);
 
     useEffect(() => {
         if (!projectId || !project?.files) return;
@@ -1451,6 +1476,49 @@ function CabinetEditorContent() {
     }, []);
 
 
+    const [showPreflight, setShowPreflight] = useState(false);
+    const [findingSelection, setFindingSelection] = useState(null);
+    const markerPrefix = useId();
+    const markerId = useCallback(key => `${markerPrefix}-preflight-${key}`, [markerPrefix]);
+    const preflightAvailable = Boolean(projectId && project && !project.localOnly && !loadingGeneratedData && savedRevision);
+    const inspectionDirty = Boolean(savedRevision && (cabinets !== savedRevision.cabinets ||
+        workspace.pages !== savedRevision.workspace.pages || workspace.placements !== savedRevision.workspace.placements ||
+        workspace.guides !== savedRevision.workspace.guides));
+    const preflight = useCabinetPreflight({
+        projectId, enabled: showPreflight && preflightAvailable, dirty: inspectionDirty, saving,
+        documents: savedDocuments, reloadCabinet
+    });
+    const runId = preflight.data?.run?.id;
+    const findings = preflight.data?.run?.findings ?? noFindings;
+    const currentFindings = preflight.current ? findings : noFindings;
+    const { markers, markerByFinding } = useMemo(() =>
+        resolveFindingMarkers(currentFindings, cabinets, workspacePlacements, defaultConfig),
+    [currentFindings, cabinets, workspacePlacements, defaultConfig]);
+    const openMarker = useCallback((index, trigger) => {
+        setFindingSelection({ index, trigger, runId, pageId: activePageId, current: true });
+    }, [runId, activePageId]);
+    const openFinding = (index, trigger, fromList) => {
+        const { object } = findings[index];
+        const cabinet = fromList && cabinets.find(item => String(item.id) === String(object.cabinetId));
+        if (cabinet) {
+            selectCabinet(cabinet.id, true);
+            setActiveGuideTool(null);
+            setSelectedGuideId(null);
+            if (object.frontId != null) setViewMode("front");
+            else if (object.sectionId != null) setViewMode("interior");
+        }
+        setFindingSelection({ index, trigger, runId, current: preflight.current,
+            pageId: workspacePlacements[cabinet?.id]?.pageId ?? activePageId,
+            jump: cabinet ? { cabinetId: cabinet.id, anchor: markerByFinding.get(index) } : null });
+    };
+    const closeFinding = useCallback(restoreFocus => {
+        if (restoreFocus) findingSelection?.trigger?.focus({ preventScroll: true });
+        setFindingSelection(null);
+    }, [findingSelection?.trigger]);
+    const selection = findingSelection && findingSelection.runId === runId && findingSelection.pageId === activePageId &&
+        findingSelection.current === preflight.current && findings[findingSelection.index] ? findingSelection : null;
+    if (findingSelection && !selection) setFindingSelection(null);
+
     const panelButtons = <TabletPanelButtons panels={tabletPanels} inline={shortTablet}
         items={[["left", "Korpusse"], ["right", "Eigenschaften"], ["bottom", "Bibliothek"]]} />;
     const creationActions = mode === "create" ? <>
@@ -1496,6 +1564,14 @@ function CabinetEditorContent() {
                         </span>}
                         <button type="button" title="Strg+Z" disabled={!editor.canUndo || loadingGeneratedData} onClick={() => restoreHistory("undo")} className="rounded border border-white/15 px-2 py-1 text-xs disabled:opacity-40">Rückgängig</button>
                         <button type="button" title="Strg+Y" disabled={!editor.canRedo || loadingGeneratedData} onClick={() => restoreHistory("redo")} className="rounded border border-white/15 px-2 py-1 text-xs disabled:opacity-40">Wiederholen</button>
+                        <PreflightToggle enabled={showPreflight && preflightAvailable} available={preflightAvailable} compact={shortTablet}
+                            unavailableMessage={project?.localOnly ? "Lokales Projekt für die Prüfung zuerst hochladen." :
+                                "Die Prüfung ist für gespeicherte Projekte verfügbar."}
+                            onToggle={() => {
+                                closeFinding();
+                                if (!showPreflight) preflight.reset();
+                                setShowPreflight(previous => !previous);
+                            }} />
                         {mode !== "create" && (
                             <button
                                 type="button"
@@ -1591,8 +1667,15 @@ function CabinetEditorContent() {
                                     onSelectGuide={setSelectedGuideId}
                                     onUpdateGuide={updateGuide}
                                     touchControls={tabletPanels.compact}
+                                    preflight={showPreflight && preflightAvailable ? {
+                                        markers, markerId, activeIndex: selection?.index, onOpen: openMarker, jump: selection?.jump
+                                    } : undefined}
                                     showGrid
                                 />
+                                {showPreflight && preflightAvailable && <CabinetPreflightPanel projectId={projectId} preflight={preflight}
+                                    findings={findings} selection={selection} cluster={markerByFinding.get(selection?.index)} markerId={markerId}
+                                    onOpen={openFinding} onClose={closeFinding} dirty={inspectionDirty} saving={saving}
+                                    floatingTools={shortTablet} reloadCabinet={reloadCabinet} />}
                             </div>
 
                             <div className="flex h-11 shrink-0 items-center gap-2 border-t border-white/10 bg-[#191b1e] px-3">

@@ -24,11 +24,16 @@ export async function saveCabinetProject({
         : reconcilePartList(generated, existingData);
 
     const list = await awaitProjectSaves([queuePartListSave(projectId, parts, existingData)]);
-    const documents = await uploadCabinetDocuments({ projectId, cabinets: compactCabinetVariantsForSave(cabinets), workspace });
-    return { status: list.status === "local" || documents.status === "local" ? "local" : "saved", conflicts };
+    const documents = await uploadCabinetDocuments({ projectId, cabinets: compactCabinetVariantsForSave(cabinets), workspace, includeResults: true });
+    const [cabinet, cabinetWorkspace] = documents.responses;
+    const fileVersion = result => ({ id: result?.fileId ?? result?.fileEntry?.id, version: result?.version ?? null });
+    return {
+        status: list.status === "local" || documents.status === "local" ? "local" : "saved", conflicts,
+        documents: { "cabinet.json": fileVersion(cabinet), "cabinetWorkspace.json": fileVersion(cabinetWorkspace) }
+    };
 }
 
-export async function uploadCabinetDocuments({ projectId, cabinets, workspace }) {
+export async function uploadCabinetDocuments({ projectId, cabinets, workspace, includeResults = false }) {
     const uploads = [
         uploadProjectFile({
             projectId,
@@ -53,5 +58,5 @@ export async function uploadCabinetDocuments({ projectId, cabinets, workspace })
         }));
     }
 
-    return awaitProjectSaves(uploads);
+    return awaitProjectSaves(uploads, { includeResults });
 }

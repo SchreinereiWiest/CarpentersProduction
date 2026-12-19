@@ -8,7 +8,7 @@ const objectFields = [
 ];
 
 export function exceptionFromFinding(finding) {
-  if (!confirmableRules.has(finding?.ruleId) || !["error", "warning"].includes(finding.severity) ||
+  if (!confirmableRules.has(finding?.ruleId) || finding.blocking === true || !["error", "warning"].includes(finding.severity) ||
       typeof finding.title !== "string" || !finding.title.trim() || finding.title.length > 500) return null;
 
   const object = {};
@@ -23,8 +23,16 @@ export function exceptionFromFinding(finding) {
   const id = object.pid ?? object.frontId ?? object.cabinetId;
   if (!id) return null;
 
-  const { ruleId, severity, title, expected = null, actual = null } = finding;
-  return { scope, id, finding: { ruleId, severity, title, object, expected, actual } };
+  const { ruleId, severity, title, expected = null, actual = null, tolerance } = finding;
+  return { scope, id, finding: { ruleId, severity, title, object, expected, actual,
+    ...(Number.isFinite(tolerance) && { tolerance }) } };
+}
+
+export function findingConfirmation(finding, confirmations) {
+  const candidate = exceptionFromFinding(finding);
+  if (!candidate) return undefined;
+  const { tolerance, ...legacy } = candidate.finding;
+  return confirmations.get(findingExceptionKey(candidate.finding)) ?? confirmations.get(findingExceptionKey(legacy));
 }
 
 export function findingExceptionKey(finding) {
