@@ -1,4 +1,4 @@
-import { getStripLayout } from "./placement/manualStripPlacement.js";
+import { getStripLayout, PLACEMENT_EPSILON as EPSILON } from "./placement/manualStripPlacement.js";
 
 const finite = (value, fallback = 0) => {
   const parsed = Number(value);
@@ -19,7 +19,8 @@ const normalizeCut = (cut, sourceIndex) => {
   const height = Math.max(0, finite(cut?.height));
   if (width <= 0 || height <= 0) return null;
 
-  const direction = height >= width ? "vertical" : "horizontal";
+  const direction = cut.direction === "vertical" || cut.direction === "horizontal"
+    ? cut.direction : height >= width ? "vertical" : "horizontal";
   const position = direction === "vertical"
     ? finite(cut.x) + width / 2
     : finite(cut.y) + height / 2;
@@ -31,88 +32,95 @@ const normalizeCut = (cut, sourceIndex) => {
     position: rounded(position),
     start: rounded(start),
     length: rounded(length),
-    kerf: rounded(Math.min(width, height)),
+    kerf: rounded(direction === "vertical" ? width : height),
     stripId: cut.stripId ?? cut.placementId ?? null,
     sourceIndex
   };
 };
 
-const inferredCuts = (plate, settings = {}) => {
+const placedStrips = (group, plate) => plate?.strips ?? (group?.strips ?? []).filter(strip =>
+  plate?.id != null && strip.sheet != null && String(strip.sheet) === String(plate.id)
+);
+
+function stripBounds(strip, settings) {
+  const layout = strip.placedWidth != null && strip.placedHeight != null ? strip : getStripLayout(strip, settings);
+  const x = finite(strip.x);
+  const y = finite(strip.y);
+  return { x, y, right: x + finite(layout.placedWidth), bottom: y + finite(layout.placedHeight) };
+}
+
+export function getPlateSeparationCuts(group, plate) {
+  if (!Array.isArray(plate?.cuts)) return inferredCuts(group, plate, group?.settings ?? {});
+  const { cuts } = plate;
+  if (!cuts.length) return [];
+  const groupedBounds = placedStrips(group, plate).filter(strip => strip.plates?.length > 1)
+    .map(strip => stripBounds(strip, group?.settings));
+  if (!groupedBounds.length) return cuts.slice();
+
+  // Older mixed layouts also stored the kerfs between parts on the master board.
+  return cuts.filter(cut => {
+    const x = finite(cut?.x);
+    const y = finite(cut?.y);
+    const right = x + finite(cut?.width);
+    const bottom = y + finite(cut?.height);
+    return !groupedBounds.some(strip =>
+      x >= strip.x - EPSILON && y >= strip.y - EPSILON && right <= strip.right + EPSILON && bottom <= strip.bottom + EPSILON &&
+      ((x > strip.x + EPSILON && right < strip.right - EPSILON) || (y > strip.y + EPSILON && bottom < strip.bottom - EPSILON))
+    );
+  });
+}
+
+function inferredCuts(group, plate, settings) {
   const plateWidth = Math.max(1, finite(
-    plate?.placedWidth ?? plate?.width ?? settings.defaultSheet?.width,
+    plate?.width ?? plate?.placedWidth ?? settings.defaultSheet?.width,
     1
   ));
   const plateHeight = Math.max(1, finite(
-    plate?.placedHeight ?? plate?.height ?? settings.defaultSheet?.height,
+    plate?.height ?? plate?.placedHeight ?? settings.defaultSheet?.height,
     1
   ));
-  const kerf = Math.max(0.1, finite(settings.cutGap, 4));
+  const kerf = finite(settings.cutGap ?? 4);
+  if (kerf <= 0) return [];
+  const strips = placedStrips(group, plate).map(strip => ({ strip, ...stripBounds(strip, settings) }));
   const result = [];
 
-  (plate?.strips ?? []).forEach((strip) => {
-    const layout = getStripLayout(strip, settings);
-    const stripX = finite(strip.x);
-    const stripY = finite(strip.y);
-    const stripWidth = Math.max(0, finite(strip.placedWidth, layout.placedWidth));
-    const stripHeight = Math.max(0, finite(strip.placedHeight, layout.placedHeight));
+  for (const { strip, right, bottom } of strips) {
     const primary = String(
       strip.cutOrientation ?? strip.layoutType ?? strip.type ?? "vertical"
     ).toLowerCase();
 
     if (primary === "horizontal") {
-      if (stripY + stripHeight < plateHeight - kerf / 2) {
+      if (bottom + kerf <= plateHeight + EPSILON) {
         result.push({
           x: 0,
-          y: stripY + stripHeight,
+          y: bottom,
           width: plateWidth,
           height: kerf,
+          direction: "horizontal",
           stripId: strip.id
         });
       }
-    } else if (stripX + stripWidth < plateWidth - kerf / 2) {
+    } else if (right + kerf <= plateWidth + EPSILON) {
       result.push({
-        x: stripX + stripWidth,
+        x: right,
         y: 0,
         width: kerf,
         height: plateHeight,
+        direction: "vertical",
         stripId: strip.id
       });
     }
+  }
 
-    const items = layout.items ?? [];
-    if (items.length < 2) return;
-
-    if ((layout.layoutType ?? strip.type) === "horizontal") {
-      items.slice(0, -1).forEach((item) => {
-        result.push({
-          x: stripX + item.x + item.width,
-          y: stripY,
-          width: kerf,
-          height: stripHeight,
-          stripId: strip.id
-        });
-      });
-    } else {
-      items.slice(0, -1).forEach((item) => {
-        result.push({
-          x: stripX,
-          y: stripY + item.y + item.height,
-          width: stripWidth,
-          height: kerf,
-          stripId: strip.id
-        });
-      });
-    }
-  });
-
-  return result;
-};
+  return result.filter(cut => !strips.some(strip =>
+    cut.x < strip.right - EPSILON && cut.x + cut.width > strip.x + EPSILON &&
+    cut.y < strip.bottom - EPSILON && cut.y + cut.height > strip.y + EPSILON
+  ));
+}
 
 export function createPlateCutPlan(group, plate, plateIndex = 0) {
   const settings = group?.settings ?? {};
-  const rawCuts = Array.isArray(plate?.cuts) && plate.cuts.length
-    ? plate.cuts
-    : inferredCuts(plate, settings);
+  const rawCuts = getPlateSeparationCuts(group, plate);
   const unique = new Map();
 
   rawCuts.forEach((cut, sourceIndex) => {

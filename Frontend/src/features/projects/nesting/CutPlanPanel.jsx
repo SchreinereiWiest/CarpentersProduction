@@ -1,11 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { createPlateCutPlan } from "@Engine/nesting/cutPlan.js";
 
 const number = (value) =>
   new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(value);
 
-export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
-  const [plateIndex, setPlateIndex] = useState(0);
+export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip, boardId, onSelectBoard }) {
   const plans = useMemo(
     () =>
       (sheet?.nestingPlates ?? []).map((plate, index) =>
@@ -13,7 +12,8 @@ export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
       ),
     [sheet]
   );
-  const plan = plans[Math.min(plateIndex, Math.max(0, plans.length - 1))];
+  const plateIndex = Math.max(0, sheet?.nestingPlates?.findIndex(board => board.id === boardId) ?? 0);
+  const plan = plans[plateIndex];
 
   if (!plan) return null;
 
@@ -29,7 +29,7 @@ export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
           </p>
         </div>
         <span className="rounded bg-gray-950 px-2 py-1 text-[10px] tabular-nums text-gray-400">
-          {plan.cuts.length} Schnitte
+          {plan.cuts.length} {plan.cuts.length === 1 ? "Schnitt" : "Schnitte"}
         </span>
       </div>
 
@@ -37,9 +37,10 @@ export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
         <div className="mt-2 flex gap-1 overflow-x-auto pb-1">
           {plans.map((entry, index) => (
             <button
-              key={index}
+              key={sheet.nestingPlates[index].id ?? index}
               type="button"
-              onClick={() => setPlateIndex(index)}
+              onClick={() => onSelectBoard?.(sheet.nestingPlates[index].id)}
+              aria-pressed={index === plateIndex}
               className={`shrink-0 rounded border px-2 py-1 text-[10px] ${index === plateIndex ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"}`}
             >
               Platte {entry.plateNumber}
@@ -83,7 +84,7 @@ export default function CutPlanPanel({ sheet, activeStripId, onSelectStrip }) {
         })}
         {!plan.cuts.length && (
           <div className="rounded-md border border-dashed border-gray-700 px-3 py-4 text-center text-[10px] leading-relaxed text-gray-500">
-            Für diese Platte sind noch keine Schnitte vorhanden.
+            Für diese Platte sind keine Strip-Trennschnitte vorhanden.
           </div>
         )}
       </div>

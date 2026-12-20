@@ -256,7 +256,8 @@ textarea {
     -webkit-tap-highlight-color: transparent;
 }
 
-:where(button, [role="button"]):active:not(:disabled) {
+/* SVG uses transform to place interactive geometry on the canvas. */
+:where(button, [role="button"]:not(svg, svg *)):active:not(:disabled) {
     transform: translateY(1px);
 }
 

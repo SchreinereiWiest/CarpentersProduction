@@ -1,5 +1,6 @@
 import { createEmptyNestingPlate } from "./nestingPlate.js";
 import { placeStrip } from "./placeStrip.js";
+import { canPlaceIndividualPartInSpace, isIndividualPartIn1D } from "./manualStripPlacement.js";
 
 const EPSILON = 1e-7;
 
@@ -97,7 +98,7 @@ function splitPositionsAt(positions, axis, cutStart, cutGap) {
     return { before, after };
 }
 
-function splitRegion(region, axis, cutStart, cutGap) {
+function splitRegion(region, axis, cutStart, cutGap, strict) {
     if (axis === "vertical") {
         const afterX = cutStart + cutGap;
         return {
@@ -115,7 +116,8 @@ function splitRegion(region, axis, cutStart, cutGap) {
                 x: cutStart,
                 y: region.y,
                 width: cutGap,
-                height: region.height
+                height: region.height,
+                ...(strict && { direction: axis })
             }
         };
     }
@@ -136,7 +138,8 @@ function splitRegion(region, axis, cutStart, cutGap) {
             x: region.x,
             y: cutStart,
             width: region.width,
-            height: cutGap
+            height: cutGap,
+            ...(strict && { direction: axis })
         }
     };
 }
@@ -153,7 +156,7 @@ function combinePartition(separator, before, after) {
     };
 }
 
-function partitionSavedPositions(region, positions, cutGap) {
+function partitionSavedPositions(region, positions, cutGap, settings) {
     if (positions.length === 0) {
         return {
             leaves: [],
@@ -163,8 +166,13 @@ function partitionSavedPositions(region, positions, cutGap) {
     }
 
     if (positions.length === 1) {
+        const [position] = positions;
+        if ((settings.strictPlacementKerf || position.strip.mergedStrip || isIndividualPartIn1D(position.strip, settings)) && !canPlaceIndividualPartInSpace(
+            region, position.strip, position.x, position.y, Number(position.strip.cutGap ?? cutGap),
+            { allowTrailingTrim: !settings.strictPlacementKerf }
+        )) return null;
         return {
-            leaves: [{ region, savedPosition: positions[0] }],
+            leaves: [{ region, savedPosition: position }],
             freeSpaces: [],
             cuts: []
         };
@@ -190,12 +198,13 @@ function partitionSavedPositions(region, positions, cutGap) {
             region,
             candidate.axis,
             candidate.start,
-            cutGap
+            cutGap,
+            settings.strictPlacementKerf
         );
-        const after = partitionSavedPositions(separator.after, positions, cutGap);
+        const after = partitionSavedPositions(separator.after, positions, cutGap, settings);
         if (!after) continue;
 
-        const before = partitionSavedPositions(separator.before, [], cutGap);
+        const before = partitionSavedPositions(separator.before, [], cutGap, settings);
         return combinePartition(separator, before, after);
     }
 
@@ -228,18 +237,20 @@ function partitionSavedPositions(region, positions, cutGap) {
                 continue;
             }
 
-            const separator = splitRegion(region, axis, cutStart, cutGap);
+            const separator = splitRegion(region, axis, cutStart, cutGap, settings.strictPlacementKerf);
             const before = partitionSavedPositions(
                 separator.before,
                 dividedPositions.before,
-                cutGap
+                cutGap,
+                settings
             );
             if (!before) continue;
 
             const after = partitionSavedPositions(
                 separator.after,
                 dividedPositions.after,
-                cutGap
+                cutGap,
+                settings
             );
             if (!after) continue;
 
@@ -276,7 +287,8 @@ export function rebuildStripsAtSavedPositions(
         const partition = partitionSavedPositions(
             initialSpace,
             positionsForPlate,
-            cutGap
+            cutGap,
+            settings
         );
         if (!partition) {
             throw new Error(

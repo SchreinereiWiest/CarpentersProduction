@@ -1,41 +1,60 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { findNearestFreeSpace, getStripLayout } from "@Engine/nesting/placement/manualStripPlacement.js";
+import { findNearestFreeSpace, getStripLayout, isIndividualPartIn1D } from "@Engine/nesting/placement/manualStripPlacement.js";
 import { createEmptyNestingPlate } from "@Engine/nesting/placement/nestingPlate.js";
 import CncPartOverlay from "../cnc/shared/CncPartOverlay.jsx";
 
 const pointIn = (point, rect) => point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 const INITIAL_VIEW_SCALE = 1.25;
-const TOUCH_DRAG_THRESHOLD = 8;
-const hasDragged = (event, drag) => event.pointerType !== "touch" || drag.moved
-  || Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) >= TOUCH_DRAG_THRESHOLD;
+const DRAG_THRESHOLD = 8;
+const LONG_PRESS_DELAY = 520;
+const hasDragged = (event, drag) => drag.moved
+  || Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) >= DRAG_THRESHOLD;
 
-function SvgPart({ item, strip, offsetX, cncSettings, onPointerDown }) {
+function SvgPart({ item, strip, offsetX, cncSettings, onPointerDown, onKeyDown, selected, selectable }) {
   const { plate, x, y, width, height } = item;
   const left = strip.x + x + offsetX;
   const top = strip.y + y;
   const labelFits = width >= 180 && height >= 90;
-  return <g transform={`translate(${left} ${top})`} onPointerDown={event => onPointerDown(event, strip, plate)} className="cursor-pointer">
+  const pid = plate.original?.praxisPartNumber ?? plate.original?.PID ?? plate.id;
+  return <g transform={`translate(${left} ${top})`} onPointerDown={event => onPointerDown(event, plate)} className="group cursor-pointer outline-none"
+    role={selectable ? "button" : undefined} tabIndex={selectable ? 0 : undefined} aria-pressed={selectable ? selected : undefined}
+    aria-label={selectable ? `${plate.original?.Objektname ?? "Bauteil"} · PID ${pid} · Instanz ${plate.id}` : undefined}
+    onKeyDown={selectable ? event => onKeyDown(event, plate) : undefined}>
     <rect data-nesting-part={plate.id} width={width} height={height} fill={plate.color || "#60a5fa"} />
     <CncPartOverlay plate={plate} width={width} height={height} cncSettings={cncSettings} />
-    {labelFits && <g pointerEvents="none" fill="#07111f" textAnchor="middle"><text x={width / 2} y={height / 2 - 20} fontSize="52" fontWeight="700">PID {plate.original?.praxisPartNumber ?? plate.original?.PID ?? plate.id}</text><text x={width / 2} y={height / 2 + 42} fontSize="38">{plate.original?.Objektname ?? "Bauteil"}</text></g>}
+    {labelFits && <g pointerEvents="none" fill="#07111f" textAnchor="middle"><text x={width / 2} y={height / 2 - 20} fontSize="52" fontWeight="700">PID {pid}</text><text x={width / 2} y={height / 2 + 42} fontSize="38">{plate.original?.Objektname ?? "Bauteil"}</text></g>}
+    <rect data-selected-nesting-part={selected || undefined} width={width} height={height} fill="none" pointerEvents="none"
+      stroke="#fde68a" strokeWidth="3" vectorEffect="non-scaling-stroke" className={selected ? "" : "opacity-0 group-focus-visible:opacity-100"} />
   </g>;
 }
 
-export default function NestingScene({ result, setActiveStrip, activeStrip, onSelectPart, settings, cncSettings, tablet = false, readOnly = false, onRemoveStrip, onPlaceStrip, onInvalidPlacement }) {
+export default function NestingScene({ result, setActiveStrip, activeStrip, activePartId, onSelectPart, settings, cncSettings,
+  tablet = false, readOnly = false, onRemoveStrip, onPlaceStrip, onInvalidPlacement, selection,
+  onMultiSelect, onClearSelection }) {
   const viewportRef = useRef(null);
   const svgRef = useRef(null);
   const touchPointsRef = useRef(new Map());
   const pinchRef = useRef(null);
+  const pressRef = useRef(null);
+  const readOnlyRef = useRef(readOnly);
+  const [pressing, setPressing] = useState(null);
+  const cancelPress = useCallback(() => {
+    clearTimeout(pressRef.current?.timer);
+    pressRef.current = null;
+    setPressing(null);
+  }, []);
+  useEffect(() => () => clearTimeout(pressRef.current?.timer), []);
+  useEffect(() => {
+    readOnlyRef.current = readOnly;
+  }, [readOnly]);
   const initialFitAppliedRef = useRef(false);
   const [drag, setDrag] = useState(null);
   const sheetOffset = settings.sheetOffset ?? 3000;
   const margin = Number(settings.margin) || 0;
-  const emptyStrips = result?.emptyStrips ?? [];
-
   const pool = useMemo(() => {
     if (!result) return { strips: [], baseY: -300, minY: -500, maxX: 1000 };
-    const layouts = emptyStrips.map(strip => ({ strip, layout: getStripLayout(strip, settings) }));
+    const layouts = (result.emptyStrips ?? []).map(strip => ({ strip, layout: getStripLayout(strip, settings) }));
     const maxWidth = Math.max(settings.defaultSheet?.width ?? 2800, ...result.nestingPlates.map(plate => plate.placedWidth ?? plate.width ?? 0));
     const rowWidth = Math.max(maxWidth * 2, sheetOffset * 2);
     const maxHeight = Math.max(0, ...layouts.map(item => item.layout.placedHeight));
@@ -52,7 +71,7 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     });
     const maxPoolX = Math.max(maxWidth, ...strips.map(item => item.strip.x + item.strip.placedWidth));
     return { strips, baseY, minY: Math.min(baseY, ...strips.map(item => item.strip.y)) - 220, maxX: maxPoolX };
-  }, [emptyStrips, result, settings, sheetOffset]);
+  }, [result, settings, sheetOffset]);
 
   const initialViewBox = useMemo(() => {
     if (!result) return { x: 0, y: 0, width: 1000, height: 700 };
@@ -90,6 +109,7 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     if (!viewport || !svg) return undefined;
 
     const zoomViewport = event => {
+      cancelPress();
       event.preventDefault();
       event.stopPropagation();
       const matrix = svg.getScreenCTM();
@@ -121,7 +141,7 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
       viewport.removeEventListener("gesturestart", containGesture);
       viewport.removeEventListener("gesturechange", containGesture);
     };
-  }, [initialViewBox.width, lockedCenterY, tablet]);
+  }, [cancelPress, initialViewBox.width, lockedCenterY, tablet]);
 
   if (!result) return null;
 
@@ -146,8 +166,12 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     const existing = result.nestingPlates.find(plate => pointIn(point, plateRect(plate)));
     if (existing) return { nestingPlate: existing, isNew: false };
     const last = [...result.nestingPlates].sort((a, b) => b.id - a.id)[0];
-    const lastRect = last ? plateRect(last) : null;
-    if (!last || point.x <= lastRect.x + lastRect.width || point.y < -margin || point.y > -margin + last.placedHeight) return null;
+    if (!last) {
+      const nestingPlate = createEmptyNestingPlate(settings.defaultSheet, settings, 0);
+      return pointIn(point, plateRect(nestingPlate)) ? { nestingPlate, isNew: true } : null;
+    }
+    const lastRect = plateRect(last);
+    if (point.x <= lastRect.x + lastRect.width || point.y < -margin || point.y > -margin + last.placedHeight) return null;
     const id = Math.max(...result.nestingPlates.map(plate => plate.id)) + 1;
     return { nestingPlate: createEmptyNestingPlate(settings.defaultSheet, settings, id), isNew: true };
   };
@@ -155,9 +179,12 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     const target = targetAt(pointer);
     if (!target) return null;
     const offset = target.nestingPlate.id * sheetOffset;
-    const nearest = findNearestFreeSpace(target.nestingPlate, strip, { x: desired.x - offset, y: desired.y }, settings.cutGap);
+    const cutGap = Number(settings.cutGap) || 0;
+    const nearest = findNearestFreeSpace(target.nestingPlate, strip, { x: desired.x - offset, y: desired.y }, cutGap);
     if (!nearest) return null;
-    if (!force && nearest.distanceSquared > (settings.snapDistance ?? 120) ** 2) return { ...target, position: desired };
+    if (!force && nearest.distanceSquared > (settings.snapDistance ?? 120) ** 2) {
+      return { ...target, position: desired };
+    }
     return { ...target, position: { x: nearest.x + offset, y: nearest.y } };
   };
 
@@ -166,6 +193,7 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     touchPointsRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     svgRef.current?.setPointerCapture?.(event.pointerId);
     if (touchPointsRef.current.size < 2) return false;
+    cancelPress();
 
     const [first, second] = [...touchPointsRef.current.values()];
     const center = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
@@ -224,8 +252,25 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     if (beginTouchGesture(event)) return;
     const point = svgPoint(event);
     if (!point) return;
-    setActiveStrip(strip);
-    if (plate) onSelectPart?.({ plate, strip });
+    if (!selection && !readOnly) {
+      setActiveStrip(strip, isPool);
+      if (plate) onSelectPart?.({ plate, strip, isPool });
+    }
+    if (!readOnly && (!isPool || selection) && onMultiSelect) {
+      const press = { strip, plate, isPool, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+      if (!isPool) {
+        setPressing(strip.id);
+        press.timer = setTimeout(() => {
+          if (pressRef.current !== press) return;
+          if (readOnlyRef.current) return cancelPress();
+          press.fired = true;
+          setPressing(null);
+          setDrag(null);
+          onMultiSelect(strip, null, { start: true });
+        }, LONG_PRESS_DELAY);
+      }
+      pressRef.current = press;
+    }
     if (readOnly) setPan({ clientX: event.clientX, clientY: event.clientY, viewBox });
     else setDrag({
       strip, isPool, start: point, delta: { x: 0, y: 0 },
@@ -235,6 +280,8 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
   };
   const move = event => {
     if (updateTouchGesture(event)) return;
+    const press = pressRef.current;
+    if (press?.pointerId === event.pointerId && !press.fired && hasDragged(event, press)) cancelPress();
     if (drag && !readOnly && drag.pointerId === event.pointerId) {
       if (!hasDragged(event, drag)) return;
       const point = svgPoint(event);
@@ -248,6 +295,7 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
       return;
     }
     if (pan) {
+      if (!pan.moved && hasDragged(event, pan)) setPan({ ...pan, moved: true });
       const screenMatrix = svgRef.current?.getScreenCTM?.();
       const screenScaleX = screenMatrix ? Math.hypot(screenMatrix.a, screenMatrix.b) : 0;
       const fallbackScaleX = Math.max(1, svgRef.current?.clientWidth ?? 1) / Math.max(1, pan.viewBox.width);
@@ -258,6 +306,8 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     }
   };
   const end = event => {
+    const press = pressRef.current?.pointerId === event.pointerId ? pressRef.current : null;
+    if (press) cancelPress();
     if (endTouchGesture(event)) {
       setDrag(null);
       setPan(null);
@@ -265,7 +315,7 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
       return;
     }
     if (drag && drag.pointerId !== event.pointerId) return;
-    if (drag && !readOnly && event.type === "pointerup" && hasDragged(event, drag)) {
+    if (!press?.fired && drag && !readOnly && event.type === "pointerup" && hasDragged(event, drag)) {
       const point = svgPoint(event) ?? drag.pointer;
       if (drag.isPool && point) {
         const desired = { x: drag.strip.x + point.x - drag.start.x, y: drag.strip.y + point.y - drag.start.y };
@@ -273,8 +323,11 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
         if (target) {
           const sheet = target.nestingPlate.id;
           onPlaceStrip?.(drag.strip.id, { sheet, x: target.position.x - sheet * sheetOffset, y: target.position.y, createNewPlate: target.isNew });
-        } else if (!tablet || !pointIn(point, poolDropArea)) onInvalidPlacement?.();
+        } else if (!tablet || !pointIn(point, poolDropArea)) onInvalidPlacement?.(drag.strip);
       } else if (point && (tablet ? pointIn(point, poolDropArea) : isOutside(point))) onRemoveStrip?.(drag.strip);
+    } else if (event.type === "pointerup" && !readOnly && !press?.fired) {
+      if (selection && press) onMultiSelect?.(press.strip, press.plate, { isPool: press.isPool });
+      if (pan?.background && pan.pointerId === event.pointerId && !hasDragged(event, pan)) onClearSelection?.();
     }
     if (drag) setDrag(null);
     setPan(null);
@@ -286,7 +339,8 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if (beginTouchGesture(event)) return;
     if (event.target.closest?.("[data-nesting-strip]")) return;
-    setPan({ clientX: event.clientX, clientY: event.clientY, viewBox });
+    cancelPress();
+    setPan({ clientX: event.clientX, clientY: event.clientY, viewBox, pointerId: event.pointerId, background: true });
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const stripTransform = (strip, isPool) => !drag?.moved || String(drag.strip.id) !== String(strip.id) || Boolean(drag.isPool) !== Boolean(isPool) ? "" : `translate(${drag.delta.x} ${drag.delta.y})`;
@@ -300,14 +354,44 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
   const renderStrip = (strip, layout, isPool = false) => {
     const offsetX = isPool ? 0 : strip.sheet * sheetOffset;
     const selected = String(activeStrip?.id ?? "") === String(strip.id);
-    return <g key={`${isPool ? "pool" : strip.sheet}-${strip.id}`} data-nesting-strip="true" data-in-pool={isPool || undefined} transform={stripTransform(strip, isPool)}>
-      <rect data-nesting-strip-background={strip.id} x={strip.x + offsetX} y={strip.y} width={strip.placedWidth} height={strip.placedHeight} fill={selected ? "#facc15" : "#16a34a"} onPointerDown={event => startStripDrag(event, strip, null, isPool)} />
-      {layout.items.map((item, index) => <SvgPart key={item.plate.id ?? index} item={item} strip={strip} offsetX={offsetX} cncSettings={cncSettings} onPointerDown={(event, _strip, plate) => startStripDrag(event, strip, plate, isPool)} />)}
+    const group = !isPool && selection?.groups.find(entry => String(entry.strip.id) === String(strip.id));
+    const whole = Boolean(group?.whole);
+    const partIds = new Set((group?.parts ?? []).map(part => String(part.id)));
+    const keyboardSelect = (event, plate = null) => {
+      if (!["Enter", " "].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (readOnly) return;
+      if (event.shiftKey && !isPool && onMultiSelect) onMultiSelect(strip, null, { start: !selection });
+      else if (selection && onMultiSelect) onMultiSelect(strip, plate, { isPool });
+      else if (plate) onSelectPart?.({ strip, plate, isPool });
+      else setActiveStrip(strip, isPool);
+    };
+    const x = strip.x + offsetX;
+    return <g key={`${isPool ? "pool" : strip.sheet}-${strip.id}`} data-nesting-strip="true" data-in-pool={isPool || undefined}
+      data-individual-part={isIndividualPartIn1D(strip, settings) || undefined} transform={stripTransform(strip, isPool)}>
+      <rect data-nesting-strip-background={strip.id} x={x} y={strip.y} width={strip.placedWidth} height={strip.placedHeight}
+        fill={selected && !selection ? "#facc15" : "#16a34a"} onPointerDown={event => startStripDrag(event, strip, null, isPool)}
+        role="button" aria-label={`Strip ${strip.id}`} aria-pressed={whole || (!selection && selected)}
+        aria-description={isPool ? undefined : strip.nestingFinished ? "Fertig" : "Offen"}
+        aria-keyshortcuts={isPool ? undefined : "Shift+Enter"} tabIndex={0} onKeyDown={keyboardSelect} />
+      {layout.items.map((item, index) => <SvgPart key={item.plate.id ?? index} item={item} strip={strip} offsetX={offsetX} cncSettings={cncSettings}
+        selected={partIds.has(String(item.plate.id)) || (!selection && selected && activePartId != null && String(item.plate.id) === String(activePartId))} selectable
+        onPointerDown={(event, plate) => startStripDrag(event, strip, plate, isPool)} onKeyDown={keyboardSelect} />)}
+      {(whole || (!readOnly && !isPool && String(pressing) === String(strip.id))) &&
+        <rect data-selected-nesting-strip={whole || undefined} x={x} y={strip.y} width={strip.placedWidth} height={strip.placedHeight}
+          fill="none" stroke="#fbbf24" strokeWidth={whole ? 4 : 2} strokeDasharray={whole ? undefined : "5 4"}
+          pointerEvents="none" vectorEffect="non-scaling-stroke" />}
+      {!isPool && strip.nestingFinished && <text data-nesting-strip-finished={strip.id}
+        x={x + strip.placedWidth - 7} y={strip.y + Math.min(42, strip.placedHeight * 0.7)}
+        fontSize={Math.min(42, strip.placedHeight * 0.65)} fontWeight="700" fill="#064e3b"
+        textAnchor="end" pointerEvents="none" aria-hidden="true">✓</text>}
     </g>;
   };
 
   return <div ref={viewportRef} className="relative h-full w-full touch-none overflow-hidden overscroll-contain bg-slate-950" style={{ touchAction: "none" }}>
-    <svg ref={svgRef} viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`} preserveAspectRatio="xMidYMid meet" className="h-full w-full touch-none select-none" onPointerDown={startPan} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} role="img" aria-label="SVG-Nesting mit CNC-Bearbeitungen">
+    <svg ref={svgRef} viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`} preserveAspectRatio="xMidYMid meet" className="h-full w-full touch-none select-none" onPointerDown={startPan} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
+      onContextMenu={event => { if (event.target.closest("[data-nesting-strip]")) event.preventDefault(); }} role="group" aria-label="SVG-Nesting mit CNC-Bearbeitungen">
       <defs><pattern id="nesting-grid" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M 100 0 L 0 0 0 100" fill="none" stroke="#1e293b" strokeWidth="2" /></pattern></defs>
       <rect x={initialViewBox.x - initialViewBox.width * 4} y={initialViewBox.y - initialViewBox.height * 4} width={initialViewBox.width * 9} height={initialViewBox.height * 9} fill="#020617" />
       <rect x={initialViewBox.x - initialViewBox.width * 4} y={initialViewBox.y - initialViewBox.height * 4} width={initialViewBox.width * 9} height={initialViewBox.height * 9} fill="url(#nesting-grid)" />
@@ -316,7 +400,8 @@ export default function NestingScene({ result, setActiveStrip, activeStrip, onSe
         strokeWidth="2" strokeDasharray="8 5" vectorEffect="non-scaling-stroke" />}
       {result.nestingPlates.map(sheet => <g key={`sheet-${sheet.id}`}><rect {...plateRect(sheet)} fill="#7f1d1d" stroke="#b91c1c" strokeWidth="5" vectorEffect="non-scaling-stroke" /><text x={plateRect(sheet).x + 40} y={plateRect(sheet).y + 80} fill="#fecaca" fontSize="62">Platte {sheet.id + 1}</text>{(sheet.freeSpaces ?? []).map((space, index) => <rect data-unused-space="true" key={index} x={space.x + sheet.id * sheetOffset} y={space.y} width={space.width} height={space.height} fill="#ef4444" opacity="0.62" />)}</g>)}
       {result.strips.map(strip => renderStrip(strip, getStripLayout(strip, settings)))}
-      <text x="0" y={pool.baseY - 120} fill="#cbd5e1" fontSize="76" fontWeight="600">{settings.nestingMode === "2d" ? "Bauteil-Pool" : "Strip-Pool"}</text>
+      <text x="0" y={pool.baseY - 120} fill="#cbd5e1" fontSize="76" fontWeight="600">{settings.nestingMode === "2d" ? "Bauteil-Pool" :
+        pool.strips.some(({ strip }) => isIndividualPartIn1D(strip, settings)) ? "Strip-Pool · Strips und Einzelbauteile" : "Strip-Pool"}</text>
       {pool.strips.map(({ strip, layout }) => renderStrip(strip, layout, true))}
     </svg>
     <div className="absolute bottom-4 left-4 flex gap-1 rounded-lg border border-slate-700 bg-slate-900/90 p-1 shadow-xl"><button type="button" onClick={() => zoomCentered(0.85)} className="rounded px-3 py-2 text-white hover:bg-slate-700" aria-label="Vergrößern">+</button><button type="button" onClick={() => zoomCentered(1.15)} className="rounded px-3 py-2 text-white hover:bg-slate-700" aria-label="Verkleinern">−</button><button type="button" onClick={() => setViewBox(initialViewBox)} className="rounded px-3 py-2 text-xs text-slate-300 hover:bg-slate-700">Einpassen</button></div>

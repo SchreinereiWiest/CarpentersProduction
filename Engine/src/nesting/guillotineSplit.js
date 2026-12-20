@@ -51,6 +51,13 @@ export function splitRect(rect, strip, settings = {}) {
     0,
     y + rectHeight - placedY - placedHeight - cutGap
   );
+  const cutKerfRemainders = settings.cutKerfRemainders === true;
+  const needsCut = (freeSize, available) => freeSize > EPSILON
+    || (cutKerfRemainders && cutGap > EPSILON && available >= cutGap - EPSILON);
+  const cutLeft = needsCut(leftWidth, leftOffset);
+  const cutTop = needsCut(topHeight, topOffset);
+  const cutRight = needsCut(rightWidth, x + rectWidth - placedX - placedWidth);
+  const cutBottom = needsCut(bottomHeight, y + rectHeight - placedY - placedHeight);
 
   const cutOrientation = String(
     strip.cutOrientation ?? strip.type ?? "vertical"
@@ -72,7 +79,7 @@ export function splitRect(rect, strip, settings = {}) {
     });
   };
 
-  const addCut = (cutX, cutY, width, height) => {
+  const addCut = (cutX, cutY, width, height, direction) => {
     if (width <= EPSILON || height <= EPSILON) {
       return;
     }
@@ -82,7 +89,8 @@ export function splitRect(rect, strip, settings = {}) {
       x: cutX,
       y: cutY,
       width,
-      height
+      height,
+      ...(cutKerfRemainders && { direction })
     });
   };
 
@@ -125,39 +133,43 @@ export function splitRect(rect, strip, settings = {}) {
       placedHeight
     );
 
-    if (topHeight > EPSILON) {
+    if (cutTop) {
       addCut(
         x,
         placedY - cutGap,
         rectWidth,
-        cutGap
+        cutGap,
+        "horizontal"
       );
     }
 
-    if (bottomHeight > EPSILON) {
+    if (cutBottom) {
       addCut(
         x,
         placedY + placedHeight,
         rectWidth,
-        cutGap
+        cutGap,
+        "horizontal"
       );
     }
 
-    if (leftWidth > EPSILON) {
+    if (cutLeft) {
       addCut(
         placedX - cutGap,
         placedY,
         cutGap,
-        placedHeight
+        placedHeight,
+        "vertical"
       );
     }
 
-    if (rightWidth > EPSILON) {
+    if (cutRight) {
       addCut(
         placedX + placedWidth,
         placedY,
         cutGap,
-        placedHeight
+        placedHeight,
+        "vertical"
       );
     }
   } else {
@@ -200,39 +212,43 @@ export function splitRect(rect, strip, settings = {}) {
       bottomHeight
     );
 
-    if (leftWidth > EPSILON) {
+    if (cutLeft) {
       addCut(
         placedX - cutGap,
         y,
         cutGap,
-        rectHeight
+        rectHeight,
+        "vertical"
       );
     }
 
-    if (rightWidth > EPSILON) {
+    if (cutRight) {
       addCut(
         placedX + placedWidth,
         y,
         cutGap,
-        rectHeight
+        rectHeight,
+        "vertical"
       );
     }
 
-    if (topHeight > EPSILON) {
+    if (cutTop) {
       addCut(
         placedX,
         placedY - cutGap,
         placedWidth,
-        cutGap
+        cutGap,
+        "horizontal"
       );
     }
 
-    if (bottomHeight > EPSILON) {
+    if (cutBottom) {
       addCut(
         placedX,
         placedY + placedHeight,
         placedWidth,
-        cutGap
+        cutGap,
+        "horizontal"
       );
     }
   }

@@ -1,5 +1,6 @@
 import { canFit } from "../helper/helpers.js";
 import { placeStrip } from "./placeStrip.js";
+import { canPlaceIndividualPartInSpace, isIndividualPartIn1D } from "./manualStripPlacement.js";
 
 export function createEmptyNestingPlate(defaultPlate, settings, id = 0) {
     // Neue manuelle Zielplatten starten mit der gesamten Innenfläche als Freiraum.
@@ -22,14 +23,23 @@ export function createEmptyNestingPlate(defaultPlate, settings, id = 0) {
 export function nestStrips(
     strips,
     defaultPlate,
-    settings
+    settings,
+    sourcePlates = []
 ) {
-
-    const nestingPlates = [];
-
-    let currentPlate = null;
-
-    let freeSpaces = [];
+    const nestingPlates = sourcePlates.map(plate => ({
+        ...plate,
+        ...createEmptyNestingPlate({
+            width: plate.placedWidth ?? plate.width + settings.margin * 2,
+            height: plate.placedHeight ?? plate.height + settings.margin * 2
+        }, settings, plate.id)
+    }));
+    let currentPlate = nestingPlates.at(-1) ?? null;
+    const freeSpaces = nestingPlates.flatMap(plate => plate.freeSpaces);
+    let nextPlateId = Math.max(-1, ...nestingPlates.map(plate => plate.id)) + 1;
+    const canUseSpace = (space, strip) => canFit(space, strip.placedWidth, strip.placedHeight)
+        && (!(strip.mergedStrip || isIndividualPartIn1D(strip, settings)) || canPlaceIndividualPartInSpace(
+            space, strip, space.x, space.y, Number(strip.cutGap ?? settings.cutGap) || 0
+        ));
 
     for (
         const strip of strips
@@ -44,9 +54,9 @@ export function nestStrips(
         if (
             !currentPlate
         ) {
-            currentPlate = createEmptyNestingPlate(defaultPlate, settings, nestingPlates.length);
+            currentPlate = createEmptyNestingPlate(defaultPlate, settings, nextPlateId++);
             nestingPlates.push(currentPlate);
-            freeSpaces = [...currentPlate.freeSpaces];
+            freeSpaces.push(...currentPlate.freeSpaces);
         }
 
 
@@ -63,7 +73,7 @@ export function nestStrips(
         let bestShortSideFit = Infinity;
 
         for (const space of freeSpaces) {
-            if (!canFit(space, strip.placedWidth, strip.placedHeight)) {
+            if (!canUseSpace(space, strip)) {
                 continue;   
             }
 
@@ -102,7 +112,7 @@ export function nestStrips(
             !bestSpace
         ) {
 
-            currentPlate = createEmptyNestingPlate(defaultPlate, settings, nestingPlates.length);
+            currentPlate = createEmptyNestingPlate(defaultPlate, settings, nextPlateId++);
             nestingPlates.push(
                 currentPlate
             );
@@ -119,7 +129,7 @@ export function nestStrips(
             let newBestSpace = null;
 
             for (const space of freeSpaces) {
-            if (!canFit(space, strip.placedWidth, strip.placedHeight)) {
+            if (!canUseSpace(space, strip)) {
                 continue;   
             }
 

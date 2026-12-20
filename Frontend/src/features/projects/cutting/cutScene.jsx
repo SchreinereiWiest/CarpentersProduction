@@ -11,6 +11,7 @@ const EMPTY_STRIPS = [];
 const partKey = (strip, plate, itemIndex) => `${strip.id}-${plate.id ?? itemIndex}-${itemIndex}`;
 
 function getPartRotation(strip, layout, itemLayout) {
+    if (itemLayout.rotation != null) return itemLayout.rotation;
     const { plate, width } = itemLayout;
     const originalWidth = Number(plate.originalWidth ?? plate.width) || 0;
     const inferredPartRotation = width !== originalWidth ? 90 : 0;

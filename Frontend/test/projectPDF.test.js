@@ -251,6 +251,19 @@ describe("Projekt-PDF Nestingdarstellung", () => {
         ]));
         expect(result.height).toBeLessThan(1660);
     });
+
+    it("zeichnet und nummeriert im PDF keine gespeicherten Schnitte innerhalb eines Strips", () => {
+        const [entry] = getNestingPlateEntries(structuredClone(nesting));
+        const [strip] = entry.plate.strips;
+        strip.plates.push({ ...strip.plates[0], id: "part-2" });
+        strip.placedHeight = 1484;
+        entry.plate.cuts.push({ x: 0, y: 740, width: 620, height: 4, stripId: strip.id });
+
+        const { plan, svg } = createNestingPlateSvg(entry);
+        expect(plan.cuts.map(cut => cut.position)).toEqual([622]);
+        expect(svg).toContain('data-cut-number="1"');
+        expect(svg).not.toContain('data-cut-number="2"');
+    });
 });
 
 describe("Projekt-PDF Seitenmanifest", () => {

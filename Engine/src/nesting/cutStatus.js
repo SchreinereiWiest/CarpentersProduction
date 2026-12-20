@@ -1,25 +1,44 @@
-export function isPlacedCutPart(sheet, partId) {
-    return sheet?.nestingPlates?.some(board =>
-        board.strips?.some(strip => strip.plates?.some(part => part.id === partId))
-    ) ?? false;
+/** Index only unambiguous physical instances from the authoritative board placements. */
+export function getPlacedCutParts(sheet) {
+    const parts = new Map();
+    for (const board of sheet?.nestingPlates ?? []) {
+        for (const strip of board.strips ?? []) {
+            for (const part of strip.plates ?? []) {
+                if (part?.id == null) continue;
+                const id = String(part.id);
+                parts.set(id, parts.has(id) ? null : part);
+            }
+        }
+    }
+    return parts;
 }
 
-function updatePlateFinishedTag(value, plateId, finished) {
-    if (Array.isArray(value)) return value.map(item => updatePlateFinishedTag(item, plateId, finished));
-    if (!value || typeof value !== "object") return value;
+export const isPlacedCutPart = (sheet, partId) => partId != null && Boolean(getPlacedCutParts(sheet).get(String(partId)));
 
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => {
-        if (key === "plates" && Array.isArray(child)) {
-            return [key, child.map(plate => plate?.id === plateId
-                ? { ...plate, finished }
-                : updatePlateFinishedTag(plate, plateId, finished))];
-        }
-        return [key, updatePlateFinishedTag(child, plateId, finished)];
-    }));
+function mapChanged(records, update) {
+    if (!Array.isArray(records)) return records;
+    const updated = records.map(update);
+    return updated.some((entry, index) => entry !== records[index]) ? updated : records;
+}
+
+export function setCutPartsFinished(nesting, sheetIndex, partIds, finished) {
+    const ids = new Set(partIds.map(String));
+    const updatePart = part => part?.id != null && ids.has(String(part.id)) && part.finished !== finished ? { ...part, finished } : part;
+    const update = (record, field, operation) => {
+        const updated = mapChanged(record[field], operation);
+        return updated === record[field] ? record : { ...record, [field]: updated };
+    };
+    const updateStrip = strip => update(strip, "plates", updatePart);
+    const updateBoard = board => update(updateStrip(board), "strips", updateStrip);
+    return mapChanged(nesting, (sheet, index) => {
+        if (index !== sheetIndex) return sheet;
+        const withStrips = update(updateStrip(sheet), "strips", updateStrip);
+        return update(update(withStrips, "emptyStrips", updateStrip), "nestingPlates", updateBoard);
+    });
 }
 
 export const setCutPartFinished = (nesting, sheetIndex, partId, finished) =>
-    nesting.map((sheet, index) => index === sheetIndex ? updatePlateFinishedTag(sheet, partId, finished) : sheet);
+    setCutPartsFinished(nesting, sheetIndex, [partId], finished);
 
 export function countUnplacedParts(nesting) {
     if (!Array.isArray(nesting)) return 0;

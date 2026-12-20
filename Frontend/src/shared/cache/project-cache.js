@@ -319,7 +319,8 @@ export const uploadProjectFile = async ({
     data,
     uploadFunction,
     calculationSource = null,
-    expectedData
+    expectedData,
+    rollbackOnError = false
 }) => {
     const current = await getCachedProjectFile({ projectId, file });
     const localOnly = await isLocalProject(projectId);
@@ -367,7 +368,18 @@ export const uploadProjectFile = async ({
         return { status: "pending", offline: true, data };
     }
 
-    const syncPromise = queueProjectUpload(entry, uploadFunction.upload);
+    const queued = queueProjectUpload(entry, uploadFunction.upload);
+    const syncPromise = rollbackOnError ? queued.then(async result => {
+        if (!["error", "conflict"].includes(result.status)) return result;
+        const latest = await getCachedProjectFileByKey(entry.key);
+        const previous = result.status === "conflict" && current ? { ...current, lastValidatedAt: 0 } : current;
+        if (latest?.idempotencyKey === entry.idempotencyKey && await replaceCachedFile(entry.key, latest, previous)) {
+            dismissOfflineNotice(`sync-error:${entry.key}`);
+            dismissOfflineNotice(`conflict:${entry.key}`);
+            if (typeof window !== "undefined") window.dispatchEvent(new Event("offline-cache-changed"));
+        }
+        return result.status === "conflict" ? { ...result, error: stale() } : result;
+    }) : queued;
     return { status: "pending", queued: true, data, syncPromise };
 };
 

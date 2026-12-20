@@ -455,6 +455,33 @@ describe('Dateispeicherung und -abruf', () => {
     });
   });
 
+  it('stellt bei abgelehntem Fertigstatus den gespeicherten Zuschnitt wieder her und sperrt alte Entwürfe', async () => {
+    const projectId = 'cut-status-cache';
+    const file = 'nesting.json';
+    const previous = [{ id: 0, finished: false }, { id: 1, finished: false }];
+    const data = previous.map(part => ({ ...part, finished: true }));
+    const error = Object.assign(new Error('Forbidden'), { response: { status: 403 } });
+    const rejectedUpload = vi.fn().mockRejectedValue(error);
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    await setCachedProjectFile({ projectId, file, data: previous, serverVersion: 7 });
+
+    const failed = await uploadProjectFile({
+      projectId, file, data, expectedData: previous, rollbackOnError: true, uploadFunction: { upload: rejectedUpload },
+    });
+    await expect(failed.syncPromise).resolves.toMatchObject({ status: 'error', error });
+    await expect(getCachedProjectFile({ projectId, file })).resolves.toMatchObject({ data: previous, syncStatus: 'synced', serverVersion: 7 });
+
+    const upload = vi.fn().mockResolvedValue({ version: 8 });
+    const saved = await uploadProjectFile({
+      projectId, file, data, expectedData: previous, rollbackOnError: true, uploadFunction: { upload },
+    });
+    await expect(saved.syncPromise).resolves.toMatchObject({ data });
+    await expect(uploadProjectFile({
+      projectId, file, data: [{ id: 0, finished: false }], expectedData: previous, uploadFunction: { upload },
+    })).rejects.toThrow('inzwischen geändert');
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
   it('behält bei schnellen Folgespeicherungen immer den neuesten lokalen Stand', async () => {
     const projectId = `serial-project-${Date.now()}`;
     const resolvers = [];

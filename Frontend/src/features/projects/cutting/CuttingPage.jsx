@@ -3,6 +3,7 @@ import { migrateNestingPartIdentities } from "@Engine/nesting/partIdentity.js";
 import { countUnplacedParts, setCutPartFinished } from "@Engine/nesting/cutStatus.js";
 import { createProjectProductionSource, loadProductionCncSettings } from "../productionSource.js";
 import { useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
+import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
 import { TabletEditorPanel, TabletPanelButtons } from "../../../shared/workspace/TabletEditorPanels.jsx";
 import { useTabletEditorPanels } from "../../../shared/workspace/useTabletEditorPanels.js";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +22,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 function getCutStripLayout(strip, settings) {
     const stripRotation = Number(strip.rotation) === 90 ? 90 : 0;
     let plateRotation = 0;
-    if (strip.packingMode === "2d") {
+    if (strip.packingMode === "2d" && !strip.mergedStrip) {
         plateRotation = Number(strip.plates?.[0]?.nestingRotation) === 90 ? 90 : 0;
     } else if ((strip.layoutType ?? strip.type) === "horizontal") {
         plateRotation = 90;
@@ -137,6 +138,7 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
     const [selectedPart, setSelectedPart] = useState(null);
     const [savingFinishedPart, setSavingFinishedPart] = useState(false);
     const saving = useRef(false);
+    const savedDocument = useRef(null);
     useUnsavedEditorWarning(praxis && savingFinishedPart, { guardHistory: true });
     const [finishedSaveError, setFinishedSaveError] = useState("");
     const [materialCatalog, setMaterialCatalog] = useState(null);
@@ -174,10 +176,11 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
     useEffect(() => {
         let active = true;
         source.loadMetadata().then(result => { if (active) setMetadata(result); }).catch(() => {});
-        loadProductionCncSettings({ allowDefaultTicket: praxis }).then(result => { if (active) setCncSettings(result); });
+        loadProductionCncSettings().then(result => { if (active) setCncSettings(result); });
 
         source.loadNesting().then(({ data, stale }) => {
             if (!active) return;
+            savedDocument.current = data;
             setStoredStale(Boolean(stale));
             const nesting = data && migrateNestingPartIdentities(data);
             setNestingResult(nesting);
@@ -210,9 +213,11 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
         [activeSheet, settings]
     );
     const activeStack = stacks[activeStackIndex] ?? null;
-    const isDirect2DNesting = activeStack?.strips.some(
-        ({ strip }) => strip.packingMode === "2d"
+    const hasIndividualParts = activeStack?.strips.some(
+        ({ strip }) => strip.packingMode === "2d" && !strip.mergedStrip
     ) ?? false;
+    const mixedStack = hasIndividualParts && activeStack.strips.some(({ strip }) => strip.packingMode !== "2d" || strip.mergedStrip);
+    const isDirect2DNesting = hasIndividualParts && !mixedStack;
     const selectedStripEntry = useMemo(() => {
         if (!activeStack || !selectedPart) return null;
 
@@ -239,7 +244,7 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
             praxisRevision: revision,
             title,
             plate: selectedPart.plate,
-            productionPath: selectedStripEntry?.strip?.packingMode === "2d" ? "2d" : "1d"
+            productionPath: selectedStripEntry?.strip?.packingMode === "2d" && !selectedStripEntry.strip.mergedStrip ? "2d" : "1d"
         })
         : null;
 
@@ -279,8 +284,11 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
         setSavingFinishedPart(true);
         setFinishedSaveError("");
         try {
-            const response = await source.saveCutStatus({ data, sheetIndex: activeSheetIndex, partId, finished });
-            setNestingResult(response?.data ?? data);
+            const { responses: [response] } = await awaitProjectSaves([
+                source.saveCutStatus({ data, expectedData: savedDocument.current, sheetIndex: activeSheetIndex, partId, finished })
+            ], { includeResults: true });
+            savedDocument.current = response?.data ?? data;
+            setNestingResult(savedDocument.current);
         } catch (error) {
             setFinishedSaveError(error.response?.data?.message || error.message || "Fertig-Status konnte nicht gespeichert werden.");
         } finally {
@@ -361,7 +369,7 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                         </div>
 
                         <div className="max-h-[calc(100vh-13rem)] overflow-y-auto rounded-lg border border-gray-700 bg-gray-800/90 px-2 py-2 shadow-lg backdrop-blur xl:px-4 xl:py-3">
-                            <div className="text-xs text-gray-400">Bauteile im Strip</div>
+                            <div className="text-xs text-gray-400">{selectedStripEntry?.strip.packingMode === "2d" && !selectedStripEntry.strip.mergedStrip ? "Einzelbauteil" : "Bauteile im Strip"}</div>
                             {selectedStripEntry ? (
                                 <>
                                     <div className="mt-1 text-sm font-semibold text-white xl:text-base">
@@ -457,18 +465,18 @@ export function CuttingEditor({ source, header, pid, instance, revision, title }
                             {activeStack ? (
                                 <>
                                     <div className="text-xs text-gray-400 mb-1">
-                                        {isDirect2DNesting ? "Bauteil-Stapel" : "Strip-Stapel"}
+                                        {mixedStack ? "Stapel mit Strips und Einzelbauteilen" : isDirect2DNesting ? "Bauteil-Stapel" : "Strip-Stapel"}
                                     </div>
                                     <div className="font-semibold text-white text-sm xl:text-lg">
                                         Außenbreite {activeStack.strips[0].strip.plates[0].originalWidth} mm
                                     </div>
                                     {displayedStripEntry && (
                                         <div className="mt-1 text-sm text-gray-300">
-                                            Strip-Außenmaße {displayedStripEntry.width} × {displayedStripEntry.length} mm
+                                            {displayedStripEntry.strip.packingMode === "2d" && !displayedStripEntry.strip.mergedStrip ? "Bauteil-Außenmaße" : "Strip-Außenmaße"} {displayedStripEntry.width} × {displayedStripEntry.length} mm
                                         </div>
                                     )}
                                     <div className="text-xs text-gray-400 mt-1">
-                                        {activeStack.strips.length} {isDirect2DNesting ? "Bauteile" : "Strips"}, nach Länge sortiert
+                                        {activeStack.strips.length} {mixedStack ? "Strips / Einzelbauteile" : isDirect2DNesting ? "Bauteile" : "Strips"}, nach Länge sortiert
                                     </div>
 
                                     <div className="border-t border-gray-700 mt-3 pt-3">

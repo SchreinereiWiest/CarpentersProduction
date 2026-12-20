@@ -1,5 +1,5 @@
 import axios from "axios";
-import { DEFAULT_ETICKET_SETTINGS, normalizeEticketSettings } from "@Engine/eticket/index.js";
+import { normalizeEticketSettings } from "@Engine/eticket/index.js";
 import { getProjectFile, uploadProjectFile } from "../../shared/cache/project-cache.js";
 import { getGlobalFile } from "../../shared/cache/global-cache.js";
 import { downloadFile, uploadJSONFile } from "../../shared/api/file-api.js";
@@ -8,10 +8,11 @@ import { readProjectDocument } from "./part-list/projectPartList.js";
 
 export function createProjectProductionSource(projectId) {
     const path = `/api/projects/generated/${projectId}/nesting`;
-    const saveNesting = (data, { calculationSource } = {}) => uploadProjectFile({
-        projectId, file: "nesting.json", data, calculationSource,
+    const saveNesting = (data, { calculationSource, expectedData, rollbackOnError } = {}) => uploadProjectFile({
+        projectId, file: "nesting.json", data, calculationSource, expectedData, rollbackOnError,
         uploadFunction: { upload: uploadJSONFile, path }
     });
+    const saveStatus = ({ data, expectedData }) => saveNesting(data, { expectedData, rollbackOnError: true });
 
     return {
         kind: "project",
@@ -22,7 +23,8 @@ export function createProjectProductionSource(projectId) {
             loadFromServer: { download: downloadFile, path }
         }),
         saveNesting,
-        saveCutStatus: ({ data }) => saveNesting(data),
+        saveCutStatus: saveStatus,
+        saveNestingStatus: saveStatus,
         async loadMetadata() {
             const project = await getProjectRecord(projectId);
             const customer = project?.customer ?? (project?.customerId
@@ -32,7 +34,7 @@ export function createProjectProductionSource(projectId) {
     };
 }
 
-export async function loadProductionCncSettings({ allowDefaultTicket = true } = {}) {
+export async function loadProductionCncSettings() {
     const [cncResult, eticketResult] = await Promise.allSettled([
         getGlobalFile({
             file: "settings-cnc.json",
@@ -42,10 +44,12 @@ export async function loadProductionCncSettings({ allowDefaultTicket = true } = 
     ]);
     const data = cncResult.status === "fulfilled" ? cncResult.value : null;
     const publicEticket = eticketResult.status === "fulfilled" ? eticketResult.value.data : null;
+    const configuredEticket = publicEticket ?? data?.eticket;
     return {
         ...(data ?? {}),
         eticket: {
-            ...normalizeEticketSettings(publicEticket ?? data?.eticket ?? (data || allowDefaultTicket ? DEFAULT_ETICKET_SETTINGS : { enabled: false })),
+            ...normalizeEticketSettings(configuredEticket),
+            enabled: configuredEticket?.enabled === true,
             printerConfigured: publicEticket?.printerConfigured ?? Boolean(data?.eticket?.printer?.host)
         }
     };

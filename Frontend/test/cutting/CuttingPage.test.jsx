@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "axios";
-import { uploadProjectFile } from "../../src/shared/cache/project-cache.js";
+import { getProjectFile, uploadProjectFile } from "../../src/shared/cache/project-cache.js";
+import { createIndividualPartPlacement } from "@Engine/nesting/placement/individualPartPlacement.js";
 
 const plate = {
     id: "part-1",
@@ -67,7 +68,7 @@ vi.mock("axios", () => ({
     }
 }));
 vi.mock("../../src/features/projects/cutting/cutScene.jsx", () => ({
-    default: ({ onSelectPart }) => (
+    default: ({ stack, onSelectPart }) => (<>
         <button
             type="button"
             onClick={() => onSelectPart({
@@ -81,7 +82,12 @@ vi.mock("../../src/features/projects/cutting/cutScene.jsx", () => ({
         >
             Bauteil in Grafik auswählen
         </button>
-    )
+        {(stack?.strips ?? []).filter(({ strip }) => strip.individualPart).map(entry => <button key={entry.strip.id} type="button"
+            onClick={() => onSelectPart({ key: `${entry.strip.id}-${entry.strip.plates[0].id}-0`,
+                stripId: entry.strip.id, stripOriginalIndex: entry.originalIndex, plate: entry.strip.plates[0],
+                width: entry.layout.items[0].width, height: entry.layout.items[0].height
+            })}>Freies Einzelbauteil auswählen</button>)}
+    </>)
 }));
 vi.mock("../../src/features/projects/nesting/EticketPrintDialog.jsx", () => ({
     default: ({ ticket }) => <div role="dialog">Eticket-Dialog PID {ticket.pid} · {ticket.productionPath}</div>
@@ -124,5 +130,27 @@ describe("Cutting-Eticket", () => {
         fireEvent.click(stripPanel.getByRole("button", { name: "Als fertig markieren" }));
         expect(await stripPanel.findByRole("button", { name: "Als offen markieren" })).toBeInTheDocument();
         expect(uploadProjectFile.mock.calls[0][0].data[0].strips[0].plates[0].finished).toBe(true);
+    });
+
+    it("identifiziert im gemischten Stapel die ausgewählte physische Instanz für Etikett und Fertigstatus", async () => {
+        const individual = createIndividualPartPlacement({ ...plate, id: "part-2", finished: true }, {
+            id: "individual:part-2", rotation: 90, width: 140, height: 260,
+            cutOrientation: "horizontal", partGap: 20, cutGap: 4
+        });
+        const mix = { ...nesting[0], settings: { ...nesting[0].settings, nestingMode: "1d" },
+            strips: [strip, individual], nestingPlates: [{ strips: [strip, individual] }] };
+        vi.mocked(getProjectFile).mockImplementationOnce(async () => ({ data: [mix] }));
+        render(<CuttingPage />);
+
+        fireEvent.click(await screen.findByRole("button", { name: "Freies Einzelbauteil auswählen" }));
+        expect(screen.getByText("Stapel mit Strips und Einzelbauteilen")).toBeInTheDocument();
+        const selection = within(screen.getByText("Einzelbauteil", { exact: true }).parentElement);
+        fireEvent.click(await selection.findByRole("button", { name: "Eticket drucken" }));
+        expect(screen.getByRole("dialog")).toHaveTextContent("Eticket-Dialog PID 000042 · 2d");
+        fireEvent.click(selection.getByRole("button", { name: "Als offen markieren" }));
+        const saved = uploadProjectFile.mock.lastCall[0].data[0];
+        expect(saved.strips[1].plates[0]).toMatchObject({ id: "part-2", finished: false });
+        expect(saved.nestingPlates[0].strips[1].plates[0].finished).toBe(false);
+        expect(saved.strips[0].plates[0].finished).toBeUndefined();
     });
 });

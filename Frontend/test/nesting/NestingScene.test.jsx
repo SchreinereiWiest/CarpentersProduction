@@ -156,29 +156,39 @@ describe("SVG-Nesting-Viewport", () => {
     expect(onRemoveStrip).toHaveBeenCalledExactlyOnceWith(strip);
   });
 
-  it("wählt einen gepoolten Strip per Tap aus und platziert ihn per Touch-Drag", () => {
+  it.each([
+    ["vollen Strip", {}], ["aufgelöstes Einzelbauteil", { individualPart: true }], ["zusammengefassten Strip", { mergedStrip: true }]
+  ])("wählt ein Poolobjekt (%s) per Tap und legt es am selben Fangpunkt ab", (_label, placement) => {
     const onPlaceStrip = vi.fn();
     const onInvalidPlacement = vi.fn();
     const setActiveStrip = vi.fn();
-    const pooled = { ...strip, id: "pool-1" };
+    const pooled = { ...strip, ...placement, id: "pool-1" };
     const { container } = renderScene({
       tablet: true, result: { ...result, emptyStrips: [pooled] },
       setActiveStrip, onPlaceStrip, onInvalidPlacement
     });
     const svg = container.querySelector("svg");
-    const pooledPart = svg.querySelector("[data-in-pool] [data-nesting-part]");
+    const poolGroup = svg.querySelector("[data-in-pool]");
+    const pooledPart = poolGroup.querySelector("[data-nesting-part]");
     prepareSvgGeometry(svg);
 
     const touch = (clientX, clientY) => ({ pointerId: 1, pointerType: "touch", clientX, clientY });
     fireEvent.pointerDown(pooledPart, touch(20, -400));
     fireEvent.pointerUp(svg, touch(21, -400));
-    expect(setActiveStrip).toHaveBeenCalledWith(expect.objectContaining({ id: pooled.id }));
+    expect(setActiveStrip).toHaveBeenCalledWith(expect.objectContaining({ id: pooled.id }), true);
     expect(onInvalidPlacement).not.toHaveBeenCalled();
     expect(onPlaceStrip).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(pooledPart, touch(20, -400));
     fireEvent.pointerMove(svg, touch(270, 20));
+    expect(poolGroup).toHaveAttribute("transform", "translate(250 420)");
     fireEvent.pointerUp(svg, touch(270, 20));
+    expect(onPlaceStrip).toHaveBeenCalledExactlyOnceWith(pooled.id, { sheet: 0, x: 250, y: 0, createNewPlate: false });
+
+    onPlaceStrip.mockClear();
+    fireEvent.pointerDown(pooledPart, touch(20, -400));
+    fireEvent.pointerMove(svg, touch(340, 230));
+    fireEvent.pointerUp(svg, touch(340, 230));
     expect(onPlaceStrip).toHaveBeenCalledExactlyOnceWith(pooled.id, { sheet: 0, x: 250, y: 0, createNewPlate: false });
   });
 

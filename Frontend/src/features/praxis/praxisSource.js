@@ -47,8 +47,12 @@ export function createPraxisProductionSource(id, snapshot, mutate) {
             status: "saved"
         }),
         saveSettings: settings => mutate({ action: "settings", settings }),
-        saveCutStatus: async ({ sheetIndex, partId, finished }) => ({
-            ...nestingState(await mutate({ action: "cut", sheetIndex, partId, finished })),
+        saveNestingStatus: async ({ sheetIndex, stripIds, finished }) => ({
+            ...nestingState(await mutate({ action: "nesting-status", sheetIndex, stripIds, finished })),
+            status: "saved"
+        }),
+        saveCutStatus: async ({ sheetIndex, partId, partIds, finished }) => ({
+            ...nestingState(await mutate({ action: "cut", sheetIndex, ...(partIds ? { partIds } : { partId }), finished })),
             status: "saved"
         }),
         loadMetadata: async () => ({ praxisId: id, title: snapshot().title })

@@ -8,6 +8,9 @@ export function createEditorHistory(present) {
 
 export function editorHistoryReducer(state, action) {
     if (action.type === "reset") return createEditorHistory(action.value);
+    if (action.type === "map") return {
+        ...state, present: action.update(state.present), past: state.past.map(action.update), future: state.future.map(action.update)
+    };
     if (action.type === "undo" && state.past.length) {
         return {
             past: state.past.slice(0, -1),
@@ -70,6 +73,7 @@ export function useEditorHistory(initialValue) {
         history,
         commit: (value, group = interaction.current) => dispatch({ type: "commit", value, group }),
         sync: value => dispatch({ type: "sync", value }),
+        mapSnapshots: update => dispatch({ type: "map", update }),
         reset,
         undo: () => dispatch({ type: "undo" }),
         redo: () => dispatch({ type: "redo" }),

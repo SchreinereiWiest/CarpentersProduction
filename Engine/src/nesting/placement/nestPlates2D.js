@@ -1,6 +1,7 @@
 import { splitRect } from "../guillotineSplit.js";
 import { createEmptyNestingPlate } from "./nestingPlate.js";
 import { placeStrip } from "./placeStrip.js";
+import { createIndividualPartPlacement } from "./individualPartPlacement.js";
 
 const EPSILON = 1e-7;
 const MAX_LOOKAHEAD_PARTS = 16;
@@ -939,85 +940,15 @@ function findBestPlanForSheet(
    6. Gewählten Plan in die vorhandene View-Struktur übertragen
 ============================================================ */
 
-function createPartPlacement(
-  record,
-  settings
-) {
-  const plate = record.plate;
-  const rotation = settings.allowRotation === true
-    ? record.rotation
-    : 90;
-
-  const {
-    originalWidth,
-    originalHeight
-  } = getPartDimensions(
-    plate,
-    Number(settings.gap) || 0
-  );
-
-  const partWidth =
-    rotation === 90
-      ? originalHeight
-      : originalWidth;
-
-  const partHeight =
-    rotation === 90
-      ? originalWidth
-      : originalHeight;
-
-  const part = {
-    ...plate,
-
-    originalWidth,
-    originalHeight,
-
-    width: partWidth,
-    height: partHeight,
-
-    placedWidth: partWidth,
-    placedHeight: partHeight,
-
-    rotation,
-    nestingRotation: rotation,
-
-    nestingX: 0,
-    nestingY: 0,
-
-    nestingFootprintWidth: record.width,
-    nestingFootprintHeight: record.height,
-
-    x: (record.width - partWidth) / 2,
-    y: (record.height - partHeight) / 2
-  };
-
-  return {
-    id: plate.id,
-    partId: plate.id,
-
-    type: "vertical",
-    layoutType: "vertical",
-
-    packingMode: "2d",
-    individualPart: true,
-
-    partGap: settings.gap,
-    cutGap: settings.cutGap,
-
-    cutOrientation: record.cutOrientation,
-    rotation: 0,
-
+function createPartPlacement(record, settings) {
+  return createIndividualPartPlacement(record.plate, {
+    rotation: settings.allowRotation === true ? record.rotation : 90,
     width: record.width,
     height: record.height,
-
-    placedWidth: record.width,
-    placedHeight: record.height,
-
-    remainingHeight: 0,
-
-    plates: [part],
-    cuts: []
-  };
+    cutOrientation: record.cutOrientation,
+    partGap: settings.gap,
+    cutGap: settings.cutGap
+  });
 }
 
 

@@ -1,11 +1,15 @@
-import { countUnplacedParts } from "@Engine/nesting/cutStatus.js";
+import { countUnplacedParts, getPlacedCutParts } from "@Engine/nesting/cutStatus.js";
+import { getPlateSeparationCuts } from "@Engine/nesting/cutPlan.js";
+import { getPlacedNestingStrips, nestingStripPartsKey, setNestingStripsFinished } from "@Engine/nesting/nestingStatus.js";
+import { nestingMaterialKey, resolveNestingSelection, sameNestingId as samePlacement, toggleNestingSelection } from "@Engine/nesting/selection.js";
+import { validateStripMerge } from "@Engine/nesting/placement/mergePlacedStrips.js";
 import { isPartGroup } from "@Engine/shared/part-list.js";
 import { isNestingStale } from "@Engine/nesting/partListFreshness.js";
 import { visiblePartList } from "@Engine/shared/part-list.js";
 import { awaitProjectSaves } from "../../../shared/cache/project-save-status.js";
 import { useEditorCommands } from "../../../shared/workspace/editor-commands.js";
 import { useEditorHistory, useUnsavedEditorWarning } from "../../../shared/workspace/editor-history.js";
-import { useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import SideBar from '../../../shared/components/sideBar.jsx';
 import axios from 'axios';
 import { useParams } from 'react-router';
@@ -16,9 +20,13 @@ import { findStorageMaterial } from '@Engine/nesting/helper/parseStorageMaterial
 import NestingScene from './nestingscene.jsx';
 import { defaultSettings } from '@Engine/nesting/helper/defaults.js';
 import {
-    canPlaceStrip,
-    configureStripPlacement
+    configureStripPlacement,
+    findFreeSpaceAt,
+    getStripLayout,
+    isIndividualPartIn1D,
+    isIndividualPartPlacement
 } from '@Engine/nesting/placement/manualStripPlacement.js';
+import { canSplitPoolStrip, createIndividualPartPlacement, splitPoolStripIntoIndividualParts } from "@Engine/nesting/placement/individualPartPlacement.js";
 import { createEmptyNestingPlate, nestStrips } from '@Engine/nesting/placement/nestingPlate.js';
 import { nestWithRemainingPlates } from '@Engine/nesting/placement/nestRemaining.js';
 import { sortPlates } from '@Engine/nesting/placement/sortPlates.js';
@@ -46,7 +54,18 @@ import { useWorkspaceViewport } from "../../../shared/workspace/workspace-viewpo
 import SidebarIcon from "../../../shared/components/SidebarIcon.jsx";
 
 const RECALCULATE_LONG_PRESS_MS = 650;
+
+const partDescription = part => `${part.original?.Objektname || "Bauteil"} · PID ${part.original?.praxisPartNumber ?? part.original?.PID ?? "–"} · ${part.originalWidth ?? part.width} × ${part.originalHeight ?? part.height} mm`;
+
+function StripStatus({ strip }) {
+    return <span className={`shrink-0 ${strip.nestingFinished ? "text-emerald-300" : "text-slate-400"}`}>
+        <span aria-hidden="true">{strip.nestingFinished ? "✓" : "○"}</span> {strip.nestingFinished ? "Fertig" : "Offen"}
+    </span>;
+}
 const ACTIVE_SHEET_PANEL_TOP = "top-20 xl:top-24";
+const noPlacementSpace = strip => isIndividualPartPlacement(strip)
+    ? "Dort ist nicht genug freie Fläche für dieses Bauteil."
+    : "Dort ist nicht genug freie Fläche für diesen Strip.";
 
 const edgeLengthFormatter = new Intl.NumberFormat("de-DE", {
     minimumFractionDigits: 2,
@@ -94,7 +113,7 @@ export function NestingEditor({ source, header, revision, title }) {
     const praxis = source.kind === "praxis";
     const [metadata, setMetadata] = useState(() => praxis ? null : { projectId: source.id });
     const [cncSettings, setCncSettings] = useState(() => ({
-        eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), printerConfigured: false }
+        eticket: { ...normalizeEticketSettings(DEFAULT_ETICKET_SETTINGS), enabled: false, printerConfigured: false }
     }));
     const [content, setContent] = useState(null);
     const [storageMaterials, setStorageMaterials] = useState([]);
@@ -115,6 +134,7 @@ export function NestingEditor({ source, header, revision, title }) {
     const savePending = useRef(false);
     const [savingLayout, setSavingLayout] = useState(false);
     const [savedLayout, setSavedLayout] = useState(null);
+    const [savedDocument, setSavedDocument] = useState(null);
     const [savedSettings, setSavedSettings] = useState(null);
     const [storedStale, setStoredStale] = useState(false);
     const [saveMessage, setSaveMessage] = useState("");
@@ -177,6 +197,7 @@ export function NestingEditor({ source, header, revision, title }) {
                     }), readMaterials()
                 ]);
                 if (!active) return;
+                setSavedDocument(file.data ?? null);
                 setContent(visiblePartList(parts));
                 setStorageMaterials(catalog.materials);
                 setCatalogError(catalog.unavailable);
@@ -184,16 +205,17 @@ export function NestingEditor({ source, header, revision, title }) {
                 if (file.data) {
                     const data = migrateNestingPartIdentities(file.data).map(sheet => {
                         const material = findStorageMaterial(sheet.MID, sheet.T, catalog.materials);
+                        const hasGrain = material?.maser ?? sheet.storageMaterialHasGrain ?? false;
                         return {
                             ...sheet,
                             storageMaterialFound: Boolean(material),
                             storageMaterialFallback: !material,
                             storageMaterialName: material?.name ?? null,
-                            storageMaterialHasGrain: material?.maser === true,
+                            storageMaterialHasGrain: hasGrain,
                             settings: {
                                 ...defaultSettings,
                                 ...sheet.settings,
-                                allowRotation: material?.maser === true ? false : (sheet.settings?.allowRotation ?? defaultSettings.allowRotation)
+                                allowRotation: hasGrain ? false : (sheet.settings?.allowRotation ?? defaultSettings.allowRotation)
                             }
                         };
                     });
@@ -203,11 +225,13 @@ export function NestingEditor({ source, header, revision, title }) {
                     const queued = await source.saveNesting(data, { calculationSource: CALCULATION_SOURCES.CLIENT });
                     if (!active) return;
                     acceptNesting(queued?.data ?? data);
+                    setSavedDocument(queued?.data ?? data);
                     void queued?.syncPromise?.then(result => {
                         if (active && result?.calculationSource === CALCULATION_SOURCES.SERVER && Array.isArray(result.data)) {
                             editor.sync(current => current.nestingResult === (queued?.data ?? data)
                                 ? resultsState(result.data) : current);
                             setSavedLayout(result.data);
+                            setSavedDocument(result.data);
                         }
                     });
                 } else {
@@ -228,7 +252,10 @@ export function NestingEditor({ source, header, revision, title }) {
 
     async function recalculate({ all = false } = {}) {
         if (loadingGeneratedData || savePending.current || (!all && !activeSheet)) return;
-        if ((praxis || tablet) && nestingResult?.length && !window.confirm(all
+        const hasManualPlacements = (all ? nestingResult ?? [] : [activeSheet]).some(sheet =>
+            [...(sheet?.strips ?? []), ...(sheet?.emptyStrips ?? [])].some(strip => strip.mergedStrip ||
+                isIndividualPartIn1D(strip, sheet.settings ?? defaultSettings)));
+        if ((praxis || tablet || hasManualPlacements) && nestingResult?.length && !window.confirm(all
             ? "Das Nesting neu berechnen? Die manuelle Anordnung und Fertigmarkierungen werden ersetzt."
             : "Dieses Material neu berechnen? Seine manuelle Anordnung und Fertigmarkierungen werden ersetzt.")) return;
 
@@ -253,7 +280,8 @@ export function NestingEditor({ source, header, revision, title }) {
             const nextSettings = all ? data.map(sheet => sheet.settings)
                 : settings.map((setting, index) => index === activeSheetIndex ? computed[0].settings : setting);
             const response = await source.saveNesting(data, {
-                settings: nextSettings, calculationSource: CALCULATION_SOURCES.CLIENT, calculated: true
+                settings: nextSettings, calculationSource: CALCULATION_SOURCES.CLIENT, calculated: true,
+                expectedData: savedDocument
             });
             const sync = response?.syncPromise ? await response.syncPromise : response;
             const result = await awaitProjectSaves([sync]);
@@ -265,9 +293,10 @@ export function NestingEditor({ source, header, revision, title }) {
             } else {
                 editor.commit(next);
             }
-            setActiveStrip(null);
-            setActivePartSelection(null);
+            clearSelection();
+            setCutPlanBoardId(null);
             setSavedLayout(next.nestingResult);
+            setSavedDocument(authoritative);
             setSavedSettings(next.settings);
             setStoredStale(Boolean(response?.stale));
             setSaveMessage(result.status === "local" ? "Lokal gespeichert" : "Gespeichert");
@@ -305,11 +334,13 @@ export function NestingEditor({ source, header, revision, title }) {
         setSaveMessage("");
         setSaveError("");
         try {
-            const response = praxis && (!nestingResult || nestingResult === savedLayout)
+            const settingsOnly = praxis && (!nestingResult || nestingResult === savedLayout);
+            const response = settingsOnly
                 ? await source.saveSettings(settings)
-                : await source.saveNesting(nestingResult, { settings });
-            const result = await awaitProjectSaves([response]);
+                : await source.saveNesting(nestingResult, { settings, expectedData: savedDocument });
+            const result = await awaitProjectSaves([response], { includeResults: true });
             setSavedLayout(nestingResult ?? null);
+            if (!settingsOnly) setSavedDocument(result.responses[0]?.data ?? nestingResult ?? null);
             setSavedSettings(settings);
             if (response?.stale !== undefined) setStoredStale(response.stale);
             setSaveMessage(result.status === "local" ? "Lokal gespeichert" : "Gespeichert");
@@ -322,35 +353,76 @@ export function NestingEditor({ source, header, revision, title }) {
     }
 
     const [activeSheetIndex, setActiveSheetIndex] = useState(0);
+    const [cutPlanBoardId, setCutPlanBoardId] = useState(null);
     const activeSheet = nestingResult?.[activeSheetIndex];
+    const cutPlanBoard = activeSheet?.nestingPlates?.find(board => samePlacement(board.id, cutPlanBoardId))
+        ?? activeSheet?.nestingPlates?.[0];
     const nestingStale = storedStale || isNestingStale(content, nestingResult);
     const unplaced = praxis ? countUnplacedParts(nestingResult) : 0;
     const activeMaterialEdgeRequirements = calculateEdgeRequirements(nestingResult, activeSheet?.MID, storageMaterials);
-    const activeSettingsForSheet = (praxis && activeSheet?.settings) || settings[activeSheetIndex] || activeSheet?.settings || defaultSettings;
+    const sheetSettings = (praxis && activeSheet?.settings) || settings[activeSheetIndex] || activeSheet?.settings || defaultSettings;
+    const hasGrain = activeSheet?.storageMaterialHasGrain === true;
+    const activeSettingsForSheet = hasGrain && sheetSettings.allowRotation
+        ? { ...sheetSettings, allowRotation: false } : sheetSettings;
     const plannedSettings = settings[activeSheetIndex] ?? defaultSettings;
     const settingsAwaitCalculation = praxis && activeSheet && Object.keys(plannedSettings)
         .some(key => JSON.stringify(plannedSettings[key]) !== JSON.stringify(activeSheet.settings[key] ?? defaultSettings[key]));
     const isDirect2DNesting = activeSettingsForSheet.nestingMode === "2d";
 
-    const [activeStrip, setActiveStrip] = useState(null);
+    const [stripSelection, setStripSelection] = useState(null);
     const [activePartSelection, setActivePartSelection] = useState(null);
+    const [multiSelection, setMultiSelection] = useState(null);
+    const [labelPartId, setLabelPartId] = useState(null);
     const [showEticket, setShowEticket] = useState(false);
     const [placementMessage, setPlacementMessage] = useState("");
-    const activePoolStrip = activeSheet?.emptyStrips?.find(
-        (strip) => strip.id === activeStrip?.id
+    const clearSelection = useCallback(() => {
+        setStripSelection(null);
+        setActivePartSelection(null);
+        setMultiSelection(null);
+        setLabelPartId(null);
+        setShowEticket(false);
+        setPlacementMessage("");
+    }, [setPlacementMessage, setShowEticket]);
+    useEffect(() => {
+        if (!showEticket && !stripSelection && !multiSelection) return;
+        const escape = event => {
+            if (event.key !== "Escape") return;
+            if (showEticket) setShowEticket(false);
+            else clearSelection();
+        };
+        window.addEventListener("keydown", escape, true);
+        return () => window.removeEventListener("keydown", escape, true);
+    }, [clearSelection, multiSelection, showEticket, stripSelection]);
+    const activeStrip = (stripSelection?.isPool ? activeSheet?.emptyStrips : activeSheet?.strips)?.find(
+        strip => samePlacement(strip.id, stripSelection?.strip.id)
     );
-    const selectStrip = (strip) => {
-        setActiveStrip(strip);
-        if (isDirect2DNesting && strip?.plates?.length === 1) {
+    const activePoolStrip = stripSelection?.isPool ? activeStrip : null;
+    const activePart = activeStrip?.plates?.find(part => samePlacement(part.id, activePartSelection?.plate.id));
+    const selectedIndividual = isIndividualPartIn1D(activeStrip, activeSettingsForSheet);
+    const selectedPartPlacement = !activeStrip?.mergedStrip && (isDirect2DNesting || selectedIndividual);
+    const hasMixedPlacements = [...(activeSheet?.strips ?? []), ...(activeSheet?.emptyStrips ?? [])]
+        .some(strip => isDirect2DNesting ? strip.mergedStrip : isIndividualPartPlacement(strip));
+    const basePartRotation = selectedIndividual && Number(activePoolStrip?.plates[0]?.nestingRotation) === 90 ? 90 : 0;
+    const displayedRotation = (Number(activePoolStrip?.rotation ?? 0) + basePartRotation) % 180;
+    const canSplitSelectedStrip = !loadingGeneratedData && !savingLayout && canSplitPoolStrip(activePoolStrip, activeSettingsForSheet);
+    const selectStrip = (strip, isPool = false) => {
+        if (strip && !isPool) setCutPlanBoardId(strip.sheet);
+        setMultiSelection(null);
+        setLabelPartId(null);
+        setStripSelection(strip ? { strip, isPool } : null);
+        if ((isDirect2DNesting || isIndividualPartPlacement(strip)) && strip?.plates?.length === 1) {
             setActivePartSelection({ strip, plate: strip.plates[0] });
         } else if (!strip?.plates?.some(plate => String(plate.id) === String(activePartSelection?.plate?.id))) {
             setActivePartSelection(null);
         }
         setPlacementMessage("");
     };
-    const selectPart = ({ strip, plate }) => {
+    const selectPart = ({ strip, plate, isPool = stripSelection?.isPool ?? false }) => {
         if (!strip || !plate) return;
-        setActiveStrip(strip);
+        if (!isPool) setCutPlanBoardId(strip.sheet);
+        setMultiSelection(null);
+        setLabelPartId(null);
+        setStripSelection({ strip, isPool });
         setActivePartSelection({ strip, plate });
         setPlacementMessage("");
     };
@@ -359,355 +431,282 @@ export function NestingEditor({ source, header, revision, title }) {
             ...(activeSheet?.strips ?? []),
             ...(activeSheet?.emptyStrips ?? [])
         ].find(candidate => String(candidate.id) === String(stripId));
-        if (strip) selectStrip(strip);
+        if (strip) selectStrip(strip, activeSheet.emptyStrips?.includes(strip));
     };
-    const activeEticketData = metadata && (!praxis || (!dirty && !nestingStale && !unplaced)) && activePartSelection?.plate?.original?.PID
+    const boardFor = strip => activeSheet?.nestingPlates?.find(board => samePlacement(board.id, strip.sheet)
+        && board.strips?.some(entry => samePlacement(entry.id, strip.id)));
+    const changeMultiSelection = (strip, plate, { start = false, isPool = false } = {}) => {
+        if (savePending.current) return;
+        const board = !isPool && boardFor(strip);
+        if (!board || (!start && multiSelection && !samePlacement(board.id, multiSelection.boardId))) {
+            clearSelection();
+            if (!start) {
+                selectStrip(strip, isPool);
+                if (plate) selectPart({ strip, plate, isPool });
+            }
+            return;
+        }
+        const canonical = board.strips.find(entry => samePlacement(entry.id, strip.id));
+        setCutPlanBoardId(board.id);
+        setMultiSelection(previous => toggleNestingSelection(start ? null : previous, activeSheet, board.id, canonical, plate));
+        if (start || samePlacement(plate?.id, labelPartId) || (!plate && canonical.plates.some(part => samePlacement(part.id, labelPartId)))) {
+            setLabelPartId(null);
+        }
+        setStripSelection(null);
+        setActivePartSelection(null);
+        setPlacementMessage("");
+    };
+
+    const resolved = resolveNestingSelection(activeSheet, multiSelection);
+    const selectedRows = resolved ? resolved.groups.flatMap(({ strip, parts }) => parts.map(plate => ({ strip, plate })))
+        : activePart && !activePoolStrip ? [{ strip: activeStrip, plate: activePart }] : [];
+    const selectedStrips = resolved ? resolved.groups.filter(({ parts }) => parts.length).map(({ strip }) => strip)
+        : activeStrip && !activePoolStrip ? [activeStrip] : [];
+    const finishedCount = selectedStrips.filter(strip => strip.nestingFinished).length;
+    const finishing = selectedStrips.length > finishedCount;
+    const savedSheetIndex = savedLayout?.findIndex(sheet => nestingMaterialKey(sheet) === nestingMaterialKey(activeSheet)) ?? -1;
+    const savedSheet = savedLayout?.[savedSheetIndex];
+    const savedParts = selectedRows.length ? getPlacedCutParts(savedSheet) : null;
+    const isSavedPart = plate => {
+        const saved = savedParts?.get(String(plate.id));
+        return saved && String(saved.original?.PID ?? "") === String(plate.original?.PID ?? "");
+    };
+    const savedStrips = selectedStrips.length ? getPlacedNestingStrips(savedSheet) : null;
+    const statusTargets = selectedStrips.map(strip => {
+        const savedStrip = savedStrips?.get(String(strip.id));
+        return savedStrip && nestingStripPartsKey(savedStrip) === nestingStripPartsKey(strip) ? savedStrip : null;
+    });
+    const finishBlocked = !selectedStrips.length ? ""
+        : praxis && nestingStale ? "Aktualisiere zuerst das Nesting."
+        : statusTargets.some(strip => !strip) ? "Speichere zuerst die ausgewählten Strips." : "";
+    const ticketSelection = resolved ? selectedRows.find(({ plate }) => samePlacement(plate.id, labelPartId))
+        : activePart ? { strip: activeStrip, plate: activePart } : null;
+    const ticketPart = ticketSelection?.plate;
+    const canChooseEticket = cncSettings.eticket.enabled === true && !activePoolStrip && (metadata?.projectId || metadata?.praxisId)
+        && (!praxis || (!dirty && !nestingStale && !unplaced && revision != null));
+    const canPrintPart = plate => canChooseEticket && plate?.id != null && String(plate.original?.PID ?? "").trim() && isSavedPart(plate);
+    const activeEticketData = canPrintPart(ticketPart)
         ? createNestingEticketData({
             ...metadata,
             praxisRevision: revision,
             title,
-            plate: activePartSelection.plate,
-            productionPath: isDirect2DNesting ? "2d" : "1d"
+            plate: ticketPart,
+            productionPath: ticketSelection.strip.packingMode === "2d" && !ticketSelection.strip.mergedStrip ? "2d" : "1d"
         })
         : null;
 
-    const removeStrip = (stripToRemove) => {
-        if (savePending.current) return;
-        setPlacementMessage("");
-        const pooledStrip = {
-            ...stripToRemove,
-            cutOrientation: stripToRemove.cutOrientation ?? stripToRemove.type ?? "vertical",
-            rotation: stripToRemove.rotation ?? 0
+    const toggleFinished = async () => {
+        if (!selectedStrips.length || finishBlocked || savePending.current || !savedDocument) return;
+        const material = nestingMaterialKey(activeSheet);
+        const updatedLayouts = new WeakMap();
+        const withFinished = layout => {
+            if (!layout) return layout;
+            if (!updatedLayouts.has(layout)) {
+                const index = layout.findIndex(sheet => nestingMaterialKey(sheet) === material);
+                updatedLayouts.set(layout, setNestingStripsFinished(layout, index, statusTargets, finishing));
+            }
+            return updatedLayouts.get(layout);
         };
+        savePending.current = true;
+        setSavingLayout(true);
+        setSaveError("");
+        try {
+            const data = withFinished(savedDocument);
+            const result = await awaitProjectSaves([source.saveNestingStatus({
+                data, expectedData: savedDocument, sheetIndex: savedSheetIndex,
+                stripIds: statusTargets.map(strip => strip.id), finished: finishing
+            })], { includeResults: true });
+            setSavedDocument(result.responses[0]?.data ?? data);
+            setSavedLayout(withFinished(savedLayout));
+            editor.mapSnapshots(snapshot => ({ ...snapshot, nestingResult: withFinished(snapshot.nestingResult) }));
+            setSaveMessage(result.status === "local" ? "Fertigstatus lokal gespeichert" : "Fertigstatus gespeichert");
+        } catch (error) {
+            setSaveError(error.response?.data?.message || error.message || "Fertigstatus konnte nicht gespeichert werden.");
+        } finally {
+            savePending.current = false;
+            setSavingLayout(false);
+        }
+    };
+
+    const replaceActiveSheet = nextSheet => setNestingResult(current => current?.map((sheet, index) =>
+        index === activeSheetIndex && sheet === activeSheet ? nextSheet : sheet
+    ));
+
+    const merge = resolved && validateStripMerge(activeSheet, multiSelection, activeSettingsForSheet);
+    const mergeSelection = () => {
+        if (!merge?.ok || savePending.current) return;
+        replaceActiveSheet(merge.sheet);
+        clearSelection();
+    };
+
+    const splitSelectedStrip = () => {
+        if (!canSplitSelectedStrip || savePending.current) return;
+        const split = splitPoolStripIntoIndividualParts(activeSheet, activePoolStrip.id, activeSettingsForSheet);
+        if (split === activeSheet) {
+            setPlacementMessage("Der Strip konnte nicht aufgelöst werden. Prüfe Bauteilmaße und Zuordnungen.");
+            return;
+        }
+
+        const index = activeSheet.emptyStrips.indexOf(activePoolStrip);
+        replaceActiveSheet(split);
+        selectStrip(split.emptyStrips[index], true);
+    };
+
+    const removeStrip = stripToRemove => {
+        if (loadingGeneratedData || savePending.current || !activeSheet) return;
+        const strip = activeSheet.strips.find(candidate => samePlacement(candidate.id, stripToRemove.id));
+        const containsStrip = board => board.strips.some(candidate => samePlacement(candidate.id, stripToRemove.id));
+        const sourceBoard = activeSheet.nestingPlates.find(board => samePlacement(board.id, stripToRemove.sheet) && containsStrip(board))
+            ?? activeSheet.nestingPlates.find(containsStrip);
+        if (!strip || !sourceBoard) return;
+
         const activeSettings = activeSettingsForSheet;
-        setActiveStrip(pooledStrip);
-
-        if (!rebuildOnRemove) {
-            // Positionen sichern, Platte ohne den ausgesonderten Strip neu aufbauen
-            // und alle übrigen Strips an ihren bisherigen Koordinaten einsetzen.
-            setNestingResult((currentResult) =>
-                currentResult?.map((sheet, index) => {
-                    if (index !== activeSheetIndex) return sheet;
-
-                    const removed = sheet.strips.find(
-                        (candidate) => candidate.id === stripToRemove.id
-                    );
-                    if (!removed) return sheet;
-
-                    const savedPositions = saveStripPositions(
-                        sheet.nestingPlates,
-                        removed.id
-                    );
-                    const rebuilt = rebuildStripsAtSavedPositions(
-                        sheet.nestingPlates,
-                        savedPositions,
-                        activeSettings
-                    );
-
-                    return {
-                        ...sheet,
-                        strips: rebuilt.strips,
-                        nestingPlates: rebuilt.nestingPlates,
-                        emptyStrips: [...(sheet.emptyStrips ?? []), pooledStrip]
-                    };
-                })
-            );
+        const pooledStrip = {
+            ...strip,
+            layoutType: strip.layoutType ?? strip.type,
+            cutOrientation: strip.cutOrientation ?? strip.type ?? "vertical",
+            rotation: strip.rotation ?? 0
+        };
+        const emptyStrips = [...(activeSheet.emptyStrips ?? []), pooledStrip];
+        const remaining = activeSheet.strips.filter(candidate => !samePlacement(candidate.id, strip.id));
+        let next;
+        try {
+            if (!rebuildOnRemove) {
+                const rebuilt = rebuildStripsAtSavedPositions(
+                    [sourceBoard], saveStripPositions([sourceBoard], strip.id), activeSettings
+                );
+                const rebuiltById = new Map(rebuilt.strips.map(candidate => [String(candidate.id), candidate]));
+                const board = {
+                    ...rebuilt.nestingPlates[0],
+                    strips: sourceBoard.strips.map(candidate => rebuiltById.get(String(candidate.id))).filter(Boolean)
+                };
+                next = {
+                    ...activeSheet, emptyStrips,
+                    strips: remaining.map(candidate => rebuiltById.get(String(candidate.id)) ?? candidate),
+                    nestingPlates: activeSheet.nestingPlates.map(plate => plate === sourceBoard ? board : plate)
+                };
+            } else if (activeSettings.nestingMode === "2d" && ![...emptyStrips, ...remaining].some(candidate => candidate.mergedStrip)) {
+                const sourceParts = new Map((activeSheet.plates ?? []).map(part => [part.id, part]));
+                const partGap = Math.max(0, Number(activeSettings.gap) || 0);
+                const preparedParts = remaining.flatMap(candidate => candidate.plates.map(placedPart => {
+                    const part = sourceParts.get(placedPart.id) ?? placedPart;
+                    const originalWidth = Number(part.originalWidth ?? part.width) || 0;
+                    const originalHeight = Number(part.originalHeight ?? part.height) || 0;
+                    return { ...part, originalWidth, originalHeight, width: originalWidth + partGap, height: originalHeight + partGap };
+                }));
+                const layout = nestWithRemainingPlates(sortPlates(preparedParts), activeSettings.defaultSheet, activeSettings);
+                const rotation = activeSettings.allowRotation === true ? 0 : 90;
+                const unplaced = (layout.remainingPlates ?? []).map(part => createIndividualPartPlacement(part, {
+                    rotation,
+                    width: rotation === 90 ? part.height : part.width,
+                    height: rotation === 90 ? part.width : part.height,
+                    cutOrientation: "vertical",
+                    partGap,
+                    cutGap: activeSettings.cutGap
+                }));
+                next = {
+                    ...activeSheet,
+                    strips: layout.strips,
+                    nestingPlates: layout.nestingPlates.length ? layout.nestingPlates
+                        : [createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, 0)],
+                    emptyStrips: [...emptyStrips, ...unplaced]
+                };
+                [next] = setNestingStripsFinished([next], 0, remaining.filter(strip => strip.nestingFinished), true);
+            } else {
+                // Pack the existing placement objects again. The split parts keep their own IDs and geometry.
+                const mixed = [...emptyStrips, ...remaining].some(candidate => candidate.mergedStrip || isIndividualPartIn1D(candidate, activeSettings));
+                const candidates = remaining.map(candidate => ({
+                    ...candidate,
+                    layoutType: candidate.layoutType ?? candidate.type,
+                    cutOrientation: candidate.cutOrientation ?? candidate.type
+                }));
+                const packed = nestStrips(candidates, activeSettings.defaultSheet, activeSettings, mixed ? activeSheet.nestingPlates : []);
+                const nestingPlates = mixed ? packed : packed.filter(plate => plate.strips.length).map((plate, id) => ({
+                    ...plate, id,
+                    strips: plate.strips.map(candidate => ({ ...candidate, sheet: id })),
+                    plates: (plate.plates ?? []).map(part => ({ ...part, sheet: id })),
+                    freeSpaces: plate.freeSpaces.map(space => ({ ...space, sheet: id })),
+                    cuts: (plate.cuts ?? []).map(cut => ({ ...cut, sheet: id }))
+                }));
+                const strips = nestingPlates.flatMap(plate => plate.strips);
+                const placedIds = new Set(strips.map(candidate => candidate.id));
+                next = {
+                    ...activeSheet, strips,
+                    nestingPlates: nestingPlates.length ? nestingPlates : [createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, 0)],
+                    emptyStrips: [...emptyStrips, ...candidates.filter(candidate => !placedIds.has(candidate.id))]
+                };
+            }
+        } catch (error) {
+            setPlacementMessage(error.message || "Die Platzierungen konnten nicht wiederhergestellt werden.");
             return;
         }
-
-        if (activeSettings.nestingMode === "2d") {
-            // 2D packt die noch platzierten Teile ohne das entfernte Teil neu.
-            setNestingResult((currentResult) =>
-                currentResult?.map((sheet, index) => {
-                    if (index !== activeSheetIndex) return sheet;
-
-                    const removed = sheet.strips.find(
-                        (candidate) => candidate.id === stripToRemove.id
-                    );
-                    if (!removed) return sheet;
-
-                    const remainingPartIds = new Set(
-                        sheet.strips
-                            .filter((candidate) => candidate.id !== removed.id)
-                            .flatMap((candidate) => (candidate.plates ?? []).map((part) => part.id))
-                    );
-                    const sourceParts = (sheet.strips ?? [])
-                        .filter((candidate) => candidate.id !== removed.id)
-                        .flatMap((candidate) => (candidate.plates ?? []).map((placedPart) => (
-                            (sheet.plates ?? []).find((part) => part.id === placedPart.id) ?? placedPart
-                        )))
-                        .filter((part) => remainingPartIds.has(part.id));
-                    const partGap = Math.max(0, Number(activeSettings.gap) || 0);
-                    const preparedParts = sourceParts.map((part) => {
-                        const originalWidth = Number(part.originalWidth ?? part.width) || 0;
-                        const originalHeight = Number(part.originalHeight ?? part.height) || 0;
-
-                        return {
-                            ...part,
-                            originalWidth,
-                            originalHeight,
-                            width: originalWidth + partGap,
-                            height: originalHeight + partGap
-                        };
-                    });
-                    const layout = nestWithRemainingPlates(
-                        sortPlates(preparedParts),
-                        activeSettings.defaultSheet,
-                        activeSettings
-                    );
-                    const unplacedPool = (layout.remainingPlates ?? []).map((part) => {
-                        const originalWidth = Number(part.originalWidth ?? part.width) || 0;
-                        const originalHeight = Number(part.originalHeight ?? part.height) || 0;
-                        const rotation = activeSettings.allowRotation === true ? 0 : 90;
-                        const partWidth = rotation === 90 ? originalHeight : originalWidth;
-                        const partHeight = rotation === 90 ? originalWidth : originalHeight;
-                        const footprintWidth = partWidth + partGap;
-                        const footprintHeight = partHeight + partGap;
-                        const poolPart = {
-                            ...part,
-                            originalWidth,
-                            originalHeight,
-                            width: partWidth,
-                            height: partHeight,
-                            placedWidth: partWidth,
-                            placedHeight: partHeight,
-                            rotation,
-                            nestingRotation: rotation,
-                            nestingX: 0,
-                            nestingY: 0,
-                            nestingFootprintWidth: footprintWidth,
-                            nestingFootprintHeight: footprintHeight
-                        };
-
-                        return {
-                            id: part.id,
-                            type: "vertical",
-                            layoutType: "vertical",
-                            packingMode: "2d",
-                            individualPart: true,
-                            partGap,
-                            cutGap: activeSettings.cutGap,
-                            cutOrientation: "vertical",
-                            rotation: 0,
-                            x: 0,
-                            y: 0,
-                            sheet: 0,
-                            width: footprintWidth,
-                            height: footprintHeight,
-                            placedWidth: footprintWidth,
-                            placedHeight: footprintHeight,
-                            plates: [poolPart],
-                            cuts: []
-                        };
-                    });
-                    const nestingPlates = layout.nestingPlates.length > 0
-                        ? layout.nestingPlates
-                        : [createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, 0)];
-
-                    return {
-                        ...sheet,
-                        strips: layout.strips,
-                        nestingPlates,
-                        emptyStrips: [...(sheet.emptyStrips ?? []), pooledStrip, ...unplacedPool]
-                    };
-                })
-            );
-            return;
-        }
-
-        // 1D legt nach dem Entfernen die übrigen Strips weiterhin neu.
-        setNestingResult((currentResult) =>
-            currentResult?.map((sheet, index) => {
-                if (index !== activeSheetIndex) return sheet;
-
-                const strip = sheet.strips.find(
-                    (candidate) => candidate.id === stripToRemove.id
-                );
-                if (!strip) return sheet;
-
-                const activeSettings = praxis ? (sheet.settings ?? defaultSettings) : (settings[index] ?? sheet.settings ?? defaultSettings);
-                const remainingStrips = sheet.strips
-                    .filter((candidate) => candidate.id !== stripToRemove.id)
-                    .map((candidate) => ({
-                        ...candidate,
-                        layoutType: candidate.layoutType ?? candidate.type,
-                        cutOrientation: candidate.cutOrientation ?? candidate.type
-                    }));
-                const nestingPlates = nestStrips(
-                    remainingStrips,
-                    activeSettings.defaultSheet,
-                    activeSettings
-                )
-                    .filter((nestingPlate) => nestingPlate.strips.length > 0)
-                    .map((nestingPlate, id) => ({
-                        ...nestingPlate,
-                        id,
-                        strips: nestingPlate.strips.map((placedStrip) => ({
-                            ...placedStrip,
-                            sheet: id
-                        })),
-                        plates: (nestingPlate.plates ?? []).map((placedPlate) => ({
-                            ...placedPlate,
-                            sheet: id
-                        })),
-                        freeSpaces: nestingPlate.freeSpaces.map((space) => ({
-                            ...space,
-                            sheet: id
-                        })),
-                        cuts: (nestingPlate.cuts ?? []).map((cut) => ({
-                            ...cut,
-                            sheet: id
-                        }))
-                    }));
-                const placedStripIds = new Set(
-                    nestingPlates.flatMap((nestingPlate) =>
-                        nestingPlate.strips.map((placedStrip) => placedStrip.id)
-                    )
-                );
-                const unplacedStrips = remainingStrips.filter(
-                    (candidate) => !placedStripIds.has(candidate.id)
-                );
-
-                const pooledStrip = {
-                    ...strip,
-                    layoutType: strip.layoutType ?? strip.type,
-                    cutOrientation: strip.cutOrientation ?? strip.type ?? "vertical",
-                    rotation: strip.rotation ?? 0
-                };
-
-                const nextNestingPlates = nestingPlates.length > 0
-                    ? nestingPlates
-                    : [createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, 0)];
-
-                return {
-                    ...sheet,
-                    strips: nextNestingPlates.flatMap((nestingPlate) => nestingPlate.strips),
-                    nestingPlates: nextNestingPlates,
-                    emptyStrips: [...(sheet.emptyStrips ?? []), pooledStrip, ...unplacedStrips]
-                };
-            })
-        );
+        replaceActiveSheet(next);
+        selectStrip(pooledStrip, true);
     };
 
     const updatePoolStripPlacement = (option, value) => {
-        // Rotation verändert die Geometrie; Schnittlage bleibt davon unabhängig.
-        if (!activePoolStrip || savePending.current) return;
+        if (!activePoolStrip || loadingGeneratedData || savePending.current) return;
+        if (option === "rotation" && !activeSettingsForSheet.allowRotation && (selectedIndividual || activePoolStrip.mergedStrip || value === 90)) return;
 
-        const options = {
-            cutOrientation: option === "cutOrientation"
-                ? value
-                : activePoolStrip.cutOrientation ?? activePoolStrip.type,
-            rotation: option === "rotation" ? value : activePoolStrip.rotation ?? 0
-        };
+        const options = option === "rotation"
+            ? { rotation: (value + basePartRotation) % 180 }
+            : { cutOrientation: value };
         const configuredStrip = configureStripPlacement(activePoolStrip, options, activeSettingsForSheet);
-
-        setNestingResult((currentResult) =>
-            currentResult?.map((sheet, index) => {
-                if (index !== activeSheetIndex) return sheet;
-                return {
-                    ...sheet,
-                    emptyStrips: (sheet.emptyStrips ?? []).map((strip) =>
-                        strip.id === configuredStrip.id ? configuredStrip : strip
-                    )
-                };
-            })
-        );
-        setPlacementMessage("");
-        setActiveStrip(configuredStrip);
+        replaceActiveSheet({
+            ...activeSheet,
+            emptyStrips: activeSheet.emptyStrips.map(strip => strip === activePoolStrip ? configuredStrip : strip)
+        });
+        selectStrip(configuredStrip, true);
     };
 
     const placePoolStrip = (stripId, placement) => {
-        if (savePending.current) return false;
-        // Prüft den manuellen Drop und legt bei Bedarf die neue Platte dauerhaft an.
-        const poolStrip = activeSheet?.emptyStrips?.find((strip) => strip.id === stripId);
-        const existingTargetPlate = activeSheet?.nestingPlates?.find(
-            (plate) => plate.id === placement.sheet
-        );
+        if (!activeSheet || loadingGeneratedData || savePending.current) return false;
+        const poolStrip = activeSheet.emptyStrips?.find(strip => samePlacement(strip.id, stripId));
+        const existing = activeSheet.nestingPlates.find(plate => samePlacement(plate.id, placement.sheet));
         const activeSettings = activeSettingsForSheet;
-        const targetPlate = existingTargetPlate ?? (
-            placement.createNewPlate
-                ? createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, placement.sheet)
-                : null
-        );
-        const sourceNestingPlates = existingTargetPlate
-            ? activeSheet.nestingPlates
-            : targetPlate
-                ? [...(activeSheet?.nestingPlates ?? []), targetPlate]
-                : [];
-        const targetSpace = targetPlate?.freeSpaces?.find(
-            (space) => space.x === placement.x && space.y === placement.y
-        );
-
-        if (
-            !poolStrip ||
-            !targetPlate ||
-            !targetSpace ||
-            poolStrip.placedWidth > targetSpace.width ||
-            poolStrip.placedHeight > targetSpace.height ||
-            !canPlaceStrip(targetPlate, poolStrip, placement.x, placement.y, activeSettings.cutGap)
-        ) {
-            setPlacementMessage("Dort ist nicht genug freie Fläche für diesen Strip.");
+        const target = existing ?? (placement.createNewPlate
+            ? createEmptyNestingPlate(activeSettings.defaultSheet, activeSettings, placement.sheet) : null);
+        const cutGap = Number(activeSettings.cutGap) || 0;
+        const layout = poolStrip && getStripLayout(poolStrip, activeSettings);
+        const { x, y } = placement;
+        const freeSpace = layout && target && findFreeSpaceAt(target, layout, x, y, cutGap);
+        if (!freeSpace) {
+            setPlacementMessage(noPlacementSpace(poolStrip));
             return false;
         }
 
-        const placedStrip = {
-            ...poolStrip,
-            sheet: targetPlate.id,
-            x: placement.x,
-            y: placement.y
+        // Old rest plates can still have free spaces with the ID from the original calculation.
+        const spaces = target.freeSpaces.map(space => ({ ...space, sheet: target.id }));
+        const board = {
+            ...target,
+            strips: [...(target.strips ?? [])],
+            plates: [...(target.plates ?? [])],
+            cuts: getPlateSeparationCuts(activeSheet, target),
+            freeSpaces: spaces
         };
+        const placed = { ...poolStrip, placedWidth: layout.placedWidth, placedHeight: layout.placedHeight };
+        placeStripOnNestingPlate(placed, { x, y, space: spaces[target.freeSpaces.indexOf(freeSpace)], cutGap }, [board], spaces, activeSettings);
 
-        const nestingPlates = sourceNestingPlates.map((plate) => ({
-            ...plate,
-            strips: [...(plate.strips ?? [])],
-            plates: [...(plate.plates ?? [])],
-            cuts: [...(plate.cuts ?? [])],
-            freeSpaces: [...(plate.freeSpaces ?? [])]
-        }));
-        const availableSpaces = nestingPlates.flatMap((plate) => plate.freeSpaces);
-        const placeSpace = availableSpaces.find(
-            (space) => space.sheet === targetPlate.id && space.x === placement.x && space.y === placement.y
-        );
-
-        placeStripOnNestingPlate(
-            placedStrip,
-            { x: placement.x, y: placement.y, space: placeSpace },
-            nestingPlates,
-            availableSpaces,
-            activeSettings
-        );
-
-        for (const plate of nestingPlates) {
-            plate.freeSpaces = availableSpaces.filter((space) => space.sheet === plate.id);
-        }
-
-        setNestingResult((currentResult) =>
-            currentResult?.map((sheet, index) => {
-                if (index !== activeSheetIndex) return sheet;
-
-                return {
-                    ...sheet,
-                    strips: [...sheet.strips, placedStrip],
-                    emptyStrips: (sheet.emptyStrips ?? []).filter((strip) => strip.id !== stripId),
-                    nestingPlates
-                };
-            })
-        );
-        setPlacementMessage("");
-        setActiveStrip(null);
+        replaceActiveSheet({
+            ...activeSheet,
+            strips: [...activeSheet.strips, placed],
+            emptyStrips: activeSheet.emptyStrips.filter(strip => strip !== poolStrip),
+            nestingPlates: existing ? activeSheet.nestingPlates.map(plate => plate === existing ? board : plate)
+                : [...activeSheet.nestingPlates, board]
+        });
+        selectStrip(null);
         return true;
     };
 
     const placeOnNewPlate = () => {
+        if (!activePoolStrip) return;
         const sheet = Math.max(-1, ...activeSheet.nestingPlates.map(plate => plate.id)) + 1;
         placePoolStrip(activePoolStrip.id, { sheet, x: 0, y: 0, createNewPlate: true });
     };
 
     const canSaveLayout = !loadingGeneratedData && (praxis ? Boolean(dirty && savedSettings) : Boolean(nestingResult));
     const restoreLayout = action => {
-        setActiveStrip(null);
-        setActivePartSelection(null);
-        setPlacementMessage("");
+        clearSelection();
         editor[action]();
     };
     useEditorCommands({
@@ -722,6 +721,15 @@ export function NestingEditor({ source, header, revision, title }) {
     });
 
     const showActions = !compactActions || actionsOpen;
+    const saveButton = <button
+        type="button"
+        title="Strg+S"
+        disabled={!canSaveLayout || savingLayout}
+        className={`flex items-center rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 whitespace-nowrap text-gray-400 transition hover:bg-gray-700 hover:text-white disabled:opacity-40 ${tablet ? "min-h-11 shrink-0" : ""}`}
+        onClick={saveNestingLayout}
+    >
+        {savingLayout ? "Speichert …" : "Speichern"}
+    </button>;
     const controls = <div data-tour="project-nesting-actions" className={tablet
         ? "flex min-w-0 items-center gap-1.5"
         : praxis
@@ -730,6 +738,7 @@ export function NestingEditor({ source, header, revision, title }) {
         {compactActions && <button type="button" className="ui-button min-h-11 shrink-0 px-2 aria-expanded:border-blue-500"
             title="Nesting-Aktionen" aria-label="Nesting-Aktionen" aria-controls={actionsId} aria-expanded={showActions}
             onClick={() => setActionsOpen(open => !open)}><SidebarIcon name="wrench" /></button>}
+        {tablet && saveButton}
         <div id={actionsId} className={showActions
             ? `flex items-center gap-1.5 ${tablet ? "min-w-0 overflow-x-auto [scrollbar-width:thin] [&>button]:min-h-11 [&>button]:shrink-0" : "flex-wrap"}`
             : "hidden"}>
@@ -774,15 +783,7 @@ export function NestingEditor({ source, header, revision, title }) {
             Einstellungen
         </button>
 
-        <button
-            type="button"
-            title="Strg+S"
-            disabled={!canSaveLayout || savingLayout}
-            className="flex items-center rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 whitespace-nowrap text-gray-400 transition hover:bg-gray-700 hover:text-white disabled:opacity-40"
-            onClick={saveNestingLayout}
-        >
-            {savingLayout ? "Speichert …" : "Speichern"}
-        </button>
+        {!tablet && saveButton}
         {!tablet && <span role="status" className="text-xs text-gray-400">{dirty ? "Ungespeicherte Änderungen" : saveMessage}</span>}
 
         {!tablet && <button
@@ -830,10 +831,8 @@ export function NestingEditor({ source, header, revision, title }) {
                 return <button key={index} type="button" aria-pressed={active} disabled={savingLayout}
                     onClick={() => {
                         setActiveSheetIndex(index);
-                        setActiveStrip(null);
-                        setActivePartSelection(null);
-                        setShowEticket(false);
-                        setPlacementMessage("");
+                        setCutPlanBoardId(null);
+                        clearSelection();
                     }}
                     className={`flex items-center whitespace-nowrap rounded-lg border px-2 text-xs ${tablet
                         ? "min-w-0 gap-1.5 py-1.5"
@@ -849,6 +848,18 @@ export function NestingEditor({ source, header, revision, title }) {
             })}
         </div>
     </div>;
+
+    const productionActions = <>
+        {activeEticketData && <button type="button" onClick={() => setShowEticket(true)} disabled={savingLayout}
+            className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
+            Etikett drucken
+        </button>}
+        {selectedStrips.length > 0 && <button type="button" className="ui-button w-full" onClick={toggleFinished}
+            disabled={savingLayout || loadingGeneratedData || Boolean(finishBlocked) || !savedDocument}>
+            {selectedStrips.length === 1 ? "Strip" : "Ausgewählte Strips"} als {finishing ? "fertig" : "offen"} markieren
+        </button>}
+        {finishBlocked && <p className="text-xs text-amber-300">{finishBlocked}</p>}
+    </>;
 
     return (
     <section ref={editorRef} {...editor.captureProps} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -868,7 +879,8 @@ export function NestingEditor({ source, header, revision, title }) {
         {(praxis || tablet) && !nestingResult?.length && !loadingGeneratedData && <p className="px-3 py-1 text-sm text-gray-300">
             Es ist noch kein Nesting gespeichert.
         </p>}
-        <TabletPanelButtons panels={tabletPanels} items={[["left", "Schnittplan"], ["bottom", "Legende"], ["right", "Auswahl"]]}>
+        <TabletPanelButtons panels={tabletPanels} items={[["left", "Schnittplan"], ["bottom", "Legende"],
+            ["right", resolved ? `Auswahl (${selectedRows.length})` : "Auswahl"]]}>
             {controls}
         </TabletPanelButtons>
         {tablet && (placementMessage || dirty || saveMessage) && <p role="status" className={`px-3 py-1 text-xs ${placementMessage ? "text-amber-300" : "text-gray-400"}`}>
@@ -896,7 +908,7 @@ export function NestingEditor({ source, header, revision, title }) {
                         )}
                         <div className="flex gap-4 mt-2 text-xs text-gray-500"> <span>
                                 {activeSheet.nestingPlates?.length ?? 0} {""}Nesting-Platten </span>
-                            <span> {activeSheet.strips?.length ?? 0} {isDirect2DNesting ? "Bauteile" : "Strips"} </span>
+                            <span> {activeSheet.strips?.length ?? 0} {hasMixedPlacements ? "Strips / Einzelbauteile" : isDirect2DNesting ? "Bauteile" : "Strips"} </span>
                             <span> {activeSheet.emptyStrips?.length ?? 0} im Pool </span>
                         </div>
                         <CutPlanPanel
@@ -904,27 +916,78 @@ export function NestingEditor({ source, header, revision, title }) {
                             sheet={activeSheet}
                             activeStripId={activeStrip?.id}
                             onSelectStrip={selectStripById}
+                            boardId={cutPlanBoard?.id}
+                            onSelectBoard={boardId => {
+                                if (samePlacement(boardId, cutPlanBoard?.id)) return;
+                                setCutPlanBoardId(boardId);
+                                clearSelection();
+                            }}
                         />
                     </div>
                 </div> )}
                 </TabletEditorPanel>
 
                 <TabletEditorPanel panels={tabletPanels} name="right">
+                {resolved && <div data-tour="project-nesting-selection" className={tablet ? "p-2" : "absolute bottom-4 right-4 z-20 w-96 max-w-[calc(100%_-_2rem)]"}>
+                    <div className="nesting-panel-content rounded-lg border border-gray-700 bg-gray-800/95 px-3 py-3 shadow-lg backdrop-blur">
+                        <h2 className="text-sm font-semibold text-white">Aktive Auswahl ({resolved.groups.filter(group => group.whole).length} Strips / {selectedRows.length} Bauteile)</h2>
+                        <p className="mt-1 text-xs text-gray-400" aria-live="polite">{finishedCount} von {selectedStrips.length} Strips fertig</p>
+                        <div className="my-2 max-h-[min(32dvh,16rem)] space-y-2 overflow-y-auto overscroll-contain">
+                            {resolved.groups.map(({ strip, parts, whole }) => (
+                                <fieldset key={strip.id} className="rounded border border-gray-700 px-2 pb-1">
+                                    <legend className="px-1 text-xs text-gray-300">Strip {strip.id} · <StripStatus strip={strip} /></legend>
+                                    <label className="flex min-h-8 items-center gap-2 text-xs text-gray-200">
+                                        <input type="checkbox" checked={whole} disabled={savingLayout} onChange={() => changeMultiSelection(strip, null)} />
+                                        Ganzer Strip {strip.id}
+                                    </label>
+                                    {strip.plates.map(plate => {
+                                        const selected = parts.some(part => samePlacement(part.id, plate.id));
+                                        return <div key={plate.id} className="flex items-center justify-between gap-2 border-t border-gray-700 text-xs">
+                                            <label className="flex min-h-9 flex-1 items-center gap-2 py-1 text-gray-100">
+                                                <input type="checkbox" checked={selected} disabled={savingLayout} onChange={() => changeMultiSelection(strip, plate)} />
+                                                <span>{partDescription(plate)}</span>
+                                            </label>
+                                            {selected && canPrintPart(plate)
+                                                && <button type="button" className="ui-button shrink-0" disabled={savingLayout}
+                                                    aria-label={`Etikett für ${partDescription(plate)} auswählen`}
+                                                    aria-pressed={samePlacement(labelPartId, plate.id)} onClick={() => setLabelPartId(plate.id)}>
+                                                    Etikett
+                                                </button>}
+                                        </div>;
+                                    })}
+                                </fieldset>
+                            ))}
+                        </div>
+                        <div className="space-y-2">
+                            {productionActions}
+                            <button type="button" className="ui-button w-full" onClick={mergeSelection} disabled={!merge?.ok || savingLayout}>
+                                Zu Strip zusammenfassen
+                            </button>
+                            {!merge?.ok && <p className="text-xs text-gray-300">{merge?.reason}</p>}
+                            <button type="button" className="ui-button w-full" onClick={clearSelection}>Auswahl aufheben</button>
+                        </div>
+                    </div>
+                </div>}
                 {activeStrip && ( <div data-tour="project-nesting-selection" className={tablet ? "p-2" : "absolute bottom-4 right-4 z-20 max-w-sm"}>
                     <div className="nesting-panel-content bg-gray-800/90 backdrop-blur border border-gray-700 rounded-lg xl:px-4 px-2 py-3 shadow-lg">
-                        <div className="text-gray-400 mb-1"><span className="xl:text-sm text-xs">{isDirect2DNesting ? "Aktives Bauteil" : "Aktiver Strip"}</span> <span className="ml-8 font-semibold text-white xl:text-l text-sm">{activeStrip.id}</span></div>
+                        <div className="text-gray-400 mb-1">
+                            <span className="xl:text-sm text-xs">{selectedPartPlacement ? "Aktives Bauteil" : "Aktiver Strip"}</span>
+                            {!selectedIndividual && <span className="ml-8 font-semibold text-white xl:text-l text-sm">{activeStrip.id}</span>}
+                            {selectedIndividual && activePoolStrip && <span className="ml-2 text-xs">· Einzelbauteil im Strip-Pool</span>}
+                            {!activePoolStrip && <span className="ml-2 text-xs"><StripStatus strip={activeStrip} /></span>}
+                        </div>
                         <div className="font-semibold text-white xl:text-lg text-sm"> {activeStrip.placedWidth} x {activeStrip.placedHeight} </div>
-                        {activeStrip?.plates?.map(plate => (
-                        <button type="button" onClick={() => selectPart({ strip: activeStrip, plate })} className={`block w-full rounded border px-2 py-1 text-left xl:text-lm text-sm ${String(activePartSelection?.plate?.id ?? "") === String(plate.id) ? "border-amber-300 bg-amber-400/10 text-amber-200" : "border-transparent text-gray-500 hover:border-gray-700 hover:text-gray-200"}`} key={plate.id}> {plate.originalWidth} × {plate.originalHeight} · PID {plate.original?.praxisPartNumber ?? plate.original?.PID ?? "–"} · {plate.original?.Objektname} </button>
+                        <div className="max-h-[min(28dvh,14rem)] overflow-y-auto overscroll-contain">
+                        {activeStrip.plates?.map(plate => (
+                        <button type="button" onClick={() => selectPart({ strip: activeStrip, plate })} disabled={savingLayout}
+                            aria-pressed={samePlacement(activePart?.id, plate.id)}
+                            className={`flex w-full flex-wrap items-center justify-between gap-x-2 rounded border px-2 py-1 text-left text-sm ${samePlacement(activePart?.id, plate.id) ? "border-amber-300 bg-amber-400/10 text-amber-200" : "border-transparent text-gray-300 hover:border-gray-700 hover:text-gray-200"}`}
+                            key={plate.id}>{partDescription(plate)}</button>
                         ))}
-                        {activeEticketData && (
-                            <button type="button" onClick={() => setShowEticket(true)} className="mt-3 w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-blue-500">
-                                Eticket drucken
-                            </button>
-                        )}
-                        {!activeEticketData && !isDirect2DNesting && <p className="mt-3 text-[11px] leading-relaxed text-gray-500">Für den Etikettendruck zuerst ein Einzelbauteil im Strip oder im Schnittplan auswählen.</p>}
-                        {!isDirect2DNesting && (
-                            <div className="text-gray-500 xl:text-lm text-sm pt-1"> Rest: {activeStrip.remainingHeight} </div>
+                        </div>
+                        {!activePoolStrip && <div className="mt-3 space-y-2">{productionActions}</div>}
+                        {!selectedPartPlacement && (
+                            <div className="text-gray-400 xl:text-lm text-sm pt-1">{activeStrip.plates?.length ?? 0} Bauteile · Rest: {activeStrip.remainingHeight}</div>
                         )}
                         {activePoolStrip && (
                             <div className="mt-3 space-y-2 text-xs">
@@ -934,6 +997,8 @@ export function NestingEditor({ source, header, revision, title }) {
                                         {["vertical", "horizontal"].map((orientation) => (
                                             <button
                                                 key={orientation}
+                                                type="button"
+                                                aria-pressed={(activePoolStrip.cutOrientation ?? activePoolStrip.type) === orientation}
                                                 onClick={() => updatePoolStripPlacement("cutOrientation", orientation)}
                                                 disabled={savingLayout}
                                                 className={`rounded border px-2 py-1 disabled:opacity-40 ${activePoolStrip.cutOrientation === orientation || (!activePoolStrip.cutOrientation && activePoolStrip.type === orientation) ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"}`}
@@ -944,29 +1009,32 @@ export function NestingEditor({ source, header, revision, title }) {
                                     </div>
                                 </div>
                                 <div>
-                                    <div className="mb-1 text-gray-400">{isDirect2DNesting ? "Bauteil-Drehung" : "Strip-Drehung"}</div>
+                                    <div className="mb-1 text-gray-400">{selectedPartPlacement ? "Bauteil-Drehung" : "Strip-Drehung"}</div>
                                     <div className="flex gap-2">
                                         {[0, 90].map((rotation) => (
                                             <button
                                                 key={rotation}
+                                                type="button"
                                                 onClick={() => updatePoolStripPlacement("rotation", rotation)}
-                                                disabled={savingLayout || (rotation === 90 && !activeSettingsForSheet.allowRotation)}
-                                                className={`rounded border px-2 py-1 ${Number(activePoolStrip.rotation ?? 0) === rotation ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"} ${rotation === 90 && !activeSettingsForSheet.allowRotation ? "cursor-not-allowed opacity-40" : ""}`}
+                                                aria-pressed={displayedRotation === rotation}
+                                                disabled={savingLayout || (!activeSettingsForSheet.allowRotation && (selectedIndividual || activePoolStrip.mergedStrip || rotation === 90))}
+                                                className={`rounded border px-2 py-1 disabled:cursor-not-allowed disabled:opacity-50 ${displayedRotation === rotation ? "border-blue-500 bg-blue-600 text-white" : "border-gray-700 bg-gray-900 text-gray-400 hover:text-white"}`}
                                             >
                                                 {rotation}°
                                             </button>
                                         ))}
                                     </div>
                                 </div>
-                                {tablet && <button type="button" className="ui-button" disabled={savingLayout}
+                                {canSplitSelectedStrip && <button type="button" className="ui-button" onClick={splitSelectedStrip}>Strip auflösen</button>}
+                                {(tablet || selectedIndividual) && <button type="button" className="ui-button" disabled={savingLayout}
                                     onClick={placeOnNewPlate}>Auf neue Platte legen</button>}
-                                {!tablet && placementMessage && <div className="text-amber-300">{placementMessage}</div>}
                             </div>
                         )}
+                        {!tablet && placementMessage && <div role="status" className="mt-2 text-xs text-amber-300">{placementMessage}</div>}
                     </div>
 
                 </div> )}
-                {!activeStrip && tablet && <p className="p-3 text-sm text-gray-400">Wähle ein Bauteil im Plan.</p>}
+                {!activeStrip && !resolved && tablet && <p className="p-3 text-sm text-gray-400">Wähle ein Bauteil im Plan.</p>}
                 </TabletEditorPanel>
 
                 {!praxis && !tablet && controls}
@@ -1017,14 +1085,18 @@ export function NestingEditor({ source, header, revision, title }) {
                         result={activeSheet}
                         setActiveStrip={selectStrip}
                         activeStrip={activeStrip}
+                        activePartId={activePart?.id}
                         onSelectPart={selectPart}
+                        selection={resolved}
+                        onMultiSelect={changeMultiSelection}
+                        onClearSelection={clearSelection}
                         settings={activeSettingsForSheet}
                         cncSettings={cncSettings}
                         tablet={tablet}
-                        readOnly={savingLayout}
+                        readOnly={loadingGeneratedData || savingLayout}
                         onRemoveStrip={removeStrip}
                         onPlaceStrip={placePoolStrip}
-                        onInvalidPlacement={() => setPlacementMessage("Dort ist nicht genug freie Fläche für diesen Strip.")}
+                        onInvalidPlacement={strip => setPlacementMessage(noPlacementSpace(strip))}
                     />
 
                 </div>

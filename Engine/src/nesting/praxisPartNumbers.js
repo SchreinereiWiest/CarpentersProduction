@@ -53,7 +53,10 @@ export function numberPraxisNesting(nesting, parts) {
         ...sheet,
         plates: sheet.plates?.map(numberPlate),
         strips: numberStrips(sheet.strips),
-        nestingPlates: sheet.nestingPlates?.map(board => ({ ...board, strips: numberStrips(board.strips) })),
+        nestingPlates: sheet.nestingPlates?.map(board => ({
+            ...board, strips: numberStrips(board.strips),
+            ...(board.plates && { plates: board.plates.map(numberPlate) })
+        })),
         ...(sheet.emptyStrips && { emptyStrips: numberStrips(sheet.emptyStrips) })
     }));
 }

@@ -1,7 +1,8 @@
 import { isPartGroup } from "../../../../Engine/src/shared/part-list.js";
 import { getPraxisPartNumbers, numberPraxisParts } from "../../../../Engine/src/nesting/praxisPartNumbers.js";
 import { isNestingStale } from "../../../../Engine/src/nesting/partListFreshness.js";
-import { countUnplacedParts, isPlacedCutPart, setCutPartFinished } from "../../../../Engine/src/nesting/cutStatus.js";
+import { countUnplacedParts, getPlacedCutParts, setCutPartsFinished } from "../../../../Engine/src/nesting/cutStatus.js";
+import { getPlacedNestingStrips, setNestingStripsFinished } from "../../../../Engine/src/nesting/nestingStatus.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const object = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -101,14 +102,36 @@ function mutationData(current, input) {
                 nestingPartsRevision: currentParts ? current.partsRevision : null
             };
         }
+        case "nesting-status": {
+            if (current.nestingPartsRevision !== current.partsRevision) {
+                throw fail(409, "Aktualisiere das Nesting nach der Änderung der Teileliste.");
+            }
+            const { sheetIndex, stripIds, finished } = input;
+            if (!Number.isSafeInteger(sheetIndex) || typeof finished !== "boolean" || !Array.isArray(stripIds) ||
+                !stripIds.length || stripIds.length > PRACTICE_PART_LIMIT || !stripIds.every(id =>
+                    (Number.isSafeInteger(id) && id >= 0) || (typeof id === "string" && id.length > 0))) {
+                throw invalid("Die ausgewählten Strips sind ungültig.");
+            }
+            const placed = getPlacedNestingStrips(current.nesting[sheetIndex]);
+            const ids = new Set(stripIds.map(String));
+            const strips = [...ids].map(id => placed.get(id));
+            if (ids.size !== stripIds.length || strips.some(strip => !strip)) {
+                throw invalid("Mindestens ein gewählter Strip ist im gespeicherten Nesting nicht platziert.");
+            }
+            return { nesting: setNestingStripsFinished(current.nesting, sheetIndex, strips, finished) };
+        }
         case "cut": {
             if (current.nestingPartsRevision !== current.partsRevision || countUnplacedParts(current.nesting)) {
                 throw fail(409, "Berechne oder vervollständige das Nesting vor dem Zuschnitt.");
             }
-            const { sheetIndex, partId, finished } = input;
-            if (!Number.isSafeInteger(sheetIndex) || !Number.isSafeInteger(partId) || typeof finished !== "boolean" ||
-                !isPlacedCutPart(current.nesting[sheetIndex], partId)) throw invalid("Das gewählte Bauteil ist im gespeicherten Zuschnitt nicht vorhanden.");
-            return { nesting: setCutPartFinished(current.nesting, sheetIndex, partId, finished) };
+            const { sheetIndex, partId, partIds = [partId], finished } = input;
+            const placed = getPlacedCutParts(Number.isSafeInteger(sheetIndex) ? current.nesting[sheetIndex] : null);
+            if (typeof finished !== "boolean" || !Array.isArray(partIds) ||
+                !partIds.length || partIds.length > PRACTICE_PART_LIMIT || new Set(partIds).size !== partIds.length ||
+                !partIds.every(id => Number.isSafeInteger(id) && placed.get(String(id)))) {
+                throw invalid("Mindestens ein gewähltes Bauteil ist im gespeicherten Zuschnitt nicht vorhanden.");
+            }
+            return { nesting: setCutPartsFinished(current.nesting, sheetIndex, partIds, finished) };
         }
         default:
             throw invalid("Diese Aktion wird im Praxis-Vorgang nicht unterstützt.");

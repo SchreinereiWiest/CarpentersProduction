@@ -7,6 +7,11 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { calculateNesting } from "../../Engine/src/nesting/nestingAlgorythm.js";
 import { countUnplacedParts } from "../../Engine/src/nesting/cutStatus.js";
+import { splitPoolStripIntoIndividualParts } from "../../Engine/src/nesting/placement/individualPartPlacement.js";
+import { validateStripMerge } from "../../Engine/src/nesting/placement/mergePlacedStrips.js";
+import { createEmptyNestingPlate } from "../../Engine/src/nesting/placement/nestingPlate.js";
+import { placeStrip } from "../../Engine/src/nesting/placement/placeStrip.js";
+import { nestingMaterialKey } from "../../Engine/src/nesting/selection.js";
 import { authorizePraxisTicket, createPraxisService } from "../src/modules/praxis/praxis.service.js";
 import { runWithTenant } from "../src/infrastructure/database/tenant-context.js";
 
@@ -109,9 +114,81 @@ test("Praxis speichert mehrere Vorgänge, erzwingt Revisionen und isoliert Manda
         })), { statusCode: 409 });
         assert.throws(() => authorizePraxisTicket(current, { ...ticket, praxisRevision: current.revision }), { statusCode: 409 });
 
+        const secondParts = await asA(() => service.update(secondId, { action: "parts", revision: second.revision, parts: [parts[0]] }));
+        const oneDimensional = [{ nestingMode: "1d" }];
+        const [sheet] = calculateNesting(secondParts.parts, oneDimensional, materials);
+        const [sourceStrip] = sheet.strips;
+        const board = createEmptyNestingPlate(sheet.settings.defaultSheet, sheet.settings);
+        const split = splitPoolStripIntoIndividualParts({
+            ...sheet, strips: [], nestingPlates: [board], emptyStrips: [sourceStrip]
+        }, sourceStrip.id);
+        const inPool = await asA(() => service.update(secondId, {
+            action: "nesting", revision: secondParts.revision, nesting: [split], settings: oneDimensional, calculated: true
+        }));
+        const [loadedSheet] = (await asA(() => service.get(secondId))).nesting;
+        assert.deepEqual(loadedSheet.emptyStrips.map(({ id, partId }) => [id, partId]), [["individual:0", 0], ["individual:1", 1]]);
+        assert.equal(countUnplacedParts([loadedSheet]), 2);
+        const [loadedBoard] = loadedSheet.nestingPlates;
+        for (const [index, strip] of loadedSheet.emptyStrips.entries()) {
+            const space = loadedBoard.freeSpaces.find(candidate => candidate.x === (index === 0 ? 0 : loadedSheet.emptyStrips[0].placedWidth + sheet.settings.cutGap)
+                && candidate.y === 0);
+            assert.ok(space);
+            placeStrip(strip, { x: space.x, y: space.y, space }, [loadedBoard], loadedBoard.freeSpaces, sheet.settings);
+        }
+        loadedSheet.strips = loadedSheet.emptyStrips;
+        loadedSheet.emptyStrips = [];
+        const placedJob = await asA(() => service.update(secondId, {
+            action: "nesting", revision: inPool.revision, nesting: [loadedSheet], settings: oneDimensional
+        }));
+        assert.equal(authorizePraxisTicket(placedJob, { pid: "E1", instanceId: "1", praxisRevision: placedJob.revision }), 1);
+        const finishedJob = await asA(() => service.update(secondId, {
+            action: "cut", revision: placedJob.revision, partId: 1, sheetIndex: 0, finished: true
+        }));
+        assert.equal(finishedJob.nesting[0].strips[1].plates[0].finished, true);
+        assert.equal(finishedJob.nesting[0].nestingPlates[0].plates[1].placementId, "individual:1");
+        assert.equal((await asA(() => service.get(secondId))).nesting[0].settings.nestingMode, "1d");
+
+        const [placedSheet] = finishedJob.nesting;
+        const merged = validateStripMerge(placedSheet, {
+            material: nestingMaterialKey(placedSheet), boardId: 0,
+            entries: placedSheet.strips.map(strip => ({ stripId: strip.id, partIds: null }))
+        });
+        assert.equal(merged.ok, true, merged.reason);
+        const mergedJob = await asA(() => service.update(secondId, {
+            action: "nesting", revision: finishedJob.revision, nesting: [merged.sheet], settings: oneDimensional
+        }));
+        const finishBatch = (revision, partIds, finished) => asA(() => service.update(secondId, {
+            action: "cut", revision, partIds, sheetIndex: 0, finished
+        }));
+        const finishStrips = (revision, stripIds, finished) => asA(() => service.update(secondId, {
+            action: "nesting-status", revision, stripIds, sheetIndex: 0, finished
+        }));
+        await assert.rejects(finishBatch(mergedJob.revision, [0, 999], true), { statusCode: 400 });
+        await assert.rejects(finishBatch(mergedJob.revision, [0, 0], true), { statusCode: 400 });
+        await assert.rejects(finishStrips(mergedJob.revision, [merged.strip.id, "individual:0"], true), { statusCode: 400 });
+        await assert.rejects(finishStrips(mergedJob.revision, [merged.strip.id, merged.strip.id], true), { statusCode: 400 });
+        const [reloaded] = (await asA(() => service.get(secondId))).nesting;
+        assert.equal(reloaded.strips[0].id, merged.strip.id);
+        assert.equal(reloaded.strips[0].nestingFinished, undefined);
+        assert.deepEqual(reloaded.strips[0].plates.map(part => Boolean(part.finished)), [false, true]);
+        const nestingFinished = await finishStrips(mergedJob.revision, [merged.strip.id], true);
+        assert.equal(nestingFinished.nesting[0].strips[0].nestingFinished, true);
+        assert.equal(nestingFinished.nesting[0].nestingPlates[0].strips[0].nestingFinished, true);
+        assert.deepEqual(nestingFinished.nesting[0].strips[0].plates.map(part => Boolean(part.finished)), [false, true]);
+        const batch = await finishBatch(nestingFinished.revision, [0, 1], true);
+        await assert.rejects(finishBatch(mergedJob.revision, [0, 1], false), { statusCode: 409 });
+        await assert.rejects(finishStrips(nestingFinished.revision, [merged.strip.id], false), { statusCode: 409 });
+        assert.deepEqual(batch.nesting[0].nestingPlates[0].plates.map(part => part.finished), [true, true]);
+        assert.equal(batch.nesting[0].strips[0].nestingFinished, true);
+        const nestingReopened = await finishStrips(batch.revision, [merged.strip.id], false);
+        assert.equal(nestingReopened.nesting[0].strips[0].nestingFinished, false);
+        assert.deepEqual(nestingReopened.nesting[0].strips[0].plates.map(part => part.finished), [true, true]);
+        const reopened = await finishBatch(nestingReopened.revision, [0, 1], false);
+        assert.deepEqual(reopened.nesting[0].strips[0].plates.map(part => part.finished), [false, false]);
+        assert.equal(authorizePraxisTicket(reopened, { pid: "E1", instanceId: "1", praxisRevision: reopened.revision }), 1);
+
         await asA(() => service.remove(firstId, current.revision));
         assert.deepEqual((await asA(() => service.list())).map(job => job.id), [secondId]);
-        assert.deepEqual((await asA(() => service.get(second.id))).nesting, []);
     } finally {
         await prisma?.$disconnect();
         if (previousUrl === undefined) delete process.env.DATABASE_URL;

@@ -1,3 +1,9 @@
+export const PLACEMENT_EPSILON = 1e-7;
+const EPSILON = PLACEMENT_EPSILON;
+
+export const isIndividualPartPlacement = strip => strip?.packingMode === "2d" && strip.individualPart === true;
+export const isIndividualPartIn1D = (strip, settings) => settings.nestingMode === "1d" && isIndividualPartPlacement(strip);
+
 /**
  * Berechnet die Teilpositionen und Außenmaße des Strips für Scene und Platzierung.
  * Die Drehung verändert seine Geometrie; die Schnittlage bleibt davon unabhängig.
@@ -10,8 +16,8 @@ export function getStripLayout(strip, options = {}) {
     const inferredPartGap = firstPlate
         ? Math.max(0, (firstPlate.width ?? firstPlateWidth) - firstPlateWidth)
         : 0;
-    const partGap = options.partGap ?? strip.partGap ?? inferredPartGap;
-    const cutGap = options.cutGap ?? strip.cutGap ?? 0;
+    const partGap = strip.partGap ?? options.partGap ?? inferredPartGap;
+    const cutGap = strip.cutGap ?? options.cutGap ?? 0;
 
     let currentX = 0;
     let currentY = 0;
@@ -35,7 +41,9 @@ export function getStripLayout(strip, options = {}) {
                 x: plate.nestingX + (footprintWidth - itemWidth) / 2,
                 y: plate.nestingY + (footprintHeight - itemHeight) / 2,
                 width: itemWidth,
-                height: itemHeight
+                height: itemHeight,
+                rotation: itemRotation,
+                footprint: { x: plate.nestingX, y: plate.nestingY, width: footprintWidth, height: footprintHeight }
             };
         }
 
@@ -59,7 +67,14 @@ export function getStripLayout(strip, options = {}) {
             baseWidth = Math.max(baseWidth, footprintWidth);
         }
 
-        return { plate, x, y, width: itemWidth, height: itemHeight };
+        const horizontal = layoutType === "horizontal";
+        const footprint = {
+            x: x - ((horizontal ? footprintHeight : footprintWidth) - itemWidth) / 2,
+            y: y - ((horizontal ? footprintWidth : footprintHeight) - itemHeight) / 2,
+            width: horizontal ? footprintHeight : footprintWidth,
+            height: horizontal ? footprintWidth : footprintHeight
+        };
+        return { plate, x, y, width: itemWidth, height: itemHeight, rotation: horizontal ? 90 : 0, footprint };
     });
 
     if (isPacked2D) {
@@ -88,7 +103,14 @@ export function getStripLayout(strip, options = {}) {
             x: baseHeight - item.y - item.height,
             y: item.x,
             width: item.height,
-            height: item.width
+            height: item.width,
+            rotation: (item.rotation + 90) % 180,
+            footprint: {
+                x: baseHeight - item.footprint.y - item.footprint.height,
+                y: item.footprint.x,
+                width: item.footprint.height,
+                height: item.footprint.width
+            }
         };
     });
 
@@ -113,13 +135,14 @@ export function configureStripPlacement(strip, options, settings = {}) {
         layoutType: strip.layoutType ?? strip.type ?? "vertical",
         cutOrientation: options.cutOrientation ?? strip.cutOrientation ?? strip.type ?? "vertical",
         rotation: settings.allowRotation === false
-            ? 0
+            ? (isIndividualPartIn1D(strip, settings) || strip.mergedStrip ? strip.rotation ?? 0 : 0)
             : options.rotation ?? strip.rotation ?? 0,
         partGap: strip.partGap ?? settings.gap,
         cutGap: strip.cutGap ?? settings.cutGap
     };
     const layout = getStripLayout(configured, {
         ...options,
+        rotation: configured.rotation,
         partGap: configured.partGap,
         cutGap: configured.cutGap
     });
@@ -144,10 +167,13 @@ export function canPlaceStrip(plate, strip, x, y, cutGap = 0) {
     const plateHeight = plate.height ?? plate.placedHeight;
 
     if (
+        ![x, y, width, height, plateWidth, plateHeight].every(Number.isFinite) ||
+        width <= 0 ||
+        height <= 0 ||
         x < 0 ||
         y < 0 ||
-        x + width > plateWidth ||
-        y + height > plateHeight
+        x + width > plateWidth + EPSILON ||
+        y + height > plateHeight + EPSILON
     ) {
         return false;
     }
@@ -155,32 +181,39 @@ export function canPlaceStrip(plate, strip, x, y, cutGap = 0) {
     return !(plate.strips ?? []).some((other) => {
         const gap = Math.max(0, cutGap);
         return (
-            x < other.x + other.placedWidth + gap &&
-            x + width + gap > other.x &&
-            y < other.y + other.placedHeight + gap &&
-            y + height + gap > other.y
+            x < other.x + other.placedWidth + gap - EPSILON &&
+            x + width + gap > other.x + EPSILON &&
+            y < other.y + other.placedHeight + gap - EPSILON &&
+            y + height + gap > other.y + EPSILON
         );
     });
 }
 
-/** Sucht passende Guillotine-Freiflächen und prüft deren obere linke Ecke.
- * Gibt die gültige Ecke zurück, die dem gewünschten Cursor-Placement am
- * nächsten liegt; bei gleichem Abstand wird oben links bevorzugt.
- */
+const fitsKerf = (remaining, cutGap) => remaining >= -EPSILON
+    && (remaining <= EPSILON || remaining >= cutGap - EPSILON);
+
+export function canPlaceIndividualPartInSpace(space, strip, x, y, cutGap, { allowTrailingTrim = false } = {}) {
+    const right = space.x + space.width - x - strip.placedWidth;
+    const bottom = space.y + space.height - y - strip.placedHeight;
+    return fitsKerf(x - space.x, cutGap) && fitsKerf(y - space.y, cutGap)
+        && (allowTrailingTrim ? right >= -EPSILON && bottom >= -EPSILON
+            : fitsKerf(right, cutGap) && fitsKerf(bottom, cutGap));
+}
+
+const fitsAtSpaceOrigin = (plate, space, strip, cutGap) => strip.placedWidth <= space.width && strip.placedHeight <= space.height
+    && canPlaceStrip(plate, strip, space.x, space.y, cutGap);
+
+export function findFreeSpaceAt(plate, strip, x, y, cutGap = 0) {
+    return (plate.freeSpaces ?? []).find(space => space.x === x && space.y === y && fitsAtSpaceOrigin(plate, space, strip, cutGap));
+}
+
+/** Die linke obere Ecke jeder Guillotine-Freifläche ist ein möglicher Fangpunkt. */
 export function findNearestFreeSpace(plate, strip, desiredPosition, cutGap = 0) {
     const candidates = (plate.freeSpaces ?? [])
-        .filter((space) => (
-            strip.placedWidth <= space.width &&
-            strip.placedHeight <= space.height &&
-            canPlaceStrip(plate, strip, space.x, space.y, cutGap)
-        ))
-        .map((space) => ({
-            space,
-            x: space.x,
-            y: space.y,
-            distanceSquared:
-                (space.x - desiredPosition.x) ** 2 +
-                (space.y - desiredPosition.y) ** 2
+        .filter(space => fitsAtSpaceOrigin(plate, space, strip, cutGap))
+        .map(space => ({
+            space, x: space.x, y: space.y,
+            distanceSquared: (space.x - desiredPosition.x) ** 2 + (space.y - desiredPosition.y) ** 2
         }));
 
     candidates.sort((left, right) =>
