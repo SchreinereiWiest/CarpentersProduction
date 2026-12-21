@@ -188,12 +188,72 @@ describe("Exposé-Live-Editor", () => {
     fireEvent.pointerDown(pageContent, { button: 0, pointerId: 1, clientX: 30, clientY: 30 });
     fireEvent.pointerMove(pageContent, { pointerId: 1, clientX: 330, clientY: 180 });
     fireEvent.pointerUp(pageContent, { pointerId: 1, clientX: 330, clientY: 180 });
+    fireEvent.click(pageContent, { detail: 1 });
 
     expect(screen.getByRole("button", { name: "Textfeld auswählen" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Textfeld" })).toBeInTheDocument();
     expect(screen.getByLabelText("Schriftgröße")).toHaveValue("9");
     fireEvent.change(screen.getByLabelText("Schriftgröße"), { target: { value: "14" } });
     expect(screen.getByLabelText("Schriftgröße")).toHaveValue("14");
+  });
+
+  it("bearbeitet den Ausschnitt einer manuell eingesetzten Front mit älteren Layoutdaten", () => {
+    const onChange = vi.fn();
+    render(
+      <ExposeView
+        value={{ customBlocks: { cover: [{
+          id: "front",
+          type: "front",
+          layout: { x: 75, y: 30, width: 105, height: 80 }
+        }] } }}
+        onChange={onChange}
+        project={{ title: "Test" }}
+        photos={[]}
+        views={[]}
+        focusPageId="cover"
+        focusBlockId="front"
+      />
+    );
+
+    expect(screen.getByRole("slider", { name: "Vergrößerung" })).toHaveValue("1");
+    expect(screen.getByRole("slider", { name: "Ausschnitt horizontal" })).toHaveValue("50");
+    fireEvent.change(screen.getByRole("slider", { name: "Vergrößerung" }), { target: { value: "1.5" } });
+    expect(onChange.mock.lastCall[0].customBlocks.cover[0].layout)
+      .toEqual({ x: 75, y: 30, width: 105, height: 80, zoom: 1.5 });
+  });
+
+  it("wechselt die Quelle einer automatischen Aufmaßseite und behält ihren Bildausschnitt", () => {
+    const views = [
+      { id: "front", type: "elevation", label: "Front" },
+      { id: "left", type: "elevation", label: "Linke Seite" }
+    ];
+    const planPages = {
+      front: { dataUrl: "data:image/png;base64,FRONT" },
+      left: { dataUrl: "data:image/png;base64,LEFT" }
+    };
+    const initialImageLayout = { x: 50, width: 120, zoom: 2, cropX: 25 };
+
+    function Harness() {
+      const [value, setValue] = useState({
+        imageOverrides: { "view:front": "photo-1" },
+        pageLayouts: { "view:front": { blocks: { image: initialImageLayout } } }
+      });
+      return <ExposeView value={value} onChange={setValue} project={{ title: "Test" }}
+        photos={[{ id: "photo-1", url: "data:image/png;base64,PHOTO" }]} views={views}
+        planPages={planPages} focusPageId="view:front" focusBlockId="image" />;
+    }
+
+    render(<Harness />);
+    const source = screen.getByRole("combobox", { name: "Aufmaßansicht" });
+    expect(source).toHaveValue("image");
+    fireEvent.change(source, { target: { value: "view:left" } });
+    const drawing = screen.getByRole("button", { name: "Aufmaßansicht auswählen" }).querySelector("img");
+    expect(drawing.src).toContain("LEFT");
+    expect(screen.getByRole("slider", { name: "Vergrößerung" })).toHaveValue("2");
+    expect(screen.getByRole("slider", { name: "Ausschnitt horizontal" })).toHaveValue("25");
+
+    fireEvent.change(source, { target: { value: "" } });
+    expect(drawing.src).toContain("FRONT");
   });
 
   it("deaktiviert das Objekt-Highlighting in der Gesamtansicht und fügt manuelle Vorlagenseiten ein", () => {

@@ -42,12 +42,17 @@ measurement/
 
 ## Druck- und OCR-Ablauf
 
-Der Button **Drucken** erstellt über
-`Engine/browser/measurement-pdf/createMeasurementPDF.js` zwei PDFs aus allen
-Zeichenansichten: eine dokumentierte Version und ein Aufmaßformular, in dem
-offene Maßwerte durch handschriftlich nutzbare Felder ersetzt sind. QR-Kennung,
-Orientierungsmarker und die physischen Feldkoordinaten werden als Drucksitzung
-im Backend gespeichert.
+Über **Drucken** lässt sich ein Blatt zum Eintragen, ein vorausgefülltes PDF
+oder beides erstellen. Die Maße stehen direkt an den Maßlinien oder sind über
+nummerierte Markierungen einer Legende zugeordnet. Im A4-Editor lassen sich
+Zeichnung und Legendenblöcke pro Ansicht positionieren. Umfangreiche Legenden
+werden auf mehrere Blöcke und bei Bedarf auf Folgeseiten verteilt.
+
+`Engine/browser/measurement-pdf/createMeasurementPDF.js` erzeugt die PDFs aus
+derselben Seitengeometrie wie der Editor. QR-Kennung, Orientierungsmarker und
+die physischen Feldkoordinaten gehören zur Drucksitzung für die OCR-Erfassung.
+Die Einstellungen zur Position und Aufteilung werden in `aufmas.json`
+gespeichert.
 
 Ausgefüllte Seiten werden im globalen Dokumentbereich als Aufmaß-Scan
 hochgeladen. Der isolierte Worker in `Services/MeasurementOCR` richtet sie aus,

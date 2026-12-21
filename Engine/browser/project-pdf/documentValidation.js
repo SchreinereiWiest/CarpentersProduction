@@ -1,8 +1,11 @@
+import { getDocumentVisualSource } from "./documentPages.js";
 import { getDocumentBlocks, isDocumentDataBlock, isDocumentTextBlock, resolveDocumentBlock } from "./documentBlocks.js";
 import { COVER_BLOCK_LAYOUTS, getExposeBlockLayout, getExposeCoverText, getVisualTemplateLayouts } from "./exposeLayout.js";
 
 export function getDocumentWarnings({ expose, printPages, sources }, { images = [], project, branding, setFont, splitText } = {}) {
   const availableImages = new Set(images.filter(image => image.url || image.dataUrl || image.blob).map(image => String(image.id)));
+  const availableViews = new Set((sources?.viewAssets ?? [])
+    .filter(view => view.dataUrl && !view.missingSource).map(view => String(view.id)));
   const warnings = [];
   for (const page of printPages) {
     const warn = (message, blockId) => warnings.push({ pageId: page.id, blockId, message });
@@ -36,12 +39,13 @@ export function getDocumentWarnings({ expose, printPages, sources }, { images = 
       const layouts = getVisualTemplateLayouts(page.templateId);
       for (const id of ["image", "image2"]) {
         if (!layouts[id]) continue;
-        const override = expose.imageOverrides[id === "image" ? page.id : `${page.id}:gallery`];
-        const exists = override ? availableImages.has(String(override))
-          : id === "image2" ? availableImages.has(page.galleryAssetId) : Boolean(page.source ?? page.asset.blob);
+        const source = getDocumentVisualSource(expose, page, id);
+        const available = source.kind === "view" ? availableViews : availableImages;
+        const defaultExists = id === "image" && !source.overridden
+          && Boolean(page.source ?? page.asset.blob) && !page.asset.missingSource;
         checkLayout(configuredLayout(id, layouts[id]), id, "Bild");
-        if (!exists || (!override && id === "image" && page.asset.missingSource)) {
-          warn(id === "image2" ? "Zweites Galeriebild fehlt." : "Bildquelle fehlt oder ist veraltet.", id);
+        if (!defaultExists && !available.has(source.id)) {
+          warn(id === "image2" ? "Zweite Galeriequelle fehlt." : "Bildquelle fehlt oder ist veraltet.", id);
         }
       }
       const copy = expose.assetText[page.assetId] ?? {};

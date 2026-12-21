@@ -157,6 +157,15 @@ export function getExposeCoverText(expose, key, fallback = "") {
   return stored == null || stored === "" ? String(fallback ?? "") : String(stored);
 }
 
+export function getDocumentImageTransform(layout = {}) {
+    return {
+        fit: layout?.fit === "cover" ? "cover" : "contain",
+        zoom: Math.min(4, Math.max(1, finite(layout?.zoom ?? 1, 1))),
+        cropX: Math.min(100, Math.max(0, finite(layout?.cropX ?? 50, 50))),
+        cropY: Math.min(100, Math.max(0, finite(layout?.cropY ?? 50, 50)))
+    };
+}
+
 export const getDocumentImagePlacement = ({
     sourceWidth,
     sourceHeight,

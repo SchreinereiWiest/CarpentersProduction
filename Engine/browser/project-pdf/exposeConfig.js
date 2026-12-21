@@ -39,6 +39,7 @@ export const DEFAULT_EXPOSE = {
   coverTextOverrides: {},
   customBlocks: {},
   imageOverrides: {},
+  viewOverrides: {},
   pageTemplates: {},
   manualPages: [],
   pageOrder: [],
@@ -82,6 +83,10 @@ export function normalizeExpose(value) {
     imageOverrides:
       source.imageOverrides && typeof source.imageOverrides === "object"
         ? source.imageOverrides
+        : {},
+    viewOverrides:
+      source.viewOverrides && typeof source.viewOverrides === "object"
+        ? source.viewOverrides
         : {},
     pageTemplates: Object.fromEntries(Object.entries(
       source.pageTemplates && typeof source.pageTemplates === "object" ? source.pageTemplates : {}

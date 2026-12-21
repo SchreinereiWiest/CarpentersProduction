@@ -19,11 +19,22 @@ export const DOCUMENT_CHAPTERS = {
 
 const landscape = { width: 297, height: 210 };
 const portrait = { width: 210, height: 297 };
-const pageMaps = ["pageLayouts", "pageTemplates", "customBlocks", "imageOverrides"];
+const pageMaps = ["pageLayouts", "pageTemplates", "customBlocks", "imageOverrides", "viewOverrides"];
 
 export const isPerspectivePhoto = photo =>
   !["production-attachment", "measurement-image"].includes(photo.category);
 export const isDocumentView = view => !["three", "images", "expose"].includes(view.type);
+
+export const getDocumentVisualSourceKey = (pageId, blockId) =>
+  blockId === "image2" ? `${pageId}:gallery` : pageId;
+
+export function getDocumentVisualSource(expose, page, blockId) {
+  const key = getDocumentVisualSourceKey(page.id, blockId);
+  if (expose.viewOverrides?.[key] != null) return { kind: "view", id: String(expose.viewOverrides[key]), overridden: true };
+  if (expose.imageOverrides?.[key] != null) return { kind: "image", id: String(expose.imageOverrides[key]), overridden: true };
+  const id = blockId === "image2" ? page.galleryAssetId : page.assetId;
+  return { kind: page.visualKind, id, overridden: false };
+}
 
 // Keep persisted page keys short even when a page contains dozens of rows or cuts.
 export function documentContentKey(content) {

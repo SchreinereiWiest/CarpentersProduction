@@ -1,5 +1,6 @@
 const WIDTH = 1000;
 const HEIGHT = 650;
+export const MEASUREMENT_VIEW_SIZE = Object.freeze({ width: WIDTH, height: HEIGHT });
 const PLAN_FRAME = { x: 54, y: 54, width: 892, height: 542 };
 const FALLBACK_SEGMENTS = [
     [94, 548, 906, 548],
@@ -27,11 +28,11 @@ const point = value => ({ x: finite(value?.x), y: finite(value?.y) });
 
 const applyTransform = (value, transform = {}) => {
     const source = point(value);
-    const a = finite(transform.a, 1);
-    const b = finite(transform.b, 0);
+    const a = finite(transform?.a, 1);
+    const b = finite(transform?.b, 0);
     return {
-        x: a * source.x - b * source.y + finite(transform.tx),
-        y: b * source.x + a * source.y + finite(transform.ty)
+        x: a * source.x - b * source.y + finite(transform?.tx),
+        y: b * source.x + a * source.y + finite(transform?.ty)
     };
 };
 
@@ -65,7 +66,7 @@ const objectLabel = (object, points, labelOffsetY) => {
     return `<g><rect x="${middle.x - width / 2}" y="${y - 16}" width="${width}" height="32" rx="5" fill="#fff" stroke="${statusColor(object)}" stroke-width="2"/><text x="${middle.x}" y="${y + 5}" text-anchor="middle" font-family="Arial,sans-serif" font-size="16" font-weight="700" fill="#18222a">${escapeXml(text)}</text></g>`;
 };
 
-const renderObject = (object, labelOffsetY) => {
+const renderObject = (object, labelOffsetY, showMeasurementLabels) => {
     const points = (object?.points ?? []).map(point);
     if (!points.length) return "";
     const color = statusColor(object);
@@ -82,7 +83,7 @@ const renderObject = (object, labelOffsetY) => {
     const annotation = ["point", "cabinet"].includes(object.kind) && object.label
         ? `<text x="${points[0].x + 14}" y="${points[0].y - 12}" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="${color}">${escapeXml(object.label)}</text>`
         : "";
-    return `<g fill="none" stroke="${color}" stroke-width="3">${shape}</g>${annotation}${objectLabel(object, points, labelOffsetY)}`;
+    return `<g fill="none" stroke="${color}" stroke-width="3">${shape}</g>${annotation}${showMeasurementLabels ? objectLabel(object, points, labelOffsetY) : ""}`;
 };
 
 export function createMeasurementViewSvg({
@@ -91,7 +92,9 @@ export function createMeasurementViewSvg({
     planPage,
     dxf,
     measurementLabelOffsetY = -30,
-    drawPlaceholder = true
+    drawPlaceholder = true,
+    showMeasurementLabels = true,
+    clipToPlan = true
 } = {}) {
     const planSource = planPage?.dataUrl || planPage?.url || "";
     const dxfShapes = dxf?.shapes ?? [];
@@ -105,9 +108,9 @@ export function createMeasurementViewSvg({
             : "";
     const viewObjects = objects
         .filter(object => String(object?.viewId) === String(view?.id))
-        .map(object => renderObject(object, finite(measurementLabelOffsetY, -30)))
+        .map(object => renderObject(object, finite(measurementLabelOffsetY, -30), showMeasurementLabels))
         .join("");
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}"><rect width="${WIDTH}" height="${HEIGHT}" fill="#fff"/><defs><clipPath id="plan-frame"><rect x="${PLAN_FRAME.x}" y="${PLAN_FRAME.y}" width="${PLAN_FRAME.width}" height="${PLAN_FRAME.height}"/></clipPath></defs><g clip-path="url(#plan-frame)">${background}<g fill="none" stroke="#5a646a" stroke-width="2">${reference}</g>${viewObjects}</g></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}"><rect width="${WIDTH}" height="${HEIGHT}" fill="#fff"/><defs><clipPath id="plan-frame"><rect x="${PLAN_FRAME.x}" y="${PLAN_FRAME.y}" width="${PLAN_FRAME.width}" height="${PLAN_FRAME.height}"/></clipPath></defs><g${clipToPlan ? ' clip-path="url(#plan-frame)"' : ""}>${background}<g fill="none" stroke="#5a646a" stroke-width="2">${reference}</g>${viewObjects}</g></svg>`;
     return { svg, width: WIDTH, height: HEIGHT };
 }
 

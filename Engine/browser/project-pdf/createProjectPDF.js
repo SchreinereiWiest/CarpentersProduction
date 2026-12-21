@@ -7,7 +7,7 @@ import {
     getCabinetDocumentDetails
 } from "./cabinetSvgRenderer.js";
 import { getExposeProfile } from "./exposeProfiles.js";
-import { buildDocumentPages } from "./documentPages.js";
+import { buildDocumentPages, getDocumentVisualSource } from "./documentPages.js";
 import { createCncProgramSvg } from "./cncProgramSvgRenderer.js";
 import {
     COVER_BLOCK_LAYOUTS,
@@ -15,6 +15,7 @@ import {
     getExposeCoverText,
     getExposeBlockLayout,
     getDocumentImagePlacement,
+    getDocumentImageTransform,
     getVisualTemplateLayouts
 } from "./exposeLayout.js";
 import { fitWithin, rasterizeImageBlob, rasterizeSvg } from "./svgUtils.js";
@@ -264,10 +265,7 @@ const cropRasterToLayout = (raster, layout, { printQuality, printColor } = {}) =
                 sourceHeight,
                 targetWidth: canvas.width,
                 targetHeight: canvas.height,
-                fit: layout.fit,
-                zoom: layout.zoom,
-                cropX: layout.cropX,
-                cropY: layout.cropY
+                ...getDocumentImageTransform(layout)
             });
             if (printColor === "mono") context.filter = "grayscale(100%)";
             context.drawImage(
@@ -345,21 +343,17 @@ const drawVisualPage = async (doc, page, context) => {
     if (!["full-bleed", "caption"].includes(templateId)) {
         drawSectionHeader(doc, section, "", heading, expose, projectTitle, { minimal: templateId === "minimal", pageNumber });
     }
-    const primary = page.visualKind === "image" ? context.images.get(assetId) ?? page.asset
-        : context.viewAssets.get(assetId) ?? page.asset;
-    const galleries = [
-        ["image", id, primary],
-        ["image2", `${id}:gallery`, context.images.get(page.galleryAssetId)]
-    ];
-    for (const [blockId, assetKey, defaultAsset] of galleries) {
+    for (const blockId of ["image", "image2"]) {
         if (!layouts[blockId]) continue;
         const imageBox = getExposeBlockLayout(expose, id, blockId, layouts[blockId]);
-        const overrideId = expose.imageOverrides[assetKey];
-        const asset = overrideId
-            ? imageAssets.find(candidate => String(candidate.id) === String(overrideId))
-            : defaultAsset;
+        const source = getDocumentVisualSource(expose, page, blockId);
+        const photo = source.overridden
+            ? imageAssets.find(candidate => String(candidate.id) === source.id)
+            : context.images.get(source.id);
+        const asset = source.kind === "view" ? context.viewAssets.get(source.id) : photo;
+        const defaultAsset = !source.overridden && blockId === "image" ? page.asset : null;
         try {
-            const cropped = await cropRasterToLayout(await prepareRaster(asset), imageBox, expose);
+            const cropped = await cropRasterToLayout(await prepareRaster(asset ?? defaultAsset), imageBox, expose);
             doc.addImage(cropped.dataUrl, cropped.format, imageBox.x, imageBox.y, imageBox.width, imageBox.height, undefined, "FAST");
         } catch (error) {
             warnings.push(`${page.label}: ${error.message}`);
@@ -797,7 +791,7 @@ export async function createProjectPDF({
             viewAssets: viewAssets.length ? viewAssets : sources?.viewAssets },
         imageAssets: customImageAssets, branding,
         images: new Map(images.map(asset => [String(asset.id), asset])),
-        viewAssets: new Map(viewAssets.map(asset => [String(asset.id), asset]))
+        viewAssets: new Map((viewAssets.length ? viewAssets : sources?.viewAssets ?? []).map(asset => [String(asset.id), asset]))
     };
     const documentType = metadata.type;
     doc.setProperties({

@@ -6,6 +6,7 @@ import { getExposeProfile, resetExposeProfile, saveExposeProfile } from "@Engine
 import { buildDocumentPages } from "@EngineBrowser/project-pdf/documentPages.js";
 import { describe, expect, it } from "vitest";
 import { ensureWorkspaceViews } from "../src/features/projects/measurement/config/defaults.js";
+import { getDocumentAssetUsage } from "../src/features/projects/measurement/expose/documentAssets.js";
 import { normalizeExpose } from "../src/features/projects/measurement/expose/exposeDefaults.js";
 import { normalizeCompanySettings } from "../src/shared/settings/company-settings.js";
 import {
@@ -304,6 +305,21 @@ it("meldet fehlende Bilder und ungültige Textfelder mit Seiten- und Blockbezug"
     expect.objectContaining({ pageId: "cover", blockId: "note", message: expect.stringContaining("Position") }),
     expect.objectContaining({ pageId: "image:missing", blockId: "image", message: expect.stringContaining("Bildquelle") })
   ]));
+});
+
+it("lädt die ausgetauschte Ansicht für den Druck auch bei abgewählter Quellseite", () => {
+  const viewAssets = [
+    { id: "front", dataUrl: "front-drawing" },
+    { id: "side", dataUrl: "side-drawing" }
+  ];
+  const manifest = buildDocumentPages({ viewAssets, expose: {
+    disabledPageIds: ["view:side"],
+    viewOverrides: { "view:front": "side" }
+  } });
+
+  expect(manifest.printPages.map(page => page.id)).toEqual(["cover", "view:front"]);
+  expect([...getDocumentAssetUsage(manifest).views]).toEqual(["side"]);
+  expect(getDocumentWarnings(manifest)).toEqual([]);
 });
 
 it("löst Material und Frontzeichnungen aus aktuellen Quelldaten auf", () => {

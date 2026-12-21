@@ -12,7 +12,7 @@ import QRCode from "qrcode";
 import { getExposeProfile, getExposeProfileId, resetExposeProfile, saveExposeProfile } from "@EngineBrowser/project-pdf/exposeProfiles.js";
 import { createProjectPDF } from "@EngineBrowser/project-pdf/createProjectPDF.js";
 import { buildMeasurementDocumentAssets, getDocumentAssetUsage } from "./expose/documentAssets.js";
-import { isDocumentView } from "@EngineBrowser/project-pdf/documentPages.js";
+import { getDocumentVisualSourceKey, isDocumentView } from "@EngineBrowser/project-pdf/documentPages.js";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { createMeasurementPrintDocuments } from "@EngineBrowser/measurement-pdf/createMeasurementPDF.js";
 import SideBar from "../../../shared/components/sideBar.jsx";
@@ -59,6 +59,7 @@ import { mimeFromFile, viewNameForPage } from "./utils/fileMetadata.js";
 import ImagesView from "./views/images/ImagesView.jsx";
 import { isProjectImageFile } from "./views/images/projectImages.js";
 import ExposeView from "./views/expose/ExposeView.jsx";
+import MeasurementPrintDialog from "./views/print/MeasurementPrintDialog.jsx";
 import AufmasThreeView from "./views/three/AufmasThreeView.jsx";
 import MeasurementReviewDialog from "./components/review/MeasurementReviewDialog.jsx";
 import { getProjectRecord } from "../../../shared/projects/project-records.js";
@@ -253,6 +254,17 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
   const [importing, setImporting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [printDialogOpen, setPrintDialogOpen] = useState(false);
+  const [measurementPrintLayout, setMeasurementPrintLayout] = useState("direct");
+  const [measurementPrintOutput, setMeasurementPrintOutput] = useState("both");
+  const settings = companySettings.userInterface;
+  const measurementPrintSettings = useMemo(() => ({
+    measurementLabelSizePercent: settings?.measurementLabelSizePercent ?? 100,
+    measurementLabelOffsetY: settings?.measurementLabelOffsetY ?? -30,
+    measurementFormFieldWidthMm: settings?.measurementFormFieldWidthMm ?? 32,
+    measurementFormFieldHeightMm: settings?.measurementFormFieldHeightMm ?? 10,
+    snapTolerance: Math.min(50, Math.max(0, (settings?.lineLockThresholdCm ?? 5) * 10))
+  }), [settings]);
   const [printingExpose, setPrintingExpose] = useState(false);
   const [documentSourcesReady, setDocumentSourcesReady] = useState(false);
   const [viewsCollapsed, setViewsCollapsed] = useState(false);
@@ -988,8 +1000,9 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
       try {
         return await load();
       } catch (error) {
-        if (!tolerateMissing) throw error;
-        warnings.push(`${message}: ${error.message}`);
+        const warning = `${message}: ${error.message}`;
+        if (!tolerateMissing) throw new Error(warning, { cause: error });
+        warnings.push(warning);
         return null;
       }
     };
@@ -1031,8 +1044,9 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
     await Promise.all(
       drawingViews.map(view => loadAsset(view.label || "Aufmaßansicht", async () => {
         if (view.planFileId) {
-          planPages[view.id] =
-            nextPdfPages[`${view.planFileId}:${view.pageNumber || 1}`] ?? null;
+          const page = nextPdfPages[`${view.planFileId}:${view.pageNumber || 1}`];
+          if (!page?.dataUrl) throw new Error("Verknüpfte PDF-Seite fehlt.");
+          planPages[view.id] = page;
           return;
         }
         if (view.imageFileId) {
@@ -1050,11 +1064,21 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
     return { planPages, dxfLayers: nextDxfLayers, warnings };
   };
 
-  const printMeasurement = async () => {
-    if (printing) return;
+  const updateMeasurementPrintLayout = (viewId, mode, update) => {
+    if (isCompleted) return;
+    setViews(current => current.map(view => view.id === viewId ? {
+      ...view,
+      measurementPrintLayouts: {
+        ...view.measurementPrintLayouts,
+        [mode]: update(view.measurementPrintLayouts?.[mode] ?? {})
+      }
+    } : view));
+  };
+
+  const printMeasurement = async ({ output, layoutMode, preparedAssets }) => {
     setPrinting(true);
     try {
-      const assets = await preparePrintAssets();
+      const assets = preparedAssets ?? await preparePrintAssets();
       const result = await createMeasurementPrintDocuments({
         jsPDF,
         encodeQr: (value) =>
@@ -1070,14 +1094,9 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
         objects,
         planPages: assets.planPages,
         dxfLayers: assets.dxfLayers,
-        measurementLabelSizePercent:
-          companySettings.userInterface?.measurementLabelSizePercent ?? 100,
-        measurementLabelOffsetY:
-          companySettings.userInterface?.measurementLabelOffsetY ?? -30,
-        measurementFormFieldWidthMm:
-          companySettings.userInterface?.measurementFormFieldWidthMm ?? 32,
-        measurementFormFieldHeightMm:
-          companySettings.userInterface?.measurementFormFieldHeightMm ?? 10
+        output,
+        layoutMode,
+        ...measurementPrintSettings
       });
       if (!project?.localOnly) {
         await axios.post("/api/measurement-ocr/print-runs", {
@@ -1087,19 +1106,13 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
         });
       }
       const baseName = safePdfName(project?.title || project?.name);
-      result.documented.save(`${baseName}-aufmass-dokumentiert.pdf`);
-      result.fieldSheet.save(`${baseName}-aufmass-formular.pdf`);
-      showNotice(
-        `Zwei Aufmaß-PDFs mit ${result.layout.pages.length} Seite${result.layout.pages.length === 1 ? "" : "n"} wurden erstellt.`
-      );
-    } catch (error) {
-      console.error("Aufmaß-PDFs konnten nicht erstellt werden", error);
-      showNotice(
-        error.response?.data?.message ||
-          error.message ||
-          "Aufmaß-PDFs konnten nicht erstellt werden.",
-        "error"
-      );
+      result.documented?.save(`${baseName}-aufmass-dokumentiert.pdf`);
+      result.fieldSheet?.save(`${baseName}-aufmass-formular.pdf`);
+      const count = result.layout.pages.length;
+      const pagesLabel = `${count} ${count === 1 ? "Seite" : "Seiten"}`;
+      showNotice(output === "both"
+        ? `Zwei Aufmaß-PDFs mit je ${pagesLabel} erstellt.`
+        : `Aufmaß-PDF mit ${pagesLabel} erstellt.`);
     } finally {
       setPrinting(false);
     }
@@ -1326,12 +1339,13 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
           }
         };
       } else {
+        const key = getDocumentVisualSourceKey(target.pageId, target.blockId);
+        const viewOverrides = { ...current.viewOverrides };
+        delete viewOverrides[key];
         next = {
           ...current,
-          imageOverrides: {
-            ...current.imageOverrides,
-            [target.blockId === "image2" ? `${target.pageId}:gallery` : target.pageId]: String(photo.id)
-          }
+          viewOverrides,
+          imageOverrides: { ...current.imageOverrides, [key]: String(photo.id) }
         };
       }
       return {
@@ -1612,7 +1626,7 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
                 planPage={activePlanPage}
                 onImportPdf={importPdf}
                 onImportDxf={importDxf}
-                onPrint={printMeasurement}
+                onPrint={() => setPrintDialogOpen(true)}
                 onUpdateView={(patch) =>
                   setViews((current) =>
                     current.map((view) =>
@@ -1687,6 +1701,25 @@ function AufmasWorkspaceEditor({ projectId, openExpose }) {
           </div>
           </TabletEditorPanel>
         </div>
+        {printDialogOpen && (
+          <MeasurementPrintDialog
+            views={views}
+            objects={objects}
+            activeViewId={activeViewId}
+            projectName={project?.title || project?.name}
+            printSettings={measurementPrintSettings}
+            layoutMode={measurementPrintLayout}
+            onLayoutModeChange={setMeasurementPrintLayout}
+            output={measurementPrintOutput}
+            onOutputChange={setMeasurementPrintOutput}
+            readOnly={isCompleted}
+            printing={printing}
+            onPrepare={preparePrintAssets}
+            onChange={updateMeasurementPrintLayout}
+            onPrint={printMeasurement}
+            onClose={() => setPrintDialogOpen(false)}
+          />
+        )}
       </main>
 
       {viewCreatorOpen && (

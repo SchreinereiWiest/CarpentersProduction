@@ -10,6 +10,7 @@ import {
   getCabinetCardLayouts,
   getCabinetImageLayouts,
   getDocumentImagePlacement,
+  getDocumentImageTransform,
   getExposeTemplates,
   getVisualTemplateLayouts
 } from "@EngineBrowser/project-pdf/exposeLayout.js";
@@ -23,9 +24,13 @@ import {
 import { DATA_BLOCK_TYPES, getDocumentBlocks, isDocumentDataBlock, isDocumentTextBlock, resolveDocumentBlock } from "@EngineBrowser/project-pdf/documentBlocks.js";
 import { DOCUMENT_STATUSES, getDocumentFooterLabels, getDocumentMetadata, getProjectDocumentUrl } from "@EngineBrowser/project-pdf/documentMetadata.js";
 import { EXPOSE_PROFILES } from "@EngineBrowser/project-pdf/exposeProfiles.js";
-import { DOCUMENT_CHAPTERS, buildDocumentPages, isPerspectivePhoto } from "@EngineBrowser/project-pdf/documentPages.js";
+import { DOCUMENT_CHAPTERS, buildDocumentPages, getDocumentVisualSource, getDocumentVisualSourceKey, isPerspectivePhoto } from "@EngineBrowser/project-pdf/documentPages.js";
 import { getNestingDocumentLayout, NESTING_DOCUMENT_STYLES } from "@EngineBrowser/project-pdf/nestingDocumentLayout.js";
 import { buildMeasurementDocumentAssets } from "../../expose/documentAssets.js";
+import ImagePlacementControls from "../document/ImagePlacementControls.jsx";
+import { BlockGuides, EditableBlock } from "../document/EditableBlock.jsx";
+import { PageViewport, PageZoom } from "../document/PageWorkspace.jsx";
+import { usePageWorkspace } from "../document/usePageWorkspace.js";
 import DocumentPrintDialog from "./DocumentPrintDialog.jsx";
 import DocumentPageList from "./DocumentPageList.jsx";
 import AufmasIcon from "../../components/common/AufmasIcon.jsx";
@@ -40,7 +45,6 @@ const DocumentMetadata = createContext(null);
 const PAGE_WIDTH = EXPOSE_LANDSCAPE_WIDTH;
 const PAGE_HEIGHT = EXPOSE_LANDSCAPE_HEIGHT;
 const GRID_STEP_MM = 5;
-const PAGE_RENDER_SCALE = 3;
 const exposePagesCache = new Map();
 const MAX_EXPOSE_PAGE_CACHES = 4;
 const POSITION_INPUT =
@@ -193,6 +197,7 @@ function CustomBlocks({
 function useBlockDrawing({ page, pageRef, insertTool, snapTolerance, onCreate }) {
   const interaction = useRef(null);
   const draftRef = useRef(null);
+  const suppressClick = useRef(false);
   const [draft, setDraft] = useState(null);
 
   const updateDraft = (value) => {
@@ -210,6 +215,7 @@ function useBlockDrawing({ page, pageRef, insertTool, snapTolerance, onCreate })
   };
 
   const start = (event) => {
+    suppressClick.current = false;
     if (!insertTool || event.button !== 0 || event.target.closest("[data-expose-ui]")) return;
     const point = pointFromEvent(event);
     if (!point) return;
@@ -256,6 +262,7 @@ function useBlockDrawing({ page, pageRef, insertTool, snapTolerance, onCreate })
           y: clamp(current.start.y, 0, page.height - defaults.height),
           ...defaults
         };
+    suppressClick.current = true;
     onCreate(insertTool, {
       ...candidate,
       cropX: 50,
@@ -281,7 +288,12 @@ function useBlockDrawing({ page, pageRef, insertTool, snapTolerance, onCreate })
       onPointerDownCapture: start,
       onPointerMoveCapture: move,
       onPointerUpCapture: finish,
-      onPointerCancelCapture: cancelDrawing
+      onPointerCancelCapture: cancelDrawing,
+      onClickCapture: (event) => {
+        if (!suppressClick.current || event.detail === 0) return;
+        suppressClick.current = false;
+        event.stopPropagation();
+      }
     }
   };
 }
@@ -298,191 +310,6 @@ function DrawingDraft({ page, draft }) {
         height: `${draft.height / page.height * 100}%`
       }}
     />
-  );
-}
-
-function findSnapDelta(anchors, targets, tolerance) {
-  let best = null;
-  anchors.forEach((anchor) => {
-    targets.forEach((target) => {
-      const delta = target - anchor;
-      if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta))) {
-        best = { delta, target };
-      }
-    });
-  });
-  return best;
-}
-
-function snapBlockLayout({
-  layout,
-  mode,
-  page,
-  otherLayouts,
-  tolerance,
-  disabled
-}) {
-  const next = { ...layout };
-  if (disabled) return { layout: next, guides: null };
-  const xTargets = [12, page.width / 2, page.width - 12];
-  const yTargets = [12, page.height / 2, page.height - 12];
-  otherLayouts.forEach((item) => {
-    xTargets.push(item.x, item.x + item.width / 2, item.x + item.width);
-    yTargets.push(item.y, item.y + item.height / 2, item.y + item.height);
-  });
-
-  const gridX = Math.round(next.x / GRID_STEP_MM) * GRID_STEP_MM;
-  const gridY = Math.round(next.y / GRID_STEP_MM) * GRID_STEP_MM;
-  xTargets.push(gridX);
-  yTargets.push(gridY);
-  let xSnap;
-  let ySnap;
-
-  if (mode === "resize") {
-    const right = next.x + next.width;
-    const bottom = next.y + next.height;
-    const gridRight = Math.round(right / GRID_STEP_MM) * GRID_STEP_MM;
-    const gridBottom = Math.round(bottom / GRID_STEP_MM) * GRID_STEP_MM;
-    xSnap = findSnapDelta([right], [...xTargets, gridRight], tolerance);
-    ySnap = findSnapDelta([bottom], [...yTargets, gridBottom], tolerance);
-    if (xSnap) next.width += xSnap.delta;
-    if (ySnap) next.height += ySnap.delta;
-  } else {
-    xSnap = findSnapDelta(
-      [next.x, next.x + next.width / 2, next.x + next.width],
-      xTargets,
-      tolerance
-    );
-    ySnap = findSnapDelta(
-      [next.y, next.y + next.height / 2, next.y + next.height],
-      yTargets,
-      tolerance
-    );
-    if (xSnap) next.x += xSnap.delta;
-    if (ySnap) next.y += ySnap.delta;
-  }
-
-  next.width = Math.max(8, next.width);
-  next.height = Math.max(6, next.height);
-  next.x = clamp(next.x, 0, page.width - next.width);
-  next.y = clamp(next.y, 0, page.height - next.height);
-  return {
-    layout: next,
-    guides: {
-      x: xSnap?.target ?? null,
-      y: ySnap?.target ?? null
-    }
-  };
-}
-
-function EditableBlock({
-  page,
-  block,
-  layout,
-  allLayouts,
-  selected,
-  readOnly,
-  snapTolerance,
-  pageRef,
-  onSelect,
-  onLayoutChange,
-  onGuidesChange,
-  children
-}) {
-  const interaction = useRef(null);
-
-  const begin = (event, mode) => {
-    onSelect(block.id);
-    if (readOnly || event.button !== 0) return;
-    if (event.target.closest("[data-expose-field]") && mode !== "resize") return;
-    event.currentTarget.focus({ preventScroll: true });
-    event.preventDefault();
-    event.stopPropagation();
-    interaction.current = {
-      mode,
-      pointerId: event.pointerId,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      layout,
-      captureTarget: event.currentTarget
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-
-  const move = (event) => {
-    const current = interaction.current;
-    if (!current || current.pointerId !== event.pointerId || !pageRef.current) return;
-    event.preventDefault();
-    const bounds = pageRef.current.getBoundingClientRect();
-    const dx = (event.clientX - current.clientX) * page.width / bounds.width;
-    const dy = (event.clientY - current.clientY) * page.height / bounds.height;
-    const proposed = current.mode === "resize"
-      ? {
-          ...current.layout,
-          width: Math.max(8, current.layout.width + dx),
-          height: Math.max(6, current.layout.height + dy)
-        }
-      : {
-          ...current.layout,
-          x: current.layout.x + dx,
-          y: current.layout.y + dy
-        };
-    const snapped = snapBlockLayout({
-      layout: proposed,
-      mode: current.mode,
-      page,
-      otherLayouts: allLayouts.filter((entry) => entry.id !== block.id),
-      tolerance: snapTolerance,
-      disabled: event.altKey || snapTolerance <= 0
-    });
-    onLayoutChange(snapped.layout);
-    onGuidesChange(snapped.guides);
-  };
-
-  const finish = (event) => {
-    const current = interaction.current;
-    if (current?.pointerId !== event.pointerId) return;
-    interaction.current = null;
-    onGuidesChange(null);
-    current.captureTarget?.releasePointerCapture?.(event.pointerId);
-  };
-
-  return (
-    <div
-      className={`absolute overflow-hidden ${selected ? "z-30 ring-2 ring-[#62b5e8] ring-offset-1 ring-offset-transparent" : readOnly ? "z-10" : "z-10 hover:ring-1 hover:ring-[#62b5e8]/60"} ${readOnly ? "" : "cursor-move"}`}
-      style={{
-        left: `${layout.x / page.width * 100}%`,
-        top: `${layout.y / page.height * 100}%`,
-        width: `${layout.width / page.width * 100}%`,
-        height: `${layout.height / page.height * 100}%`
-      }}
-      tabIndex={readOnly ? undefined : -1}
-      onPointerDown={(event) => begin(event, "move")}
-      onPointerMove={move}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      onClick={(event) => {
-        if (!readOnly) {
-          event.stopPropagation();
-          onSelect(block.id);
-        }
-      }}
-      role="button"
-      tabIndex={0}
-      aria-label={`${block.label} auswählen`}
-    >
-      {children}
-      {selected && !readOnly && (
-        <button
-          type="button"
-          className="absolute bottom-0 right-0 z-40 flex size-4 cursor-nwse-resize items-center justify-center rounded-tl bg-[#62b5e8] text-[8px] font-bold text-[#0d1820]"
-          onPointerDown={(event) => begin(event, "resize")}
-          aria-label={`${block.label} skalieren`}
-        >
-          ↘
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -644,8 +471,7 @@ function CoverPage({
         onGuidesChange={setGuides}
       />
       <DrawingDraft page={page} draft={draft} />
-      {guides?.x != null && <div className="pointer-events-none absolute inset-y-0 z-50 w-px bg-[#51b8f2]" style={{ left: `${guides.x / page.width * 100}%` }} />}
-      {guides?.y != null && <div className="pointer-events-none absolute inset-x-0 z-50 h-px bg-[#51b8f2]" style={{ top: `${guides.y / page.height * 100}%` }} />}
+      <BlockGuides page={page} guides={guides} />
       <PageFooter projectTitle={fallbackProjectTitle} pageNumber={pageNumber} />
     </div>
   );
@@ -656,7 +482,7 @@ function DocumentImage({ source, layout, placeholder }) {
   if (!source || (dimensions?.source === source && dimensions.failed)) return placeholder;
   const placement = dimensions?.source === source && layout.width && layout.height ? getDocumentImagePlacement({
     ...dimensions, targetWidth: layout.width, targetHeight: layout.height,
-    fit: layout.fit, zoom: layout.zoom, cropX: layout.cropX, cropY: layout.cropY
+    ...getDocumentImageTransform(layout)
   }) : null;
   const style = placement ? {
     position: "absolute",
@@ -704,6 +530,7 @@ function VisualPage({
   onCreateCustomBlock,
   pageNumber
 }) {
+  const { viewAssets = [] } = useContext(DocumentSources);
   const pageRef = useRef(null);
   const [guides, setGuides] = useState(null);
   const { draft, drawingProps } = useBlockDrawing({
@@ -732,10 +559,11 @@ function VisualPage({
     ...getExposeBlockLayout(expose, page.id, block.id, templateLayouts[block.id])
   }));
   const sourceFor = blockId => {
-    const secondary = blockId === "image2";
-    const override = expose.imageOverrides[secondary ? `${page.id}:gallery` : page.id];
-    const assetId = override ?? (secondary ? page.galleryAssetId : null);
-    return assetId ? photos.find(photo => String(photo.id) === assetId)?.url : secondary ? null : page.source;
+    const source = getDocumentVisualSource(expose, page, blockId);
+    if (!source.overridden && blockId === "image") return page.source;
+    const asset = (source.kind === "view" ? viewAssets : photos)
+      .find(candidate => String(candidate.id) === source.id);
+    return asset?.dataUrl ?? asset?.url;
   };
   const fullBleed = page.templateId === "full-bleed";
 
@@ -818,8 +646,7 @@ function VisualPage({
         onGuidesChange={setGuides}
       />
       <DrawingDraft page={page} draft={draft} />
-      {guides?.x != null && <div className="pointer-events-none absolute inset-y-0 z-50 w-px bg-[#51b8f2]" style={{ left: `${guides.x / page.width * 100}%` }} />}
-      {guides?.y != null && <div className="pointer-events-none absolute inset-x-0 z-50 h-px bg-[#51b8f2]" style={{ top: `${guides.y / page.height * 100}%` }} />}
+      <BlockGuides page={page} guides={guides} />
       {(!fullBleed || expose.pageLayouts[page.id]?.showFooter) &&
         <div className={fullBleed ? "absolute inset-x-0 bottom-0 h-[5.25%] bg-white [&>div]:bottom-[14%]" : ""}>
           <PageFooter projectTitle={expose.cover.title || project?.title || "Projekt"} pageNumber={pageNumber} />
@@ -1129,8 +956,7 @@ function GeneratedPageEditor(props) {
         onGuidesChange={setGuides}
       />
       <DrawingDraft page={page} draft={draft} />
-      {guides?.x != null && <div className="pointer-events-none absolute inset-y-0 z-50 w-px bg-[#51b8f2]" style={{ left: `${guides.x / page.width * 100}%` }} />}
-      {guides?.y != null && <div className="pointer-events-none absolute inset-x-0 z-50 h-px bg-[#51b8f2]" style={{ top: `${guides.y / page.height * 100}%` }} />}
+      <BlockGuides page={page} guides={guides} />
     </div>
   );
 }
@@ -1202,6 +1028,7 @@ function PropertiesPanel({
   onAddCabinetDetail,
   sourceOptions,
   onSourceChange,
+  viewSourcePicker,
   profileId,
   onLayoutChange,
   onReset,
@@ -1415,22 +1242,22 @@ function PropertiesPanel({
             </select>
           </label>
         )}
-        {selectedBlock.type === "image" && layout.cropX != null && (
-          <div className="space-y-3 border-t border-[#2a3741] pt-4">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#748591]">Bildausschnitt</p>
-            <label className="block text-[10px] text-[#82939f]">Bildmodus
-              <select value={layout.fit ?? "contain"} disabled={readOnly} className={POSITION_INPUT}
-                onChange={event => onLayoutChange({ ...layout, fit: event.target.value })}>
-                <option value="contain">Einpassen</option><option value="cover">Formatfüllend mit Beschnitt</option>
-              </select>
-            </label>
-            {[["zoom", "Vergrößerung", 1, 4, 0.05], ["cropX", "Ausschnitt horizontal", 0, 100, 1], ["cropY", "Ausschnitt vertikal", 0, 100, 1]].map(([key, label, min, max, step]) => (
-              <label key={key} className="block text-[10px] text-[#82939f]">
-                <span className="flex justify-between"><span>{label}</span><span>{key === "zoom" ? `${Math.round(layout[key] * 100)} %` : `${Math.round(layout[key])} %`}</span></span>
-                <input type="range" min={min} max={max} step={step} value={layout[key]} disabled={readOnly} onChange={(event) => updateNumber(key, event.target.value)} className="mt-2 w-full accent-[#5f9cc4]" />
-              </label>
-            ))}
-          </div>
+        {viewSourcePicker && (
+          <label className="block text-xs text-[#b8c7d0]">
+            Aufmaßansicht
+            <select className={POSITION_INPUT} value={viewSourcePicker.value}
+              disabled={readOnly} onChange={event => viewSourcePicker.onChange(event.target.value)}>
+              <option value="">Standard der Seite</option>
+              {viewSourcePicker.photo && <option value="image" disabled>Projektbild ausgewählt</option>}
+              {viewSourcePicker.missingView && <option value={viewSourcePicker.value} disabled>Ansicht nicht verfügbar</option>}
+              {viewSourcePicker.options.map(view => (
+                <option key={view.id} value={`view:${view.id}`}>{view.viewLabel || view.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {["image", "front"].includes(selectedBlock.type) && (
+          <ImagePlacementControls layout={layout} readOnly={readOnly} inputClass={POSITION_INPUT} onChange={onLayoutChange} />
         )}
         {selectedBlock.type === "image" && (
           <button type="button" disabled={readOnly} onClick={onChooseImage} className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#47718a] bg-[#203b4b] px-3 py-2.5 text-xs font-semibold text-[#d4e9f4] hover:bg-[#294b5f] disabled:opacity-40">
@@ -1509,10 +1336,7 @@ export default function ExposeView({
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [qrBusy, setQrBusy] = useState(false);
   const [qrError, setQrError] = useState("");
-  const [pageZoom, setPageZoom] = useState(1);
   const [editing, setEditing] = useState(() => !readOnly);
-  const [workspaceSize, setWorkspaceSize] = useState({ width: 900, height: 620 });
-  const workspaceRef = useRef(null);
   const viewAssets = useMemo(() => buildMeasurementDocumentAssets({
     views, objects, planPages, dxfLayers, labelOffset: measurementLabelOffsetY
   }), [views, objects, planPages, dxfLayers, measurementLabelOffsetY]);
@@ -1534,17 +1358,7 @@ export default function ExposeView({
   const activePageIndex = activePage ? pages.indexOf(activePage) : -1;
   const editorReadOnly = readOnly || !editing;
   const snapTolerance = clamp((Number(lineLockThresholdCm) || 0) * 10, 0, 50);
-  const basePageWidth = (activePage?.width ?? PAGE_WIDTH) * PAGE_RENDER_SCALE;
-  const basePageHeight = (activePage?.height ?? PAGE_HEIGHT) * PAGE_RENDER_SCALE;
-  const fitScale = activePage
-    ? Math.max(0.05, Math.min(
-        (workspaceSize.width - 40) / basePageWidth,
-        (workspaceSize.height - 40) / basePageHeight
-      ))
-    : 1;
-  const displayScale = fitScale * pageZoom;
-  const scaledPageWidth = basePageWidth * displayScale;
-  const scaledPageHeight = basePageHeight * displayScale;
+  const { workspaceSize, workspaceRef, pageZoom, setPageZoom } = usePageWorkspace(activePageId);
 
   useEffect(() => {
     if (readOnly) setEditing(false);
@@ -1562,41 +1376,6 @@ export default function ExposeView({
     const nextIndex = clamp((activePageIndex < 0 ? 0 : activePageIndex) + direction, 0, pages.length - 1);
     setActivePageId(pages[nextIndex]?.id ?? null);
   };
-
-  useEffect(() => {
-    const element = workspaceRef.current;
-    if (!element) return undefined;
-    const updateSize = () => {
-      const width = element.clientWidth;
-      const height = element.clientHeight;
-      if (width > 0 && height > 0) setWorkspaceSize({ width, height });
-    };
-    updateSize();
-    if (typeof globalThis.ResizeObserver === "function") {
-      const observer = new globalThis.ResizeObserver(updateSize);
-      observer.observe(element);
-      return () => observer.disconnect();
-    }
-    globalThis.addEventListener?.("resize", updateSize);
-    return () => globalThis.removeEventListener?.("resize", updateSize);
-  }, [activePageId]);
-
-  useEffect(() => {
-    const element = workspaceRef.current;
-    if (!element || !activePageId) return undefined;
-    const zoomWithWheel = (event) => {
-      const mouseWheelStep = event.deltaMode !== 0 || Math.abs(event.wheelDeltaY ?? 0) >= 100;
-      const mostlyVerticalLargeStep = Math.abs(event.deltaY) >= 50 && Math.abs(event.deltaX) < 10;
-      const shouldZoom = event.ctrlKey || event.metaKey || mouseWheelStep || mostlyVerticalLargeStep;
-      if (!shouldZoom) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const direction = event.deltaY > 0 ? -1 : 1;
-      setPageZoom((current) => clamp(current + direction * 0.1, 0.25, 2.5));
-    };
-    element.addEventListener("wheel", zoomWithWheel, { passive: false });
-    return () => element.removeEventListener("wheel", zoomWithWheel);
-  }, [activePageId]);
 
   const updateExpose = (patch) => onChange({ ...expose, ...patch, version: 2 });
   const updateSection = (id, enabled) => updateExpose({
@@ -2025,7 +1804,7 @@ export default function ExposeView({
       key: JSON.stringify({ kind: "cabinet", id: String(cabinet.id) }), label: cabinet.name || String(cabinet.id)
     })),
     ...(blockDefinition?.type === "front" ? manifest.sources.viewAssets.map(view => ({
-      key: JSON.stringify({ kind: "view", id: String(view.id) }), label: view.label
+      key: JSON.stringify({ kind: "view", id: String(view.id) }), label: view.viewLabel || view.label
     })) : [])
   ];
   const updateSource = sourceRef => {
@@ -2034,6 +1813,28 @@ export default function ExposeView({
       customBlocksForPage(expose, activePage.id).map(block => block.id === selectedCustomBlock.id ? { ...block, sourceRef } : block)
     } });
   };
+
+  let viewSourcePicker;
+  if (activePage?.visualKind === "view" && builtInBlockDefinition?.type === "image" && !selectedCustomBlock) {
+    const blockId = builtInBlockDefinition.id;
+    const key = getDocumentVisualSourceKey(activePage.id, blockId);
+    const source = getDocumentVisualSource(expose, activePage, blockId);
+    const options = manifest.sources.viewAssets;
+    viewSourcePicker = {
+      value: source.overridden ? (source.kind === "view" ? `view:${source.id}` : "image") : "",
+      photo: source.overridden && source.kind === "image",
+      missingView: source.overridden && source.kind === "view" && !options.some(view => String(view.id) === source.id),
+      options,
+      onChange: value => {
+        const viewOverrides = { ...expose.viewOverrides };
+        const imageOverrides = { ...expose.imageOverrides };
+        delete imageOverrides[key];
+        if (value) viewOverrides[key] = value.slice("view:".length);
+        else delete viewOverrides[key];
+        updateExpose({ viewOverrides, imageOverrides });
+      }
+    };
+  }
 
   const saveLabel = saveStatus === "saving"
     ? "Wird gespeichert …"
@@ -2074,14 +1875,7 @@ export default function ExposeView({
               <button type="button" disabled={activePageIndex >= pages.length - 1} onClick={() => movePreview(1)} className="rounded px-2 py-1 text-xs text-[#b8c7d0] hover:bg-[#223541] disabled:opacity-30" aria-label="Nächste Exposé-Seite">→</button>
             </div>
           )}
-          {activePage && (
-            <div className="flex items-center rounded-md border border-[#344957] bg-[#101920] p-0.5" role="group" aria-label="Seitenzoom">
-              <button type="button" onClick={() => setPageZoom((current) => clamp(current - 0.25, 0.25, 2.5))} className="flex size-7 items-center justify-center rounded text-[#9eb3c0] hover:bg-[#223541] hover:text-white" aria-label="Seite verkleinern"><AufmasIcon name="zoomOut" className="size-3.5" /></button>
-              <span className="w-12 text-center text-[10px] tabular-nums text-[#b8c7d0]">{Math.round(pageZoom * 100)} %</span>
-              <button type="button" onClick={() => setPageZoom((current) => clamp(current + 0.25, 0.25, 2.5))} className="flex size-7 items-center justify-center rounded text-[#9eb3c0] hover:bg-[#223541] hover:text-white" aria-label="Seite vergrößern"><AufmasIcon name="zoomIn" className="size-3.5" /></button>
-              <button type="button" onClick={() => setPageZoom(1)} className="ml-0.5 flex size-7 items-center justify-center rounded border-l border-[#344957] text-[#9eb3c0] hover:bg-[#223541] hover:text-white" aria-label="Seite einpassen" title="A4-Seite einpassen"><AufmasIcon name="fit" className="size-3.5" /></button>
-            </div>
-          )}
+          {activePage && <PageZoom pageZoom={pageZoom} setPageZoom={setPageZoom} />}
           {saveStatus && <span className={`rounded-md border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${saveStatus === "error" ? "border-[#70413f] bg-[#2d1c1d] text-[#f0aaa6]" : "border-[#34566b] bg-[#1d3442] text-[#acd5eb]"}`}>{saveLabel}</span>}
           {!readOnly && (editing ? (
             <button type="button" onClick={finishEditing} className="inline-flex items-center gap-2 rounded-md border border-[#47745f] bg-[#20382e] px-3 py-1.5 text-[11px] font-semibold text-[#c5e7d6] hover:bg-[#29493b]"><AufmasIcon name="check" className="size-4" /> Bearbeitung abschließen</button>
@@ -2128,64 +1922,35 @@ export default function ExposeView({
           aria-label="Exposé-Arbeitsfläche"
         >
           {activePage ? (
-            <div
-              className="relative flex items-center justify-center"
-              aria-label="Bereich neben der A4-Seite"
-              style={{
-                width: Math.max(workspaceSize.width - 40, scaledPageWidth + 32),
-                height: Math.max(workspaceSize.height - 40, scaledPageHeight + 32),
-                minWidth: "100%",
-                minHeight: "100%"
-              }}
-              onPointerDown={(event) => { if (editing && event.target === event.currentTarget) { setActivePageId(null); setSelectedBlockId(null); setInsertTool(null); } }}
-            >
-              <div
-                className="relative shrink-0 shadow-[0_18px_70px_rgba(0,0,0,.55)]"
-                aria-label={`${activePage.label} · A4-Seite`}
-                data-page-width-mm={activePage.width}
-                data-page-height-mm={activePage.height}
-                style={{
-                  width: scaledPageWidth,
-                  height: scaledPageHeight
-                }}
-                onPointerDown={(event) => event.stopPropagation()}
-              >
-                <div
-                  className="absolute left-0 top-0 overflow-hidden bg-white"
-                  style={{
-                    width: basePageWidth,
-                    height: basePageHeight,
-                    transform: `scale(${displayScale})`,
-                    transformOrigin: "top left",
-                    filter: !editing && expose.printColor === "mono" ? "grayscale(100%)" : undefined
-                  }}
-                >
-                  <PageCanvas
-                    page={activePage}
-                    expose={expose}
-                    project={project}
-                    photos={photos}
-                    materials={materials}
-                    companySettings={companySettings}
-                    editable={editing}
-                    selectedBlockId={selectedBlockId}
-                    setSelectedBlockId={setSelectedBlockId}
-                    readOnly={editorReadOnly}
-                    snapTolerance={snapTolerance}
-                    onLayoutChange={(blockId, layout) => updateBlockLayout(activePage.id, blockId, layout)}
-                    onTextChange={(blockId, text) => updateBlockText(activePage, blockId, text)}
-                    insertTool={insertTool}
-                    onCreateCustomBlock={(type, layout) => createCustomBlock(activePage, type, layout)}
-                    pageNumber={printedNumbers.get(activePage.id)}
-                  />
-                  {editing && activePage.optional && (
-                    <label data-expose-ui className="absolute right-3 top-3 z-[60] flex cursor-pointer items-center gap-2 rounded-md border border-black/20 bg-white/95 px-2.5 py-1.5 text-[10px] font-semibold text-[#27343b] shadow">
-                      <input type="checkbox" checked={pageEnabled(activePage)} disabled={editorReadOnly || expose.sections[activePage.chapter] === false} onChange={(event) => togglePage(activePage, event.target.checked)} className="size-3.5 accent-[#39779c]" /> Im Druck verwenden
-                    </label>
-                  )}
-                </div>
-              </div>
-            </div>
+            <PageViewport page={activePage} workspaceSize={workspaceSize} pageZoom={pageZoom}
+              filter={!editing && expose.printColor === "mono" ? "grayscale(100%)" : undefined}
+              onOutsidePointerDown={() => {
+                if (editing) { setActivePageId(null); setSelectedBlockId(null); setInsertTool(null); }
+              }}>
+              <PageCanvas
+                page={activePage}
+                expose={expose}
+                project={project}
+                photos={photos}
+                materials={materials}
+                companySettings={companySettings}
+                editable={editing}
+                selectedBlockId={selectedBlockId}
+                setSelectedBlockId={setSelectedBlockId}
+                readOnly={editorReadOnly}
+                snapTolerance={snapTolerance}
+                onLayoutChange={(blockId, layout) => updateBlockLayout(activePage.id, blockId, layout)}
+                onTextChange={(blockId, text) => updateBlockText(activePage, blockId, text)}
+                insertTool={insertTool}
+                onCreateCustomBlock={(type, layout) => createCustomBlock(activePage, type, layout)}
+                pageNumber={printedNumbers.get(activePage.id)}
+              />
+              {editing && activePage.optional && (
+                <label data-expose-ui className="absolute right-3 top-3 z-[60] flex cursor-pointer items-center gap-2 rounded-md border border-black/20 bg-white/95 px-2.5 py-1.5 text-[10px] font-semibold text-[#27343b] shadow">
+                  <input type="checkbox" checked={pageEnabled(activePage)} disabled={editorReadOnly || expose.sections[activePage.chapter] === false} onChange={(event) => togglePage(activePage, event.target.checked)} className="size-3.5 accent-[#39779c]" /> Im Druck verwenden
+                </label>
+              )}
+            </PageViewport>
           ) : (
             <div className="mx-auto grid max-w-[1500px] grid-cols-1 gap-5 xl:grid-cols-2">
               {pages.map((page) => (
@@ -2238,6 +2003,7 @@ export default function ExposeView({
           onAddCabinetDetail={id => addManualPage(cabinets.find(cabinet => String(cabinet.id) === id))}
           sourceOptions={sourceOptions}
           onSourceChange={updateSource}
+          viewSourcePicker={viewSourcePicker}
           profileId={profileId}
           onCncProgramsPerPageChange={(count) => updateExpose({ cncProgramsPerPage: count })}
           onLayoutChange={(layout) => activePage && blockDefinition && updateBlockLayout(activePage.id, blockDefinition.id, layout)}

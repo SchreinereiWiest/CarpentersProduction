@@ -1,5 +1,5 @@
 import { getDocumentBlocks } from "@EngineBrowser/project-pdf/documentBlocks.js";
-import { isDocumentView } from "@EngineBrowser/project-pdf/documentPages.js";
+import { getDocumentVisualSource, isDocumentView } from "@EngineBrowser/project-pdf/documentPages.js";
 import { createMeasurementViewSvg } from "@EngineBrowser/project-pdf/measurementViewSvgRenderer.js";
 
 export function buildMeasurementDocumentAssets({ views, objects, planPages, dxfLayers, labelOffset }) {
@@ -15,6 +15,7 @@ export function buildMeasurementDocumentAssets({ views, objects, planPages, dxfL
     }) : null;
     return {
       id: view.id,
+      viewLabel: view.label,
       label: view.type === "floor" ? "Grundriss" : `Ansicht ${index + 1}`,
       placeholderIcon: view.type === "floor" ? "floor" : "side",
       missingSource: missingSource || !hasGeometry,
@@ -31,13 +32,10 @@ export function getDocumentAssetUsage({ expose, printPages }) {
   const views = new Set();
   for (const page of printPages) {
     if (page.kind === "visual") {
-      const replacement = expose.imageOverrides[page.id];
-      if (replacement) images.add(String(replacement));
-      else if (page.visualKind === "image") images.add(page.assetId);
-      else views.add(page.assetId);
-      if (page.templateId === "gallery") {
-        const second = expose.imageOverrides[`${page.id}:gallery`] ?? page.galleryAssetId;
-        if (second) images.add(String(second));
+      const blocks = page.templateId === "gallery" ? ["image", "image2"] : ["image"];
+      for (const blockId of blocks) {
+        const { kind, id } = getDocumentVisualSource(expose, page, blockId);
+        if (id != null) (kind === "view" ? views : images).add(String(id));
       }
     }
     for (const block of getDocumentBlocks(expose, page)) {

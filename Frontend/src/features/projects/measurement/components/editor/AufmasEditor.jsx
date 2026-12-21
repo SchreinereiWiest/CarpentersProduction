@@ -794,7 +794,7 @@ export default function AufmasEditor({
                 disabled={printing}
                 onClick={onPrint}
                 className="inline-flex items-center gap-2 rounded-lg border border-[#42657b] bg-[#203847] px-3 py-2 text-xs font-medium text-[#cce5f4] hover:border-[#6594b1] hover:bg-[#29495d] disabled:cursor-not-allowed disabled:opacity-45"
-                title="Dokumentierte Ansicht und ausfüllbares Aufmaßblatt als PDF erzeugen"
+                title="Druckoptionen für das Aufmaß öffnen"
               >
                 <AufmasIcon name="print" className="size-4" />
                 {printing ? "PDFs …" : "Drucken"}
@@ -874,7 +874,7 @@ export default function AufmasEditor({
               disabled={printing}
               onClick={onPrint}
               className="inline-flex items-center gap-2 rounded-lg border border-[#42657b] bg-[#203847] px-3 py-2 text-xs font-medium text-[#cce5f4] hover:border-[#6594b1] hover:bg-[#29495d] disabled:cursor-not-allowed disabled:opacity-45"
-              title="Dokumentierte Ansicht und ausfüllbares Aufmaßblatt als PDF erzeugen"
+              title="Druckoptionen für das Aufmaß öffnen"
             >
               <AufmasIcon name="print" className="size-4" />
               {printing ? "PDFs …" : "Drucken"}
