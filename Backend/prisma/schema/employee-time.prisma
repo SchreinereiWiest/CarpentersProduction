@@ -1,0 +1,112 @@
+model WorkInterval {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  kind      String
+  source    String
+  startAt   DateTime  @map("start_at") @db.Timestamptz(3)
+  endAt     DateTime? @map("end_at") @db.Timestamptz(3)
+  label     String?
+  version   Int       @default(1)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict)
+
+  @@index([tenantId, userId, startAt])
+  @@map("work_intervals")
+}
+
+model EmployeeSchedule {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  effectiveFrom DateTime  @map("effective_from") @db.Date
+  effectiveTo   DateTime? @map("effective_to") @db.Date
+  week          Json
+  createdById   String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict)
+
+  @@unique([tenantId, userId, effectiveFrom])
+  @@map("employee_schedules")
+}
+
+model CompanyWorkSchedule {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  settings      Json
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, effectiveFrom])
+  @@map("company_work_schedules")
+}
+
+model EmployeeAbsence {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  kind            String
+  status          String
+  startAt         DateTime  @map("start_at") @db.Timestamptz(3)
+  endAt           DateTime  @map("end_at") @db.Timestamptz(3)
+  allDay          Boolean   @map("all_day")
+  note            String?
+  calendarEventId String?   @map("calendar_event_id") @db.Uuid
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict)
+  calendarEvent CalendarEvent? @relation(fields: [tenantId, calendarEventId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, calendarEventId])
+  @@index([tenantId, userId, startAt, endAt])
+  @@map("employee_absences")
+}
+
+model WorkDayRevision {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  date        DateTime @db.Date
+  revision    Int
+  status      String
+  snapshot    Json
+  actorId     String   @map("actor_id") @db.Uuid
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  employee TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict)
+
+  @@unique([tenantId, userId, date, revision])
+  @@map("work_day_revisions")
+}
+
+model WorkAccountEntry {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  date         DateTime @db.Date
+  kind         String
+  minutes      Int
+  status       String
+  sourceId     String?  @map("source_id") @db.Uuid
+  reason       String
+  version      Int      @default(1)
+  createdById  String   @map("created_by") @db.Uuid
+  reviewedById String?  @map("reviewed_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(3)
+
+  employee TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict)
+
+  @@index([tenantId, userId, date])
+  @@index([tenantId, userId, sourceId])
+  @@map("work_account_entries")
+}

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import prisma from "../../infrastructure/database/prisma.js";
 import { getTenantId } from "../../infrastructure/database/tenant-context.js";
 import {s3Download, s3Upload} from "../../infrastructure/storage/s3.js"
@@ -11,6 +12,8 @@ import {
     getSignedUrl
 } from "@aws-sdk/s3-request-presigner";
 import { publishFileChange } from "../files/file-change-events.service.js";
+import { companySettingsFile, saveCompanySchedule } from "../time-tracking/company-work-schedule.js";
+import { enqueueStorageDeletions } from "../../infrastructure/storage/storage-deletion.service.js";
 import { normalizeEticketSettings } from "../../../../Engine/src/eticket/index.js";
 
 export const getSettingsData = async (req, res) => {
@@ -160,6 +163,8 @@ export async function createSettingsData(req,res){
     if (name === "cnc" && req.body?.eticket) {
         req.body.eticket = normalizeEticketSettings(req.body.eticket);
     }
+
+    if (name === "company") return saveCompanySettings(req, res, fileName);
 
     const prefix = `tenants/${getTenantId()}/settings`;
     const objectKey = `${prefix}/${fileName}`;
@@ -377,4 +382,43 @@ export async function createSettingsData(req,res){
 
     });
 
+}
+
+async function saveCompanySettings(req, res, fileName) {
+    const retentionYears = req.body?.workTimeRetentionYears ?? 2;
+    if (!Number.isSafeInteger(retentionYears) || retentionYears < 2) {
+        return res.status(400).json({ message: "Die Aufbewahrungsfrist für Arbeitszeitdaten beträgt mindestens zwei Jahre." });
+    }
+    const lockKey = `company-settings:${getTenantId()}`;
+    const objectKey = `tenants/${getTenantId()}/settings/${randomUUID()}/${fileName}`;
+    const body = Buffer.from(JSON.stringify(req.body), "utf-8");
+    const fileEntry = await prisma.$transaction(async db => {
+        await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
+        const current = await companySettingsFile(db);
+        await saveCompanySchedule(db, current, req.body);
+        await s3Upload.send(new PutObjectCommand({
+            Bucket: process.env.S3_BUCKET, Key: objectKey, Body: body, ContentType: "application/json"
+        }));
+        const storage = {
+            provider: "garage", bucketName: process.env.S3_BUCKET, objectKey, endpoint: process.env.S3_PUBLIC_ENDPOINT
+        };
+        const file = { fileName, mimeType: "application/json", fileSize: body.length, status: "complete" };
+        if (current?.storageObject) {
+            const previous = current.storageObject;
+            await db.s3Object.update({ where: { id: previous.id }, data: storage });
+            const updated = await db.file.update({
+                where: { id: current.id }, data: { ...file, serverVersion: { increment: 1 } }
+            });
+            const references = await db.s3Object.count({ where: { bucketName: previous.bucketName, objectKey: previous.objectKey } });
+            if (!references) await enqueueStorageDeletions(db, [previous]);
+            return updated;
+        }
+        const { id } = await db.s3Object.create({ data: storage });
+        return db.file.create({ data: { ...file, storageObject: { connect: { id } } } });
+    }, { timeout: 20_000 });
+    publishFileChange({
+        tenantId: req.tenant.id, action: "updated", resourceType: "global-setting",
+        fileId: fileEntry.id, fileName, cacheFile: fileName, serverVersion: fileEntry.serverVersion
+    });
+    return res.json({ success: true, objectKey, fileEntry });
 }

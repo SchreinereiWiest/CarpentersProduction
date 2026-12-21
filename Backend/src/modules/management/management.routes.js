@@ -1,3 +1,5 @@
+import { getWorkTimeReport, downloadWorkTimeReport } from "../time-tracking/work-time-report.js";
+import { timeHandler } from "../time-tracking/employee-time.routes.js";
 import express from 'express';
 import { authenticate, authorizeRoles, requireFeature } from '../../middleware/auth.middleware.js';
 import { getManagementOverview, getManagementReferences } from './controllers/overview.controller.js';
@@ -32,6 +34,8 @@ router.get('/references', run(getManagementReferences));
 router.put('/settings', run(saveManagementConfig));
 router.post('/setup/approve', run(approveManagementSetup));
 router.get('/workspace', run(getManagementWorkspace));
+router.get('/time-reports', timeHandler(getWorkTimeReport));
+router.get('/time-reports/pdf', timeHandler(downloadWorkTimeReport));
 router.post('/assignments', run(saveAssignment));
 router.delete('/assignments/:id', run(deleteAssignment));
 router.post('/assignments/:id/calendar', run(createAssignmentCalendarPeriod));

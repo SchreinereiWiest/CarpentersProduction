@@ -64,13 +64,13 @@ export function buildEmployeeMetrics({ employeeId, year, settings, timeSummary, 
     .reduce((sum, row) => sum + Number(row.minutes || 0), 0);
   const companyFreeMinutes = vacationMinutesForYear(
     settings,
-    (vacationEvents || []).filter(event => event.type === "company-closed"),
+    (vacationEvents || []).filter(event => ["company-closed", "holiday"].includes(event.type)),
     year
   );
   const maximumMinutes = Math.max(0, annualScheduledMinutes(settings, year) - companyFreeMinutes);
   const vacationMinutes = vacationMinutesForYear(
     settings,
-    (vacationEvents || []).filter(event => event.type !== "company-closed" && event.ownerUserId === employeeId),
+    (vacationEvents || []).filter(event => event.type === "vacation" && event.ownerUserId === employeeId),
     year
   );
   const regularDayMinutes = averageScheduledDayMinutes(settings);

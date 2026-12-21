@@ -20,6 +20,7 @@ import {
     DATABASE_BACKUP,
     FULL_BACKUP,
     prepareShopRestore,
+    PROTECTED_WORK_TIME_TABLES,
     SHOP_BACKUP_TABLES,
     SHOP_DATABASE_BACKUP
 } from "./storage-backup.policy.js";
@@ -105,7 +106,8 @@ async function tenantDatabaseSnapshot(tablesToExport) {
         const tables = {};
         for (const table of tablesToExport) {
             const [result] = await transaction.$queryRawUnsafe(
-                `SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) AS data FROM "${table}" t WHERE tenant_id = $1::uuid`,
+                `SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) AS data FROM "${table}" t WHERE tenant_id = $1::uuid${table === "calendar_events"
+                    ? " AND type IN ('vacation', 'company-closed', 'holiday')" : ""}`,
                 tenantId
             );
             tables[table] = result?.data || [];
@@ -292,9 +294,10 @@ function validateArchive(manifest, database, expectedType = null) {
     }
     // Vor Einführung des schlanken Artikelkatalogs erstellte V1-Backups
     // bleiben importierbar; für sie wird die neue Tabelle leer ergänzt.
-    const optionalV1Tables = new Set(["shop_catalog_entries", "supplier_catalog_articles"]);
+    const optionalV1Tables = new Set(["shop_catalog_entries", "supplier_catalog_articles", ...PROTECTED_WORK_TIME_TABLES]);
     const requiredTables = backupTables(backupType).filter(table => !optionalV1Tables.has(table));
-    if (!database.tables || requiredTables.some(table => !Array.isArray(database.tables[table]))) {
+    if (!database.tables || requiredTables.some(table => !Array.isArray(database.tables[table]))
+        || [...optionalV1Tables].some(table => database.tables[table] != null && !Array.isArray(database.tables[table]))) {
         throw new Error("Der Datenbank-Snapshot ist unvollständig");
     }
     if (backupType === SHOP_DATABASE_BACKUP
@@ -369,14 +372,17 @@ async function replaceTenantDatabase(database, req, backupType, { validateOnly =
                 }
             }
         } else {
+            await transaction.$queryRaw`SELECT set_config('app.work_time_restore', 'on', true)`;
             for (const table of DELETE_ORDER) {
-                await transaction.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
+                const preserved = table === "audit_logs" ? " AND action NOT LIKE 'employee-time.%' AND action NOT LIKE 'project-time.%'" : "";
+                await transaction.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid${preserved}`, tenantId);
             }
-            for (const table of RESTORE_ORDER) {
+            for (const table of [...RESTORE_ORDER, ...PROTECTED_WORK_TIME_TABLES]) {
                 const rows = tables[table];
-                if (!rows.length) continue;
+                if (!rows?.length) continue;
+                const preserve = table === "audit_logs" || PROTECTED_WORK_TIME_TABLES.includes(table);
                 await transaction.$executeRawUnsafe(
-                    `INSERT INTO "${table}" SELECT * FROM json_populate_recordset(NULL::"${table}", $1::json)`,
+                    `INSERT INTO "${table}" SELECT * FROM json_populate_recordset(NULL::"${table}", $1::json)${preserve ? " ON CONFLICT DO NOTHING" : ""}`,
                     JSON.stringify(rows)
                 );
             }

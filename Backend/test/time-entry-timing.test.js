@@ -44,3 +44,14 @@ test("widersprüchliche Zeitangaben werden abgelehnt", () => {
         duration: 30
     }), /widersprechen/);
 });
+
+
+test("Ist-Zeitkorrekturen behalten Sekunden des ursprünglichen Timers", () => {
+    const timing = normalizeTimeEntryTiming({
+        startTime: "2026-03-19T07:00:23+01:00",
+        endTime: "2026-03-19T16:00:00+01:00"
+    }, { allowSeconds: true });
+    assert.equal(timing.startedAt.toISOString(), "2026-03-19T06:00:23.000Z");
+    assert.equal(timing.endedAt.toISOString(), "2026-03-19T15:00:00.000Z");
+    assert.equal(timing.duration, 539);
+});

@@ -4,6 +4,7 @@ import { getGlobalFile } from "../cache/global-cache.js";
 import { normalizeEstimationSettings } from "@Engine/calculation/estimation.mjs";
 import { sanitizePersonalUserInterface } from "@Engine/preferences/client.mjs";
 import axios from "axios";
+import { defaultWorkWeek, normalizeCompanyWorkSchedule } from "@Engine/time-tracking/work-schedule.js";
 
 export const CUSTOM_WORK_TYPE_ID = "__custom__";
 
@@ -12,10 +13,10 @@ const DEFAULT_BREAKS = [
     { id: "lunch-break", label: "Mittagspause", start: "12:00", end: "12:45" }
 ];
 
-const dayBreaks = () => DEFAULT_BREAKS.map(entry => ({ ...entry }));
-
 export const DEFAULT_COMPANY_SETTINGS = {
     schemaVersion: 13,
+    workTimeRetentionYears: 2,
+    managementConfirmationRequired: false,
     branding: {
         logoDataUrl: "",
         logoFileName: "",
@@ -27,15 +28,7 @@ export const DEFAULT_COMPANY_SETTINGS = {
         start: "07:00",
         end: "16:45"
     },
-    workWeek: [
-        { weekday: 1, label: "Montag", enabled: true, start: "07:00", end: "16:45", breaks: dayBreaks() },
-        { weekday: 2, label: "Dienstag", enabled: true, start: "07:00", end: "16:45", breaks: dayBreaks() },
-        { weekday: 3, label: "Mittwoch", enabled: true, start: "07:00", end: "16:45", breaks: dayBreaks() },
-        { weekday: 4, label: "Donnerstag", enabled: true, start: "07:00", end: "16:45", breaks: dayBreaks() },
-        { weekday: 5, label: "Freitag", enabled: true, start: "07:00", end: "16:45", breaks: dayBreaks() },
-        { weekday: 6, label: "Samstag", enabled: false, start: "07:00", end: "16:45", breaks: [] },
-        { weekday: 0, label: "Sonntag", enabled: false, start: "07:00", end: "16:45", breaks: [] }
-    ],
+    workWeek: defaultWorkWeek,
     breaks: DEFAULT_BREAKS,
     specialWorkRules: [],
     workTypes: [
@@ -116,47 +109,7 @@ export function normalizeCompanySettings(data) {
     const breaks = Array.isArray(data?.breaks)
         ? data.breaks
         : DEFAULT_COMPANY_SETTINGS.breaks;
-    const suppliedWorkWeek = Array.isArray(data?.workWeek) ? data.workWeek : null;
-    const normalizeBreaks = (items, prefix) => items.map((entry, index) => ({
-        id: String(entry?.id || `${prefix}-break-${index + 1}`),
-        label: String(entry?.label || `Pause ${index + 1}`),
-        start: String(entry?.start || "09:00"),
-        end: String(entry?.end || "09:15")
-    }));
-    const workWeek = DEFAULT_COMPANY_SETTINGS.workWeek.map(defaultDay => {
-        const suppliedDay = suppliedWorkWeek?.find(entry => Number(entry?.weekday) === defaultDay.weekday);
-        return suppliedDay
-            ? {
-                ...defaultDay,
-                ...suppliedDay,
-                weekday: defaultDay.weekday,
-                label: defaultDay.label,
-                enabled: suppliedDay.enabled === undefined ? defaultDay.enabled : suppliedDay.enabled !== false,
-                breaks: normalizeBreaks(
-                    Array.isArray(suppliedDay.breaks) ? suppliedDay.breaks : breaks,
-                    `day-${defaultDay.weekday}`
-                )
-            }
-            : {
-                ...defaultDay,
-                start: workingHours.start,
-                end: workingHours.end,
-                breaks: defaultDay.enabled ? normalizeBreaks(breaks, `day-${defaultDay.weekday}`) : []
-            };
-    });
-    const specialWorkRules = Array.isArray(data?.specialWorkRules)
-        ? data.specialWorkRules.map((entry, index) => ({
-            id: String(entry?.id || `work-rule-${index + 1}`),
-            label: String(entry?.label || `Sonderregel ${index + 1}`).trim(),
-            kind: "recurring-day-off",
-            enabled: entry?.enabled !== false,
-            weekday: Math.min(6, Math.max(0, Number(entry?.weekday ?? 5))),
-            intervalWeeks: Math.min(52, Math.max(1, Math.round(Number(entry?.intervalWeeks) || 2))),
-            anchorDate: /^\d{4}-\d{2}-\d{2}$/.test(String(entry?.anchorDate || ""))
-                ? String(entry.anchorDate)
-                : "2026-01-02"
-        }))
-        : [];
+    const { workWeek, specialWorkRules, managementConfirmationRequired } = normalizeCompanyWorkSchedule(data);
 
     const workTypes = Array.isArray(data?.workTypes) && data.workTypes.length > 0
         ? data.workTypes
@@ -185,6 +138,8 @@ export function normalizeCompanySettings(data) {
 
     return {
         schemaVersion: 13,
+        workTimeRetentionYears: Number.isSafeInteger(data?.workTimeRetentionYears) && data.workTimeRetentionYears >= 2
+            ? data.workTimeRetentionYears : DEFAULT_COMPANY_SETTINGS.workTimeRetentionYears,
         branding: {
             logoDataUrl: /^data:image\/(png|jpe?g);base64,/i.test(String(branding.logoDataUrl || ""))
                 ? String(branding.logoDataUrl)
@@ -199,6 +154,7 @@ export function normalizeCompanySettings(data) {
         workingHours,
         workWeek,
         specialWorkRules,
+        managementConfirmationRequired,
         breaks: breaks.map((entry, index) => ({
             id: entry.id || `break-${index + 1}`,
             label: entry.label || `Pause ${index + 1}`,

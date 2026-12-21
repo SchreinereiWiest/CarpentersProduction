@@ -13,21 +13,23 @@ const dateValue = (value, label) => {
     return date;
 };
 
-const durationValue = value => {
+const durationValue = (value, maxDuration) => {
     const duration = Number(value);
-    if (!Number.isInteger(duration) || duration <= 0 || duration > 24 * 60) {
+    if (!Number.isInteger(duration) || duration <= 0 || duration > maxDuration) {
         throw new TimeEntryTimingError("Die Dauer muss eine positive ganze Minutenzahl sein.");
     }
     return duration;
 };
 
-export function normalizeTimeEntryTiming(input = {}, { allowDurationOnly = false } = {}) {
+export function normalizeTimeEntryTiming(input = {}, {
+    allowDurationOnly = false, allowSeconds = false, maxDuration = 24 * 60
+} = {}) {
     const hasStart = isProvided(input.startTime);
     const hasEnd = isProvided(input.endTime);
     const hasDuration = isProvided(input.duration);
 
     if (allowDurationOnly && !hasStart && !hasEnd && hasDuration) {
-        return { startedAt: null, endedAt: null, duration: durationValue(input.duration) };
+        return { startedAt: null, endedAt: null, duration: durationValue(input.duration, maxDuration) };
     }
 
     if ([hasStart, hasEnd, hasDuration].filter(Boolean).length < 2) {
@@ -36,17 +38,19 @@ export function normalizeTimeEntryTiming(input = {}, { allowDurationOnly = false
 
     let startedAt = hasStart ? dateValue(input.startTime, "Beginn") : null;
     let endedAt = hasEnd ? dateValue(input.endTime, "Ende") : null;
-    let duration = hasDuration ? durationValue(input.duration) : null;
+    let duration = hasDuration ? durationValue(input.duration, maxDuration) : null;
 
     if (startedAt && endedAt) {
         const elapsed = (endedAt.getTime() - startedAt.getTime()) / 60_000;
-        if (!Number.isInteger(elapsed) || elapsed <= 0 || elapsed > 24 * 60) {
-            throw new TimeEntryTimingError("Das Ende muss nach dem Beginn liegen und auf einer vollen Minute enden.");
+        if ((!allowSeconds && !Number.isInteger(elapsed)) || elapsed < 1 || elapsed > maxDuration) {
+            throw new TimeEntryTimingError(allowSeconds
+                ? "Das Ende muss mindestens eine Minute nach dem Beginn liegen und die zulässige Dauer einhalten."
+                : "Das Ende muss nach dem Beginn liegen und auf einer vollen Minute enden.");
         }
         if (duration !== null && duration !== elapsed) {
             throw new TimeEntryTimingError("Beginn, Ende und Dauer widersprechen sich.");
         }
-        duration = elapsed;
+        duration = Math.floor(elapsed);
     } else if (startedAt && duration !== null) {
         endedAt = new Date(startedAt.getTime() + duration * 60_000);
     } else if (endedAt && duration !== null) {

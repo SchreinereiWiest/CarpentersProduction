@@ -14,6 +14,7 @@ import {
     normalizeTimeEntryTiming,
     TimeEntryTimingError
 } from "./time-entry-timing.js";
+import { effectiveProjectTime } from "./effective-project-time.js";
 import { buildTimeStorageObjectKey, buildTimeWeekFileName } from "./time-storage.js";
 
 const mayManageOtherUsers = user => ["admin", "manager"].includes(user?.role);
@@ -124,7 +125,7 @@ export const stopTime = async (req, res) => {
 export const getTime = async (req, res) => {
 
     try {
-        const entries = await prisma.timeEntry.findMany({
+        const entries = await prisma.$transaction(async db => effectiveProjectTime(db, await db.timeEntry.findMany({
 
             where:{
                 projectId:req.params.id
@@ -144,7 +145,7 @@ export const getTime = async (req, res) => {
                 createdAt:"desc"
             }
 
-        });
+        })), { isolationLevel: "RepeatableRead" });
 
     return res.json(entries);
     }
@@ -341,7 +342,7 @@ export const assignTimeEntry = async (req, res) => {
             return res.status(404).json({ error: "Time entry not found" });
         }
 
-        if (existingEntry.userId !== req.user.id && req.user.role !== "admin") {
+        if (existingEntry.userId !== req.user.id && !mayManageOtherUsers(req.user)) {
             return res.status(403).json({ error: "Not authorized" });
         }
 
@@ -387,21 +388,26 @@ export const assignTimeEntry = async (req, res) => {
             0
         );
 
-        if (invalidSegment || assignedDuration !== existingEntry.duration) {
+        const sorted = [...segments].sort((a, b) => a.startedAt - b.startedAt);
+        const overlap = sorted.some((segment, index) => index > 0 && sorted[index - 1].endedAt > segment.startedAt);
+        if (invalidSegment || overlap || assignedDuration !== existingEntry.duration) {
             return res.status(400).json({ error: "Invalid time segments" });
         }
 
         const entries = await prisma.$transaction(async transaction => {
             const [firstSegment, ...remainingSegments] = segments;
 
-            const firstEntry = await transaction.timeEntry.update({
-                where: { id: existingEntry.id },
+            const updated = await transaction.timeEntry.updateMany({
+                where: { id: existingEntry.id, startedAt: null, duration: existingEntry.duration },
                 data: {
                     startedAt: firstSegment.startedAt,
                     endedAt: firstSegment.endedAt,
                     duration: firstSegment.duration
                 }
             });
+
+            if (!updated.count) return null;
+            const firstEntry = await transaction.timeEntry.findUnique({ where: { id: existingEntry.id } });
 
             const splitEntries = [];
 
@@ -425,6 +431,7 @@ export const assignTimeEntry = async (req, res) => {
             return [firstEntry, ...splitEntries];
         });
 
+        if (!entries) return res.status(409).json({ error: "Time entry is already assigned" });
         return res.json({
             entries,
             split: entries.length > 1
@@ -444,8 +451,6 @@ export const updateTimeEntry = async (req, res) => {
 
     try {
 
-        const timing = normalizeTimeEntryTiming(req.body);
-
         const existingEntry = await prisma.timeEntry.findUnique({
             where: { id: req.params.id }
         });
@@ -454,20 +459,35 @@ export const updateTimeEntry = async (req, res) => {
             return res.status(404).json({ error: "Time entry not found" });
         }
 
-        if (existingEntry.userId !== req.user.id && req.user.role !== "admin") {
+        if (existingEntry.userId !== req.user.id && !mayManageOtherUsers(req.user)) {
             return res.status(403).json({ error: "Not authorized" });
         }
 
-        const entry = await prisma.timeEntry.update({
-            where: { id: req.params.id },
-            data: {
-                projectId: req.body.projectId === undefined ? undefined : (req.authorizedProject?.id ?? null),
-                workType: req.body.workType,
-                customWorkType: req.body.customWorkType?.trim() || null,
-                ...timing
-            }
+        const entry = await prisma.$transaction(async db => {
+            const lock = `employee-time:${getTenantId()}:${existingEntry.userId}`;
+            await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))::text`;
+            const before = await db.timeEntry.findFirst({ where: { id: existingEntry.id } });
+            if (!before) return null;
+            const sameTiming = before.startedAt && before.endedAt && req.body.duration == null &&
+                +before.startedAt === Date.parse(req.body.startTime) && +before.endedAt === Date.parse(req.body.endTime);
+            const allowSeconds = Boolean((+before.startedAt % 60_000) || (+before.endedAt % 60_000));
+            const timing = sameTiming ? {} : normalizeTimeEntryTiming(req.body, { allowSeconds });
+            const updated = await db.timeEntry.update({
+                where: { id: before.id },
+                data: {
+                    projectId: req.body.projectId === undefined ? undefined : (req.authorizedProject?.id ?? null),
+                    workType: req.body.workType,
+                    customWorkType: req.body.customWorkType?.trim() || null,
+                    ...timing
+                }
+            });
+            await db.auditLog.create({ data: {
+                actorUserId: req.user.id, action: "project-time.update", entityType: "timeEntry", entityId: before.id,
+                metadata: JSON.parse(JSON.stringify({ before, after: updated }))
+            } });
+            return updated;
         });
-
+        if (!entry) return res.status(404).json({ error: "Time entry not found" });
         return res.json(entry);
 
     } catch (error) {
@@ -769,4 +789,21 @@ export async function createGeneratedTimeData(req,res){
 
     });
 
+}
+
+export async function deleteTimeEntry(req, res) {
+    const deleted = await prisma.$transaction(async db => {
+        const before = await db.timeEntry.findFirst({
+            where: { id: req.params.id, ...(!mayManageOtherUsers(req.user) ? { userId: req.user.id } : {}) }
+        });
+        if (!before) return false;
+        const result = await db.timeEntry.deleteMany({ where: { id: before.id } });
+        if (!result.count) return false;
+        await db.auditLog.create({ data: {
+            actorUserId: req.user.id, action: "project-time.delete", entityType: "timeEntry", entityId: before.id,
+            metadata: JSON.parse(JSON.stringify({ before }))
+        } });
+        return true;
+    });
+    return deleted ? res.status(204).end() : res.status(404).json({ message: "Projektzeit wurde nicht gefunden." });
 }

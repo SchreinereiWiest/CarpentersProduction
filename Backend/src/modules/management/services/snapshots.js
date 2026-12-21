@@ -1,3 +1,4 @@
+import { effectiveProjectTime } from "../../time-tracking/effective-project-time.js";
 import { ACTUAL_ASSET_FIELDS } from '../../../../../Engine/src/management/defaults/validation.defaults.mjs';
 import prisma from '../../../infrastructure/database/prisma.js';
 import { defaultConfig } from '../../../../../Engine/src/management/defaults/config.defaults.mjs';
@@ -9,13 +10,13 @@ import { readLegacyInventory } from './legacyInventory.js';
 import { READ_OPTIONS, TIME_ENTRY_SELECT } from './defaults/persistence.defaults.js';
 
 /** Lädt abgeschlossene Zeitberichte für aktuelles und vorheriges Geschäftsjahr mit Zeitzonenpuffer. */
-export function loadTimeEntries(db, year) {
+export async function loadTimeEntries(db, year) {
   const start = new Date(new Date(`${year - 1}-01-01T00:00:00Z`).getTime() - 86400000);
   const end = new Date(`${year + 2}-01-01T00:00:00Z`);
-  return db.timeEntry.findMany({
+  return effectiveProjectTime(db, await db.timeEntry.findMany({
     where: { projectId: { not: null }, startedAt: { gte: start, lt: end }, endedAt: { not: null }, duration: { gt: 0 } },
     select: TIME_ENTRY_SELECT,
-  });
+  }));
 }
 
 /** Liest Jahreskonfigurationen und Zeitberichte als konsistenten Snapshot; Altdaten nur vor der ersten Einrichtung. */

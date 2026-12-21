@@ -1,4 +1,6 @@
 import axios from "axios";
+import WorkTimeReportDialog from "./WorkTimeReportDialog.jsx";
+import { WorkTimeWorkspace } from "../../employees/personal.jsx";
 import WorkAssignmentsPanel from "../../assignments/WorkAssignmentsPanel.jsx";
 import { assignmentStatuses } from "../../assignments/workAssignmentApi.js";
 import { useMemo, useState } from "react";
@@ -27,6 +29,9 @@ const money = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR
 export default function ManagementOverview() {
   const { workspace, companySettings, year, busy, request, refresh } = useManagement();
   const navigate = useNavigate();
+  const [showTimeAccount, setShowTimeAccount] = useState(false);
+  const [showWorkReport, setShowWorkReport] = useState(false);
+  const [timeAccountDate, setTimeAccountDate] = useState(null);
   const [planning, setPlanning] = useState(false);
   const [assignmentError, setAssignmentError] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(() => workspace.employees.find(item => item.isActive)?.id || workspace.employees[0]?.id || "");
@@ -165,13 +170,35 @@ export default function ManagementOverview() {
           <p className="mt-1 text-sm text-gray-400">Arbeitszeit, Jahreskapazität, Urlaub und Gehalt je Mitarbeiter auswerten.</p>
         </div>
         <Field label="Mitarbeiter auswählen">
-          <select value={selectedEmployeeId} onChange={event => setSelectedEmployeeId(event.target.value)} className={`${inputClass} min-w-64`}>
+          <select value={selectedEmployeeId} onChange={event => { setSelectedEmployeeId(event.target.value); setTimeAccountDate(null); }} className={`${inputClass} min-w-64`}>
             {workspace.employees.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
           </select>
         </Field>
       </div>
 
       {selectedEmployee && <div className="mt-5 space-y-5">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-expanded={showTimeAccount} onClick={() => setShowTimeAccount(value => !value)}
+            className="rounded-lg border border-gray-600 px-4 py-2 text-sm hover:bg-gray-700">Zeitkonto / Überstunden</button>
+          <button type="button" onClick={() => setShowWorkReport(true)}
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-600 px-4 py-2 text-sm hover:bg-gray-700">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="size-4">
+              <path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 12h1" />
+            </svg>
+            Arbeitszeitnachweis
+          </button>
+        </div>
+        {showTimeAccount && <WorkTimeWorkspace key={`${selectedEmployeeId}:${timeAccountDate ?? ""}`} userId={selectedEmployeeId} manager
+          initialDate={timeAccountDate ?? (Number(today().slice(0, 4)) === Number(year) ? today() : `${year}-01-01`)}
+          initialTab={timeAccountDate ? "today" : "account"} settings={companySettings} />}
+        {showWorkReport && <WorkTimeReportDialog employeeId={selectedEmployeeId} employees={workspace.employees}
+          initialMonth={Number(today().slice(0, 4)) === Number(year) ? today().slice(0, 7) : `${year}-01`}
+          onClose={() => setShowWorkReport(false)} onOpenDays={(id, date) => {
+            setSelectedEmployeeId(id);
+            setTimeAccountDate(date);
+            setShowTimeAccount(true);
+            setShowWorkReport(false);
+          }} />}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Metric label="Produktive Stunden" value={hours(metrics.productiveMinutes)} />
           <Metric label="Unproduktive Stunden" value={hours(metrics.unproductiveMinutes)} />

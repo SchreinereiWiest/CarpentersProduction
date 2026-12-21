@@ -49,6 +49,9 @@ function createWorkTypeId(label, existingIds) {
 }
 
 function validateSettings(config) {
+    if (!Number.isSafeInteger(config.workTimeRetentionYears) || config.workTimeRetentionYears < 2) {
+        return "Die Aufbewahrungsfrist für Arbeitszeitdaten beträgt mindestens zwei Jahre.";
+    }
     for (const day of config.workWeek) {
         if (!day.enabled) continue;
         const dayStart = timeToMinutes(day.start);
@@ -363,8 +366,18 @@ export default function CompanySettingsPanel({ section } = {}) {
                 {(!section || section === "work") && <section className="rounded-xl border border-gray-700 bg-gray-800 p-5">
                     <div className="text-xs uppercase tracking-wide text-gray-500">Arbeitswoche und Tagespausen</div>
                     <p className="mt-2 text-sm text-gray-400">
-                        Jeder Tag besitzt eigene Arbeits- und Pausenzeiten. Diese Blöcke steuern Zeiterfassung, Jahreskapazität und die stündliche Urlaubsabrechnung.
+                        Jeder Tag besitzt eigene Soll-Arbeitszeiten und geplante Pausen. Persönliche Regelarbeitszeiten haben Vorrang.
                     </p>
+                    <label className="mt-4 flex min-h-11 items-center gap-2 text-sm text-gray-300">
+                        <input type="checkbox" checked={config.managementConfirmationRequired}
+                            onChange={event => setConfig(previous => ({ ...previous, managementConfirmationRequired: event.target.checked }))} />
+                        Tagesabschluss erfordert Bestätigung durch die Leitung
+                    </label>
+                    <label className="mt-4 block text-sm text-gray-300">Aufbewahrungsfrist für Arbeitszeitdaten in Jahren
+                        <input type="number" min="2" step="1" value={config.workTimeRetentionYears}
+                            onChange={event => setConfig(previous => ({ ...previous, workTimeRetentionYears: Number(event.target.value) }))}
+                            className="mt-1 block w-28 rounded border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white" />
+                    </label>
                     <div className="mt-4 space-y-4">
                         {config.workWeek.map(day => (
                             <div key={day.weekday} className={`rounded-xl border p-4 ${day.enabled ? "border-gray-700 bg-gray-900" : "border-gray-800 bg-gray-900/40"}`}>

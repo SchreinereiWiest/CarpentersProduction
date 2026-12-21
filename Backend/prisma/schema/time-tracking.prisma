@@ -30,3 +30,25 @@ model TimeEntry {
 // Freigegebene Nachkalkulationen bilden den tenantgebundenen Suchindex für
 // Projektähnlichkeit und Stundenprognosen. Große Projektdaten bleiben in S3;
 // objectReferences enthält ausschließlich ihre versionierten Objekt-Keys.
+
+model ProjectTimeSnap {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  date        DateTime  @db.Date
+  dayRevision Int       @map("day_revision")
+  fingerprint String
+  source      Json
+  allocations Json
+  options     Json
+  status      String
+  createdById String    @map("created_by") @db.Uuid
+  endedById   String?   @map("ended_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  employee TenantMembership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Restrict)
+
+  @@index([tenantId, userId, date, status])
+  @@map("project_time_snaps")
+}

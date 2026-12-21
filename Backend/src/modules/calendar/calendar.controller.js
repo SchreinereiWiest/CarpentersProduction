@@ -26,7 +26,8 @@ const typeLabels = {
   manufacturing: "Fertigung",
   installation: "Montage",
   appointment: "Termin",
-  "company-closed": "Betriebsfrei"
+  "company-closed": "Betriebsfrei",
+  holiday: "Feiertag"
 };
 
 const forbidden = message => {
@@ -161,6 +162,7 @@ export async function updateCalendarEvent(req, res) {
     forbidden("Du darfst diesen Termin nicht ändern.");
   }
 
+  await assertCalendarEventEditable(current.id);
   const normalized = normalizeCalendarEvent(req.body ?? {}, current);
   if (normalized.scope === "production" && !isAdmin(req)) {
     forbidden("Nur Administratoren dürfen die Produktionsplanung ändern.");
@@ -185,6 +187,12 @@ export async function deleteCalendarEvent(req, res) {
   if (current.scope === "production" ? !isAdmin(req) : current.ownerUserId !== req.user.id) {
     forbidden("Du darfst diesen Termin nicht löschen.");
   }
+  await assertCalendarEventEditable(current.id);
   await prisma.calendarEvent.delete({ where: { id: current.id } });
   return res.status(204).end();
+}
+
+async function assertCalendarEventEditable(id) {
+  const absence = await prisma.employeeAbsence.findFirst({ where: { calendarEventId: id }, select: { id: true } });
+  if (absence) forbidden("Diese Abwesenheit wird in der Arbeitszeiterfassung bearbeitet.");
 }

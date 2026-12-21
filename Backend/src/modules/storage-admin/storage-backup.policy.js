@@ -5,6 +5,12 @@ export const DATABASE_BACKUP = "database";
 export const SHOP_DATABASE_BACKUP = "shop-database";
 export const BACKUP_TYPES = new Set([FULL_BACKUP, DATABASE_BACKUP, SHOP_DATABASE_BACKUP]);
 
+// Restore ergänzt fehlende Arbeitszeitdaten und erhält im Ziel vorhandene Nachweise.
+export const PROTECTED_WORK_TIME_TABLES = Object.freeze([
+    "calendar_events", "management_employee_profiles", "company_work_schedules", "employee_schedules",
+    "work_intervals", "employee_absences", "work_day_revisions", "work_account_entries", "project_time_snaps"
+]);
+
 // Authentifizierungs-, Mitgliedschafts- und Lizenzdaten bleiben bewusst außerhalb
 // eines Betriebsdaten-Restores, damit ein Backup keinen Tenant aussperren kann.
 export const BACKUP_TABLES = Object.freeze([
@@ -26,6 +32,7 @@ export const BACKUP_TABLES = Object.freeze([
     "shop_catalog_entries",
     "shop_hardware_mappings",
     "time_entries",
+    ...PROTECTED_WORK_TIME_TABLES,
     "calculation_snapshots",
     "management_periods",
     "management_transactions",

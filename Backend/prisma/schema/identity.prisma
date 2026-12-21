@@ -12,6 +12,7 @@ model Tenant {
 
   customerImportBatches        CustomerImportBatch[]
   memberships                 TenantMembership[]
+  companyWorkSchedules        CompanyWorkSchedule[]
   license                     TenantLicense?
   syncMutations               SyncMutation[]
   shopConfiguration           ShopConfiguration?
@@ -92,6 +93,13 @@ model TenantMembership {
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+
+  workIntervals WorkInterval[]
+  employeeSchedules EmployeeSchedule[]
+  employeeAbsences EmployeeAbsence[]
+  workDayRevisions WorkDayRevision[]
+  workAccountEntries WorkAccountEntry[]
+  projectTimeSnaps ProjectTimeSnap[]
 
   @@unique([tenantId, userId])
   @@index([userId])

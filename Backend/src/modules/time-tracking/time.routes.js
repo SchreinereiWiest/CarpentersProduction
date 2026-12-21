@@ -1,8 +1,10 @@
 import { authenticate, requireFeature } from "../../middleware/auth.middleware.js";
 import express from "express";
+import employeeTimeRoutes from "./employee-time.routes.js";
 import {
     assignTimeEntry,
     createGeneratedTimeData,
+    deleteTimeEntry,
     getDayEntrys,
     getGeneratedTimeData,
     getOpenEntrys,
@@ -12,7 +14,12 @@ import {
 import { authorizeProject, authorizeProjectBody, authorizeTimeEntry, authorizeUserResource } from "../../middleware/resourceAuthorization.middleware.js";
 
 const router = express.Router();
-router.use(authenticate, requireFeature("work-preparation"));
+router.use(authenticate);
+router.use("/work", (req, res, next) => {
+    if (["manager", "admin"].includes(req.user.role) && req.license?.features?.includes("business-management")) return next();
+    return requireFeature("work-preparation")(req, res, next);
+}, employeeTimeRoutes);
+router.use(requireFeature("work-preparation"));
 
 router.get("/day/:date", getDayEntrys);
 
@@ -24,6 +31,7 @@ router.post("/new", authorizeProjectBody("projectId", { optional: true }), newTi
 router.patch("/:id/assign", authorizeTimeEntry(), assignTimeEntry);
 
 router.patch("/:id", authorizeTimeEntry(), authorizeProjectBody("projectId", { optional: true }), updateTimeEntry);
+router.delete("/:id", authorizeTimeEntry(), deleteTimeEntry);
 
 router.post("/uploadWeek/:id/:date", authorizeUserResource(), createGeneratedTimeData);
 

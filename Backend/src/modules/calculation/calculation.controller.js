@@ -1,3 +1,4 @@
+import { effectiveProjectTime } from "../time-tracking/effective-project-time.js";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { combineManagementHourlyRates } from "../../../../Engine/src/calculation/managementRates.mjs";
 import prisma from "../../infrastructure/database/prisma.js";
@@ -124,10 +125,10 @@ export async function getCalculationContext(req, res) {
   const mayUseCalculationRates = req.license?.features?.includes("calculation");
   const mayUseBusinessManagement = req.license?.features?.includes("business-management");
   const [currentTimeEntries, project, management, estimationSettings] = await Promise.all([
-    prisma.timeEntry.findMany({
+    prisma.$transaction(async db => effectiveProjectTime(db, await db.timeEntry.findMany({
       where: { projectId: req.params.id, duration: { gt: 0 } },
-      select: { workType: true, customWorkType: true, duration: true }
-    }),
+      select: { id: true, userId: true, startedAt: true, endedAt: true, workType: true, customWorkType: true, duration: true }
+    })), { isolationLevel: "RepeatableRead" }),
     prisma.project.findFirst({
       where: { id: req.params.id, deletedAt: null },
       select: {

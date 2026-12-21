@@ -7,6 +7,7 @@ export const CALENDAR_TYPES = new Set([
   "installation",
   "appointment",
   "company-closed",
+  "holiday",
   "vacation",
   "other"
 ]);

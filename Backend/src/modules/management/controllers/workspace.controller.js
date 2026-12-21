@@ -1,3 +1,4 @@
+import { activeProjectSnaps } from "../../time-tracking/effective-project-time.js";
 import { calculateHourlyRates, resolveMachineAllocation } from "../../../../../Engine/src/management/calculation/hourlyRates.mjs";
 import { defaultConfig } from "../../../../../Engine/src/management/defaults/config.defaults.mjs";
 import prisma, { systemPrisma } from "../../../infrastructure/database/prisma.js";
@@ -87,6 +88,17 @@ function timeSummaryForYear(year) {
         userId, workType, customWorkType, hasProject, minutes: _sum.duration || 0
       })));
     }
+    const snaps = await activeProjectSnaps(db, {
+      date: { gte: new Date(`${year}-01-01T00:00:00Z`), lt: new Date(`${year + 1}-01-01T00:00:00Z`) }
+    });
+    const key = row => JSON.stringify([row.userId, row.workType, row.customWorkType, row.hasProject]);
+    const summariesByKey = new Map(summaries.map(row => [key(row), row]));
+    for (const snap of snaps) {
+      for (const [index, source] of snap.source.entries()) {
+        const row = summariesByKey.get(key({ ...source, userId: snap.userId, hasProject: Boolean(source.projectId) }));
+        if (row) row.minutes += snap.allocations[index].duration - source.duration;
+      }
+    }
     return summaries;
   }, READ_OPTIONS);
 }
@@ -135,7 +147,7 @@ export async function getManagementWorkspace(req, res) {
     prisma.managementEmployeeProfile.findMany({ where: { year } }),
     timeSummaryForYear(year),
     prisma.calendarEvent.findMany({
-      where: { type: { in: ["vacation", "company-closed"] }, startAt: { lt: nextYearStart }, endAt: { gt: yearStart } },
+      where: { type: { in: ["vacation", "company-closed", "holiday"] }, startAt: { lt: nextYearStart }, endAt: { gt: yearStart } },
       select: { id: true, ownerUserId: true, type: true, title: true, startAt: true, endAt: true, allDay: true },
       orderBy: { startAt: "asc" }
     }),

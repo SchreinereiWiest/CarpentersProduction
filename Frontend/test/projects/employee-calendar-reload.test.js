@@ -93,4 +93,21 @@ describe("Mitarbeiterkalender beim Neuladen", () => {
             expect.objectContaining({ id: "entry-1", date: "2026-10-19" })
         );
     });
+    it("behält gespeicherte Blöcke nach einer Änderung der Sollzeiten", async () => {
+        const original = calendar();
+        const saved = createWeek(original, 0);
+        const changed = calendar();
+        changed.companySettings.workWeek = changed.companySettings.workWeek.map(day => ({
+            ...day, start: "08:00", breaks: [{ start: "10:00", end: "10:15" }]
+        }));
+        saved[0].blocks[0].slots = [{ id: "historisch", free: false, duration: 30 }];
+        cacheMocks.getGlobalFile.mockResolvedValueOnce(saved);
+
+        const result = await loadWeek({ id: "user-1" }, changed, 0);
+
+        expect(result.weekData[0].blocks[0]).toMatchObject({
+            start: "07:00", end: "12:00", slots: [{ id: "historisch", date: "2026-10-19" }]
+        });
+    });
+
 });

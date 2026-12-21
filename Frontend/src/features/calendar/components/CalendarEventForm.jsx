@@ -17,7 +17,8 @@ const productionTypes = [
   ["manufacturing", "Fertigung"],
   ["installation", "Montage"],
   ["appointment", "Einzeltermin"],
-  ["company-closed", "Betriebsfrei"]
+  ["company-closed", "Betriebsfrei"],
+  ["holiday", "Feiertag"]
 ];
 
 const personalTypes = [

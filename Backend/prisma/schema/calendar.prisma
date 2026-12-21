@@ -24,6 +24,7 @@ model CalendarEvent {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  employeeAbsence       EmployeeAbsence?
   managementAssignment ManagementAssignment?
   managementSchedule   ManagementProjectSchedule? @relation("ManagementScheduleCalendarEvent")
 

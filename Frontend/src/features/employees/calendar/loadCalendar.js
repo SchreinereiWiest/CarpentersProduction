@@ -51,7 +51,7 @@ export async function loadWeek(userId, Cal, weekOffset) {
         const { data: calendarData } = await axios.get("/api/calendar/events", {
             params: { from: weekStart.toISOString(), to: rangeEnd.toISOString() }
         });
-        const companyDays = (calendarData.events || []).filter(event => event.type === "company-closed");
+        const companyDays = (calendarData.events || []).filter(event => ["company-closed", "holiday"].includes(event.type));
         emptyWeek = emptyWeek.map(day => {
             const start = new Date(`${day.date}T00:00:00`);
             const end = new Date(start);
@@ -90,16 +90,14 @@ export function normalizeWeekDates(storedWeek, emptyWeek) {
             day: templateDay.day,
             date: templateDay.date,
             dayOffReason: templateDay.dayOffReason,
-            blocks: templateDay.blocks.map(templateBlock => {
-                const storedBlock = storedDay.blocks?.find(block => block.start === templateBlock.start && block.end === templateBlock.end);
-                return {
-                ...templateBlock,
-                slots: (storedBlock?.slots ?? templateBlock.slots).map(slot => ({
+            blocks: (storedDay.blocks ?? templateDay.blocks).map((storedBlock, block) => ({
+                ...storedBlock,
+                slots: (storedBlock.slots ?? []).map(slot => ({
                     ...slot,
-                    position: { ...slot.position, day: templateDay.day, block: Number(String(templateBlock.id).split("-").at(-1)) },
+                    position: { ...slot.position, day: templateDay.day, block },
                     date: templateDay.date
                 }))
-            };})
+            }))
         };
     });
 }
