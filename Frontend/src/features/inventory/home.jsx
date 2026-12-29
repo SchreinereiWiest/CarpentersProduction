@@ -37,6 +37,7 @@ function ShowStorage() {
 
 const user = useAuth()?.user;
 const canRelease = user?.features?.includes("shop");
+const canDelete = ["admin", "manager"].includes(user?.role);
 const tenantId = user?.tenant?.id ?? null;
 const columnCount = canRelease ? 7 : 6;
 const [materials, setMaterials] =
@@ -214,6 +215,10 @@ return (
                     ...(linkedEdge ? [linkedEdge] : [])
                 ]);
             }}
+            onDeleted={canDelete ? (id, updatedPlates) => {
+                const byId = new Map(updatedPlates.map(plate => [plate.id, plate]));
+                setMaterials(previous => previous.filter(item => item.id !== id).map(item => byId.get(item.id) ?? item));
+            } : undefined}
 
             />
 

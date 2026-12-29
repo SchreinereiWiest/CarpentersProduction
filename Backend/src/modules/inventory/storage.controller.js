@@ -120,6 +120,34 @@ const saveMaterial = async (req, res) => {
 export const createMaterial = saveMaterial;
 export const updateMaterial = saveMaterial;
 
+export const deleteMaterial = async (req, res) => {
+    const { id } = req.params;
+    if (!UUID_PATTERN.test(id)) return res.status(400).json({ error: "Ungültige Material-ID." });
+
+    try {
+        const updatedPlates = await prisma.$transaction(async transaction => {
+            const plates = await transaction.material.updateManyAndReturn({
+                where: { edgeMaterialId: id },
+                data: {
+                    edgeMaterialId: null,
+                    edgeArticleNumber: null,
+                    edgePricePerMeter: null,
+                    edgePurchaseLength: 75,
+                    edgeSupplierId: null
+                }
+            });
+            await transaction.material.delete({ where: { id }, select: { id: true } });
+            return plates;
+        });
+        res.json({ id, updatedPlates });
+    } catch (error) {
+        if (error.code === "P2025") return res.status(404).json({ error: "Material wurde nicht gefunden." });
+        if (error.code === "P2003") return res.status(409).json({ error: "Das Material ist verknüpft. Lade das Lager neu und versuche es erneut." });
+        console.error("Fehler beim Löschen des Materials:", error);
+        res.status(500).json({ error: "Material konnte nicht gelöscht werden." });
+    }
+};
+
 export const updateMaterialQuantity = async (req, res) => {
     try {
         const { id } = req.params;

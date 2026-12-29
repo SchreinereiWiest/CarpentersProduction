@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import axios from "axios";
 import { loadShopSettings } from "../purchasing/procurementApi.js";
 import { normalizeShopSettings } from "@Engine/procurement/procurement.js";
+import { ConfirmDialog } from "../../shared/components/ui/WorkspaceDialog.jsx";
 
 const inputClass = "w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-white focus:border-blue-500";
 const secondaryClass = "rounded-lg border border-gray-600 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700";
@@ -121,7 +122,7 @@ function MaterialFields({ kind, draft, setDraft, suppliers }) {
     );
 }
 
-export function MaterialModal({ onClose, onSaved, material = null }) {
+export function MaterialModal({ onClose, onSaved, onDeleted, material = null }) {
     const [kind, setKind] = useState(material?.kind ?? "plate");
     const [plate, setPlate] = useState(() => plateDraft(material));
     const [edge, setEdge] = useState(() => edgeDraft(material?.kind === "edge" ? material : null));
@@ -130,9 +131,15 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
     const [edgeToLink, setEdgeToLink] = useState(null);
     const [suppliers, setSuppliers] = useState([]);
     const [saving, setSaving] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [deleting, setDeleting] = useState(false);
     const [error, setError] = useState("");
     const dialogRef = useRef(null);
     const titleId = useId();
+    const busy = saving || deleting;
+    const isEdge = kind === "edge";
+    const materialLabel = isEdge ? "Kante" : "Material";
+    const deleteLabel = `${materialLabel} löschen`;
 
     useEffect(() => {
         const dialog = dialogRef.current;
@@ -156,7 +163,7 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
 
     const handleSubmit = async event => {
         event.preventDefault();
-        if (saving) return;
+        if (busy || confirmDelete) return;
         setError("");
         const draft = editingLinkedEdge ? linkedDraft : kind === "edge" ? edge : plate;
         if (!draft.name.trim() || (editingLinkedEdge || kind === "edge") && !draft.materialNumber.trim()) {
@@ -187,25 +194,41 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
         }
     };
 
+    const handleDelete = async () => {
+        if (busy) return;
+        setDeleting(true);
+        setError("");
+        try {
+            const { data } = await axios.delete(`/api/materials/${material.id}`);
+            onDeleted(data.id, data.updatedPlates);
+            onClose();
+        } catch (deleteError) {
+            setConfirmDelete(false);
+            setError(deleteError.response?.data?.error || "Material konnte nicht gelöscht werden.");
+        } finally {
+            setDeleting(false);
+        }
+    };
+
     const cancel = () => {
-        if (saving) return;
+        if (busy) return;
         if (editingLinkedEdge) {
             setEditingLinkedEdge(false);
             setError("");
         } else onClose();
     };
 
-    return (
+    return <>
         <dialog ref={dialogRef} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); cancel(); }}
             className="fixed inset-0 m-auto max-h-[90dvh] w-11/12 max-w-2xl overflow-y-auto rounded-xl border border-gray-700 bg-gray-800 text-white backdrop:bg-black/70">
             <header className="flex items-center justify-between border-b border-gray-700 px-5 py-4">
                 <h2 id={titleId} className="text-lg font-semibold">
-                    {editingLinkedEdge ? "Kante zur Platte erstellen" : material ? "Material bearbeiten" : "Material erstellen"}
+                    {editingLinkedEdge ? "Kante zur Platte erstellen" : material ? `${materialLabel} bearbeiten` : "Material erstellen"}
                 </h2>
-                <button type="button" onClick={cancel} disabled={saving} aria-label="Schließen" className={secondaryClass}>×</button>
+                <button type="button" onClick={cancel} disabled={busy} aria-label="Schließen" className={secondaryClass}>×</button>
             </header>
             <form onSubmit={handleSubmit} className="space-y-5 p-5">
-                <fieldset disabled={saving} className="space-y-5">
+                <fieldset disabled={busy} className="space-y-5">
                     {!material && !editingLinkedEdge && (
                         <div className="flex gap-2" role="group" aria-label="Materialart">
                             {[["plate", "Platte"], ["edge", "Kante"]].map(([value, label]) => (
@@ -244,15 +267,26 @@ export function MaterialModal({ onClose, onSaved, material = null }) {
                     )}
                 </fieldset>
                 {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-                <footer className="flex justify-end gap-3">
-                    <button type="button" disabled={saving} onClick={cancel} className={secondaryClass}>Abbrechen</button>
-                    <button type="submit" disabled={saving} className={primaryClass}>
+                <footer className="flex flex-wrap justify-end gap-3">
+                    {material && onDeleted && !editingLinkedEdge && (
+                        <button type="button" className="ui-button ui-button--danger mr-auto" disabled={busy}
+                            onClick={() => setConfirmDelete(true)}>{deleteLabel}</button>
+                    )}
+                    <button type="button" disabled={busy} onClick={cancel} className={secondaryClass}>Abbrechen</button>
+                    <button type="submit" disabled={busy} className={primaryClass}>
                         {editingLinkedEdge ? "Kante übernehmen" : saving ? "Speichert …" : "Material speichern"}
                     </button>
                 </footer>
             </form>
         </dialog>
-    );
+        {confirmDelete && (
+            <ConfirmDialog title={`${deleteLabel}?`} confirmLabel={deleteLabel} busy={deleting}
+                onCancel={() => setConfirmDelete(false)} onConfirm={handleDelete}>
+                „{material.name}“ wird dauerhaft aus dem Lager gelöscht.
+                {isEdge && " Dabei werden die Zuordnungen dieser Kante zu Platten entfernt."}
+            </ConfirmDialog>
+        )}
+    </>;
 }
 
 export default MaterialModal;

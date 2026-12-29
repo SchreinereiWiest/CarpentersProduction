@@ -52,7 +52,7 @@ test("Material- und Shop-Controller aktualisieren Lagerpreise mandantenbezogen",
 
     const { default: prisma, systemPrisma } = await import("../src/infrastructure/database/prisma.js");
     const { runWithTenant } = await import("../src/infrastructure/database/tenant-context.js");
-    const { createMaterial, getMaterials, releaseMaterial, updateMaterial } = await import("../src/modules/inventory/storage.controller.js");
+    const { createMaterial, deleteMaterial, getMaterials, releaseMaterial, updateMaterial } = await import("../src/modules/inventory/storage.controller.js");
     const { fetchArticleCatalog, getArticleCatalog, saveArticleCatalog, saveBrowserArticleCatalogResults } =
         await import("../src/modules/purchasing/article-catalog.controller.js");
 
@@ -163,6 +163,32 @@ test("Material- und Shop-Controller aktualisieren Lagerpreise mandantenbezogen",
             ["released", "Stk.", 3, 90, plateSupplier.id]
         ]);
         assert.equal(await runWithTenant({ tenantId }, () => prisma.material.findFirst({ where: { id: linkedEdge.id } })).then(item => item.quantity), null);
+
+        assert.equal((await call(tenantId, deleteMaterial, null, { id: "ungültig" })).statusCode, 400);
+        assert.equal((await call(otherTenantId, deleteMaterial, null, { id: linkedEdge.id })).statusCode, 404);
+        const secondPlate = await runWithTenant({ tenantId }, () => prisma.material.create({
+            data: {
+                name: "Zweite Platte", width: 2800, height: 2070, edgeMaterialId: linkedEdge.id,
+                edgeArticleNumber: "Alt-KA-42", edgePricePerMeter: 0.8, edgeSupplierId: edgeSupplier.id,
+                edgePurchaseLength: 50
+            }
+        }));
+        const deletedPlate = await call(tenantId, deleteMaterial, null, { id: linkedPlate.id });
+        assert.equal(deletedPlate.statusCode, 200);
+        assert.deepEqual(deletedPlate.data.updatedPlates, []);
+        const deletedEdge = await call(tenantId, deleteMaterial, null, { id: linkedEdge.id });
+        assert.equal(deletedEdge.statusCode, 200);
+        assert.deepEqual(deletedEdge.data.updatedPlates.map(item => item.id), [secondPlate.id]);
+        const remaining = (await call(tenantId, getMaterials)).data.materials;
+        assert.equal(remaining.some(item => item.id === linkedEdge.id || item.id === linkedPlate.id), false);
+        const unlinked = remaining.find(item => item.id === secondPlate.id);
+        assert.equal(unlinked.edgeMaterialId, null);
+        assert.equal(unlinked.edgeArticleNumber, null);
+        assert.equal(unlinked.edgePricePerMeter, null);
+        assert.equal(unlinked.edgeSupplierId, null);
+        assert.equal(unlinked.edgePurchaseLength, 75);
+        assert.equal(await runWithTenant({ tenantId }, () => prisma.nonProjectPurchase.count()), purchases.length);
+        assert.equal((await call(tenantId, deleteMaterial, null, { id: linkedEdge.id })).statusCode, 404);
 
     } finally {
         for (const tenantId of tenants) {
