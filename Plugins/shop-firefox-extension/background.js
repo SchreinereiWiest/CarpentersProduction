@@ -136,6 +136,15 @@ const belongsToConnection = (job, connection) => !job?.scope ? !connection?.key 
 const fromSidebar = sender => !sender.tab ||
     (typeof sender.url === "string" && sender.url === browser.runtime.getURL?.("sidebar/sidebar.html"));
 
+const purchasingSenderOrigin = sender => {
+    // Nach einer In-App-Navigation enthält sender.url in Firefox noch die ursprüngliche Dokumentadresse.
+    const url = sender.tab?.url || sender.url;
+    if (!url) return "";
+    if (sender.frameId > 0 || !isPurchasingPage(url)) return null;
+    const origin = new URL(url).origin;
+    return sender.url && new URL(sender.url).origin !== origin ? null : origin;
+};
+
 const detectCurrentShop = async shops => {
     try {
         const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -586,10 +595,9 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
     if (message?.type === "CONFIGURE_SHOPS") {
         if (!Number.isInteger(sender.tab?.id)) throw new Error("CarpentersProduction-Tab wurde nicht erkannt");
         const shops = sanitizeKnownShops(message.shops);
-        const tabUrl = sender.url || sender.tab.url;
+        const origin = purchasingSenderOrigin(sender);
         const scope = cleanText(message.scope, 90);
-        const origin = tabUrl ? new URL(tabUrl).origin : "";
-        if (tabUrl && (!isPurchasingPage(tabUrl) || !/^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(scope))) return;
+        if (origin === null || (origin && !/^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(scope))) return;
         const key = scope && origin ? `${origin}|${scope}` : "";
         const previous = await readStored();
         const job = previous[JOB_KEY];
@@ -637,9 +645,9 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
     if (message?.type === "START_JOB") {
         const stored = await readStored();
         const connection = stored[APP_CONNECTION_KEY];
-        const fromUrl = sender.url || sender.tab?.url;
-        if (fromUrl && (!isPurchasingPage(fromUrl) || connection?.origin !== new URL(fromUrl).origin ||
-            connection?.scope !== message.scope || !connection?.canEdit)) {
+        const origin = purchasingSenderOrigin(sender);
+        if (origin === null || (origin && (connection?.origin !== origin ||
+            connection?.scope !== message.scope || !connection?.canEdit))) {
             throw new Error("Bitte den Abruf in der verbundenen Carpenters-Sitzung starten");
         }
         const current = stored[JOB_KEY];

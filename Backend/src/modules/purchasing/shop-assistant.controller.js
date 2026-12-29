@@ -7,7 +7,7 @@ const ACTION = "shop.browser-capture";
 const FIELD_LIMITS = { name: 500, sku: 120, description: 20000, category: 250, unit: 50, imageUrl: 2048 };
 const SOURCES = new Set(["manual", "generic", "haefele"]);
 const text = (value, limit) => typeof value === "string" ? value.trim().slice(0, limit) : "";
-const skuKey = value => String(value ?? "").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+export const skuKey = value => String(value ?? "").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const reject = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
 const serializeArticle = article => ({
@@ -58,7 +58,7 @@ export const searchAssistantArticles = assistantHandler(async req => {
     return { items: articles.slice(0, 20).map(serializeArticle), hasMore: articles.length > 20 };
 });
 
-async function lookupSku(db, tenantId, supplierId, sku) {
+export async function lookupSku(db, tenantId, supplierId, sku) {
     // All reads, including the normalized lookup, are scoped to this tenant.
     // The existing data may contain duplicates. Report those as a choice.
     const normalized = skuKey(sku);
@@ -95,7 +95,7 @@ export const previewAssistantArticle = assistantHandler(async req => {
     });
 });
 
-function readPatch(value) {
+export function readPatch(value) {
     if (!value || Array.isArray(value) || typeof value !== "object") throw reject(400, "Freigegebene Felder fehlen.");
     const patch = {};
     for (const [field, raw] of Object.entries(value)) {
@@ -127,7 +127,7 @@ const receipt = async (db, id, userId, signature) => {
     return saved?.metadata?.result;
 };
 
-export const applyAssistantArticle = assistantHandler(async req => {
+export async function saveAssistantArticle(req, database = prisma, { integration = false } = {}) {
     const { scope, submissionId, supplierId, articleId, revision, extractor, intent } = req.body ?? {};
     assertAssistantScope(req, scope);
     const sku = text(req.body.sku, 120);
@@ -143,7 +143,9 @@ export const applyAssistantArticle = assistantHandler(async req => {
         Object.entries(patch).sort(([left], [right]) => left.localeCompare(right))
     ])).digest("hex");
     try {
-        return await prisma.$transaction(async db => {
+        return await database.$transaction(async db => {
+            const lock = `shop-article:${req.tenant.id}:${supplierId}`;
+            await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`;
             const previousReceipt = await receipt(db, submissionId, req.user.id, signature);
             if (previousReceipt) return previousReceipt;
             const supplier = await db.supplier.findFirst({ where: { id: supplierId } });
@@ -170,7 +172,9 @@ export const applyAssistantArticle = assistantHandler(async req => {
                 }
             }
 
-            const stamp = { webLastCheckedAt: new Date(), ...(source ? { webSourceUrl: source.href } : {}) };
+            const stamp = integration
+                ? (patch.netPrice === undefined ? {} : { webLastCheckedAt: null, webSourceUrl: null })
+                : { webLastCheckedAt: new Date(), ...(source ? { webSourceUrl: source.href } : {}) };
             let article = null;
             if (intent === "shop") {
                 if (patch.groupId && !await db.shopArticleGroup.findFirst({ where: { id: patch.groupId } })) {
@@ -201,7 +205,7 @@ export const applyAssistantArticle = assistantHandler(async req => {
             } else if (!entry) {
                 if (!patch.name && !article) throw reject(400, "Für die Vormerkung ist eine Bezeichnung erforderlich.");
                 entry = await db.shopCatalogEntry.create({
-                    data: { supplierId, sku: article?.sku || sku, name: article?.name || patch.name, shopArticleId: article?.id, origin: "extension" }
+                    data: { supplierId, sku: article?.sku || sku, name: article?.name || patch.name, shopArticleId: article?.id, origin: integration ? "integration" : "extension" }
                 });
             }
 
@@ -215,15 +219,20 @@ export const applyAssistantArticle = assistantHandler(async req => {
             await db.auditLog.create({ data: {
                 id: submissionId, actorUserId: req.user.id, action: ACTION, entityType: article ? "ShopArticle" : "ShopCatalogEntry",
                 entityId: article?.id || entry.id,
-                metadata: { signature, supplierId, sku, sourceUrl: source?.href || null, extractor, old, patch, result }
+                metadata: integration ? {
+                    signature, supplierId, extractor, result,
+                    ...(patch.netPrice !== undefined && { price: { from: old.netPrice, to: patch.netPrice, unit: article?.unit } })
+                } : { signature, supplierId, sku, sourceUrl: source?.href || null, extractor, old, patch, result }
             } });
             return result;
         }, { isolationLevel: "Serializable" });
     } catch (error) {
         if (["P2002", "P2034"].includes(error.code)) {
-            const previousReceipt = await receipt(prisma, submissionId, req.user.id, signature);
+            const previousReceipt = await receipt(database, submissionId, req.user.id, signature);
             if (previousReceipt) return previousReceipt;
         }
         throw error;
     }
-});
+}
+
+export const applyAssistantArticle = assistantHandler(req => saveAssistantArticle(req));

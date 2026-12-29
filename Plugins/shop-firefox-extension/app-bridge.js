@@ -4,16 +4,17 @@
     if (globalThis.__carpentersProductFetchBridgeLoaded) return;
     globalThis.__carpentersProductFetchBridgeLoaded = true;
     const CHANNEL = "carpenters:product-fetch";
+    const isPurchasingPage = () => /^\/Purchasing\/?$/i.test(window.location.pathname);
 
-    const sendToApplication = message => window.postMessage({
-        channel: CHANNEL,
-        direction: "to-application",
-        message
-    }, window.location.origin);
+    const sendToApplication = message => {
+        if (!isPurchasingPage()) return;
+        window.postMessage({ channel: CHANNEL, direction: "to-application", message }, window.location.origin);
+    };
 
     window.addEventListener("message", event => {
         if (event.source !== window || event.origin !== window.location.origin) return;
         if (event.data?.channel !== CHANNEL || event.data?.direction !== "to-extension") return;
+        if (!isPurchasingPage()) return;
         const message = event.data.message;
         if (!message || typeof message !== "object") return;
         if (message.type === "ping") {

@@ -147,12 +147,16 @@ function presentWorkDraft(draft, day, revision) {
     return { intervals, gaps, netMinutes, hasOpenIntervals, fingerprint };
 }
 
+export function lockEmployeeTime(db, tenantId, userId) {
+    const lock = `employee-time:${tenantId}:${userId}`;
+    return db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))::text`;
+}
+
 export async function timeMutation(req, userId, operation, handler) {
     const requestId = req.get("Idempotency-Key");
     if (requestId) requiredId(requestId);
     return prisma.$transaction(async db => {
-        const lock = `employee-time:${req.tenant.id}:${userId}`;
-        await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))::text`;
+        await lockEmployeeTime(db, req.tenant.id, userId);
         const key = createHash("sha256").update(JSON.stringify(orderedJson({
             userId, operation, params: req.params, body: req.body ?? {}
         }))).digest("hex");

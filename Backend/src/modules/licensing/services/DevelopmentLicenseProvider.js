@@ -5,7 +5,8 @@ const DEVELOPMENT_FEATURES = [
     "work-preparation",
     "calculation",
     "shop",
-    "business-management"
+    "business-management",
+    "service-api"
 ];
 
 /**

@@ -10,6 +10,19 @@ describe("Settings-Center", () => {
     ]);
   });
 
+  it("zeigt API-Einstellungen lizenzierten Admins und trennt eingehende Zugänge von KI-Anbietern", () => {
+    const licensed = { ...admin, features: [...admin.features, "service-api"] };
+    const groups = allowedSettings(licensed);
+    expect(groups.find(group => group.id === "security").pages.map(page => page.id)).toEqual([
+      "api-access", "api-profiles", "api-delegations", "api-privacy", "api-approvals", "api-audit"
+    ]);
+    expect(searchSettings(groups, "hermes").map(page => page.id)).toEqual(["api-access"]);
+    expect(resolveSettingsPage(new URLSearchParams("setting=api-audit"), licensed).id).toBe("api-audit");
+    expect(resolveSettingsPage(new URLSearchParams("section=advanced&tab=ai"), licensed).id).toBe("ai");
+    expect(resolveSettingsPage(new URLSearchParams("setting=api-audit"), admin).id).toBe("appearance");
+    expect(allowedSettings({ ...licensed, role: "manager" }).some(group => group.id === "security")).toBe(false);
+  });
+
   it.each([
     ["section=userInterface&uitab=home", "dashboard"],
     ["section=userInterface&uitab=workspace", "workspace"],

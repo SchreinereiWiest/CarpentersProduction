@@ -255,9 +255,8 @@ async function handleAssistantMessage(message, sender) {
         const request = ASSISTANT_RPC.get(message.requestId);
         if (!request) return;
         const connection = request.connection;
-        const url = sender.url || sender.tab?.url;
-        if (sender.tab?.id !== connection.appTabId || !url || !isPurchasingPage(url) ||
-            new URL(url).origin !== connection.origin || message.scope !== connection.scope) return;
+        if (sender.tab?.id !== connection.appTabId || purchasingSenderOrigin(sender) !== connection.origin ||
+            message.scope !== connection.scope) return;
         if (message.error) request.reject(new Error(cleanText(message.error, 1200)));
         else request.resolve(message.result);
         return;

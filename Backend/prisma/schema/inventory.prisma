@@ -241,6 +241,8 @@ model PurchaseList {
   id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId String @map("tenant_id") @db.Uuid
 
+  projectId   String? @map("project_id") @db.Uuid
+  project     Project? @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Restrict)
   name        String
   description String?
   category    String?
@@ -251,6 +253,7 @@ model PurchaseList {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@unique([tenantId, id])
+  @@index([tenantId, projectId])
   @@index([name])
   @@index([category])
   @@map("purchase_lists")

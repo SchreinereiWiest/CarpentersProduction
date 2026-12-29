@@ -42,6 +42,14 @@ function postalPreference(value) {
   throw new CrmValidationError("Für die Postadresse bitte Ja, Nein oder ein leeres Feld verwenden.");
 }
 
+export function normalizeCustomerEmail(value) {
+  const email = value?.trim().toLowerCase() || null;
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new CrmValidationError("E-Mail-Adresse ist ungültig.");
+  }
+  return email;
+}
+
 function normalizeImportedCustomer(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) {
     throw new CrmValidationError("Ungültige Kontaktzeile.");
@@ -51,10 +59,7 @@ function normalizeImportedCustomer(row) {
   if (!names.firstName && !names.lastName && !customer.companyName) {
     throw new CrmValidationError("Name oder Firma fehlt.");
   }
-  customer.email = customer.email?.toLowerCase() ?? null;
-  if (customer.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email)) {
-    throw new CrmValidationError("E-Mail-Adresse ist ungültig.");
-  }
+  customer.email = normalizeCustomerEmail(customer.email);
   const salutation = optionalText(row.salutation, "salutation", "Anrede", 20)?.toLowerCase().replace(/\.$/, "") ?? null;
   const correspondence = customerCorrespondenceData({ ...row, salutation: salutationAliases.get(salutation) ?? salutation });
   const { address, preferred } = firstCustomerAddress({

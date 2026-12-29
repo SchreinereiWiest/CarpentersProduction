@@ -31,6 +31,7 @@ model Tenant {
   commercialDocuments         CommercialDocument[]
   workAssignments             WorkAssignment[]
   praxisNestingJobs           PraxisNestingJob[]
+  serviceAccounts             ServiceAccount[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -94,6 +95,7 @@ model TenantMembership {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  externalIdentityBindings ExternalIdentityBinding[]
   workIntervals WorkInterval[]
   employeeSchedules EmployeeSchedule[]
   employeeAbsences EmployeeAbsence[]

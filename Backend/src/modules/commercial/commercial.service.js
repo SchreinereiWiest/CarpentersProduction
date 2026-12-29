@@ -5,23 +5,32 @@ import { GetObjectCommand } from "@aws-sdk/client-s3";
 import prisma from "../../infrastructure/database/prisma.js";
 import { s3Download } from "../../infrastructure/storage/s3.js";
 
-const streamToString = async body => {
+const streamToString = async (body, limit) => {
   if (!body) return "";
-  if (typeof body.transformToString === "function") return body.transformToString("utf-8");
+  if (!limit && typeof body.transformToString === "function") return body.transformToString("utf-8");
   const chunks = [];
-  for await (const chunk of body) chunks.push(Buffer.from(chunk));
+  let size = 0;
+  for await (const chunk of body) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (limit && size > limit) throw new RangeError("Commercial source exceeds limit");
+    chunks.push(bytes);
+  }
   return Buffer.concat(chunks).toString("utf-8");
 };
 
-const readJson = async file => {
+const readJson = async (file, options = {}) => {
   if (!file?.storageObject?.objectKey) return null;
   try {
-    const object = await s3Download.send(new GetObjectCommand({
+    if (options.maxBytes && file.fileSize > options.maxBytes) throw new RangeError("Commercial source exceeds limit");
+    const client = options.client ?? s3Download;
+    const object = await client.send(new GetObjectCommand({
       Bucket: file.storageObject.bucketName || process.env.S3_BUCKET,
       Key: file.storageObject.objectKey
-    }));
-    return JSON.parse(await streamToString(object.Body));
+    }), options.signal ? { abortSignal: options.signal } : undefined);
+    return JSON.parse(await streamToString(object.Body, options.maxBytes));
   } catch (error) {
+    if (options.strict) throw Object.assign(new Error("Commercial source unavailable"), { statusCode: 424 });
     console.warn(`Kommissionsquelle ${file.fileName} konnte nicht gelesen werden`, error.message);
     return null;
   }
@@ -42,12 +51,12 @@ const presentShopItem = (item, project) => ({
   total: money((Number(item?.quantity) || 0) * (Number(item?.netPrice) || 0))
 });
 
-export async function loadProjectsCommercialData(projects) {
+export async function loadProjectsCommercialData(projects, options) {
   return Promise.all(projects.map(async project => {
     const files = Object.fromEntries((project.files || []).map(file => [file.fileName, file]));
     const [calculation, procurement] = await Promise.all([
-      readJson(files["calculation.json"]),
-      readJson(files["procurement.json"])
+      readJson(files["calculation.json"], options),
+      readJson(files["procurement.json"], options)
     ]);
     const preferred = calculation?.preMode === "full"
       ? calculation?.results?.full
@@ -71,8 +80,8 @@ export async function loadProjectsCommercialData(projects) {
   }));
 }
 
-export async function loadCommissionWorkspace(id) {
-  const commission = await prisma.commission.findFirst({
+export async function loadCommissionWorkspace(id, db = prisma, options) {
+  const commission = await db.commission.findFirst({
     where: { id },
     include: {
       customer: { select: { id: true, firstName: true, lastName: true, companyName: true, customerNumber: true, addresses: { where: { deletedAt: null } } } },
@@ -94,7 +103,7 @@ export async function loadCommissionWorkspace(id) {
     error.code = "COMMISSION_NOT_FOUND";
     throw error;
   }
-  const projects = await loadProjectsCommercialData(commission.projects);
+  const projects = await loadProjectsCommercialData(commission.projects, options);
   return {
     ...commission,
     projects,
@@ -109,18 +118,22 @@ export async function loadCommissionWorkspace(id) {
   };
 }
 
-export async function sourceItems({ customerId, projectId, commissionId }) {
+export async function sourceItems({ customerId, projectId, commissionId }, db = prisma, options) {
   if (projectId && commissionId) {
     const error = new Error("Ein Beleg kann entweder einem Projekt oder einer Kommission zugeordnet werden.");
     error.statusCode = 400;
     throw error;
   }
   if (commissionId) {
-    const workspace = await loadCommissionWorkspace(commissionId);
+    const workspace = await loadCommissionWorkspace(commissionId, db, options);
     if (workspace.customerId !== customerId) {
       const error = new Error("Die Kommission gehört nicht zu diesem Kunden.");
       error.statusCode = 400;
       throw error;
+    }
+    if (options?.strict && workspace.projects.some(project => !project.calculationAvailable
+        && workspace.calculation?.projectPrices?.[project.id] == null)) {
+      throw Object.assign(new Error("Commercial calculation missing"), { statusCode: 409 });
     }
     const savedPrices = workspace.calculation?.projectPrices || {};
     const sourcePrices = workspace.projects.map(project => money(savedPrices[project.id] ?? project.netSellingPrice));
@@ -142,7 +155,7 @@ export async function sourceItems({ customerId, projectId, commissionId }) {
     }));
   }
   if (projectId) {
-    const project = await prisma.project.findFirst({
+    const project = await db.project.findFirst({
       where: { id: projectId, customerId, deletedAt: null },
       include: { files: { where: { deletedAt: null, fileName: { in: ["calculation.json", "procurement.json"] } }, include: { storageObject: true } } }
     });
@@ -151,7 +164,10 @@ export async function sourceItems({ customerId, projectId, commissionId }) {
       error.statusCode = 400;
       throw error;
     }
-    const [data] = await loadProjectsCommercialData([project]);
+    const [data] = await loadProjectsCommercialData([project], options);
+    if (options?.strict && !data.calculationAvailable) {
+      throw Object.assign(new Error("Commercial calculation missing"), { statusCode: 409 });
+    }
     return [{
       id: `project-${project.id}`,
       position: 1,

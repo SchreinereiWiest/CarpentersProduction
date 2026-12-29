@@ -50,8 +50,8 @@ export class DatabaseLicenseProvider extends LicenseProvider {
    * abgelaufenes, aber echt signiertes Zertifikat soll als `expired` angezeigt
    * werden können. `assertActiveLicense` verweigert anschließend den Zugriff.
    */
-  async getLicense(tenant) {
-    const record = await systemPrisma.tenantLicense.findUnique({
+  async getLicense(tenant, { database = systemPrisma, strictStatus = false } = {}) {
+    const record = await database.tenantLicense.findUnique({
       where: { tenantId: tenant.id }
     });
 
@@ -99,7 +99,9 @@ export class DatabaseLicenseProvider extends LicenseProvider {
       );
     }
 
-    return publicLicense(record, payload);
+    const license = publicLicense(record, payload);
+    if (strictStatus && record.status !== "active") license.status = record.status;
+    return license;
   }
 
   async activateLicense(tenant, licenseKey) {

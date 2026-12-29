@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import prisma from "../../infrastructure/database/prisma.js";
 
-async function findExistingContacts(database, tenantId, rows) {
+export async function findExistingContacts(database, tenantId, rows, excludeId = null) {
   const numbers = [...new Set(rows.map(row => row.customer?.customerNumber).filter(Boolean))];
   const emails = [...new Set(rows.map(row => row.customer?.email).filter(Boolean))];
   if (!numbers.length && !emails.length) return [];
@@ -11,6 +11,7 @@ async function findExistingContacts(database, tenantId, rows) {
     SELECT customer_number AS "customerNumber", LOWER(BTRIM(email)) AS email
     FROM customers
     WHERE tenant_id = ${tenantId}::uuid
+      AND (${excludeId}::uuid IS NULL OR id <> ${excludeId}::uuid)
       AND (customer_number IN (SELECT jsonb_array_elements_text(${JSON.stringify(numbers)}::jsonb))
         OR LOWER(BTRIM(email)) IN (SELECT jsonb_array_elements_text(${JSON.stringify(emails)}::jsonb)))
   `;

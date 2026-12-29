@@ -108,7 +108,8 @@ async function tenantDatabaseSnapshot(tablesToExport) {
         for (const table of tablesToExport) {
             const [result] = await transaction.$queryRawUnsafe(
                 `SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json) AS data FROM "${table}" t WHERE tenant_id = $1::uuid${table === "calendar_events"
-                    ? " AND type IN ('vacation', 'company-closed', 'holiday')" : ""}`,
+                    ? " AND type IN ('vacation', 'company-closed', 'holiday')" : table === "audit_logs"
+                        ? " AND action NOT LIKE 'integration.%'" : ""}`,
                 tenantId
             );
             tables[table] = result?.data || [];
@@ -384,19 +385,37 @@ async function replaceTenantDatabase(database, req, backupType, { validateOnly =
                 }
             }
         } else {
+            await transaction.$executeRaw`
+                UPDATE service_mutations
+                   SET status = 'cancelled', reason = 'TENANT_RESTORED', encrypted_proposal = NULL, updated_at = CURRENT_TIMESTAMP
+                 WHERE tenant_id = ${tenantId}::uuid AND status IN ('pending', 'approved')
+            `;
+            const existingListLinks = await transaction.purchaseList.findMany({
+                where: { projectId: { not: null } }, select: { id: true, projectId: true }
+            });
+            if (existingListLinks.length) {
+                await transaction.purchaseList.updateMany({ where: { projectId: { not: null } }, data: { projectId: null } });
+            }
             await transaction.$queryRaw`SELECT set_config('app.work_time_restore', 'on', true)`;
             for (const table of DELETE_ORDER) {
-                const preserved = table === "audit_logs" ? " AND action NOT LIKE 'employee-time.%' AND action NOT LIKE 'project-time.%'" : "";
+                const preserved = table === "audit_logs" ? " AND action NOT LIKE 'employee-time.%' AND action NOT LIKE 'project-time.%' AND action NOT LIKE 'integration.%'" : "";
                 await transaction.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid${preserved}`, tenantId);
             }
             for (const table of [...RESTORE_ORDER, ...PROTECTED_WORK_TIME_TABLES]) {
-                const rows = tables[table];
+                const rows = table === "audit_logs"
+                    ? tables[table]?.filter(row => !String(row.action).startsWith("integration."))
+                    : tables[table];
                 if (!rows?.length) continue;
                 const preserve = table === "audit_logs" || PROTECTED_WORK_TIME_TABLES.includes(table);
                 await transaction.$executeRawUnsafe(
                     `INSERT INTO "${table}" SELECT * FROM json_populate_recordset(NULL::"${table}", $1::json)${preserve ? " ON CONFLICT DO NOTHING" : ""}`,
                     JSON.stringify(rows)
                 );
+            }
+            for (const { id, projectId } of existingListLinks) {
+                if (await transaction.project.findFirst({ where: { id: projectId }, select: { id: true } })) {
+                    await transaction.purchaseList.updateMany({ where: { id }, data: { projectId } });
+                }
             }
         }
         if (validateOnly) {

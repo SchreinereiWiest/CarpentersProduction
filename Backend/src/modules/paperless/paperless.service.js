@@ -40,8 +40,8 @@ export const paperlessApiUrl = (baseUrl, path) => {
   return new URL(`api/${String(path).replace(/^\/+/, "")}`, base);
 };
 
-export async function getPaperlessConfiguration({ required = true } = {}) {
-  const configuration = await prisma.paperlessConfiguration.findFirst({
+export async function getPaperlessConfiguration({ required = true, database = prisma } = {}) {
+  const configuration = await database.paperlessConfiguration.findFirst({
     include: { folders: { orderBy: [{ sortOrder: "asc" }, { name: "asc" }] } }
   });
   if (!configuration && required) {
@@ -75,11 +75,11 @@ async function responseError(response) {
 }
 
 export async function paperlessFetch(path, options = {}) {
-  const configuration = options.configuration ?? await getPaperlessConfiguration();
+  const configuration = options.configuration ?? await getPaperlessConfiguration({ database: options.database });
   if (!configuration.enabled && !options.allowDisabled) {
     throw new PaperlessError("Die Paperless-Verknüpfung ist deaktiviert.", 409, "PAPERLESS_DISABLED");
   }
-  const token = options.token ?? await getTenantSecret(PAPERLESS_API_TOKEN_SECRET);
+  const token = options.token ?? await getTenantSecret(PAPERLESS_API_TOKEN_SECRET, options.database);
   if (!token) {
     throw new PaperlessError("Es ist kein Paperless-API-Token hinterlegt.", 409, "PAPERLESS_TOKEN_MISSING");
   }
@@ -94,13 +94,18 @@ export async function paperlessFetch(path, options = {}) {
     headers,
     body: options.body,
     redirect: "manual",
-    signal: AbortSignal.timeout(options.timeoutMs || REQUEST_TIMEOUT_MS)
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs || REQUEST_TIMEOUT_MS)])
+      : AbortSignal.timeout(options.timeoutMs || REQUEST_TIMEOUT_MS)
   });
 
   let response;
   try {
     response = await request(url);
     if ([301, 302, 307, 308].includes(response.status)) {
+      if (options.allowRedirect === false) {
+        await response.body?.cancel();
+        throw new PaperlessError("Weiterleitung gesperrt.", 424, "PAPERLESS_REDIRECT_DISABLED");
+      }
       const location = response.headers.get("location");
       if (!location) throw await responseError(response);
       const redirected = new URL(location, url);
@@ -114,7 +119,13 @@ export async function paperlessFetch(path, options = {}) {
     if (error instanceof PaperlessError) throw error;
     throw new PaperlessError(`Paperless ist nicht erreichbar: ${error.message}`, 424, "PAPERLESS_UNREACHABLE");
   }
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) {
+    if (options.redactError) {
+      await response.body?.cancel();
+      throw new PaperlessError("Paperless-Dokument ist nicht verfügbar.", 424, "PAPERLESS_REQUEST_FAILED");
+    }
+    throw await responseError(response);
+  }
   return response;
 }
 

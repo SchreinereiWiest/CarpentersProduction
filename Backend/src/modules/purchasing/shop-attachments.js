@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const error = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const first = (bytes, prefix) => bytes.subarray(0, prefix.length).equals(Buffer.from(prefix, "latin1"));
 
-async function checkedFormat(file, name) {
+export async function checkedFormat(file, name) {
     const bytes = file.buffer;
     const start = bytes.subarray(0, 2048).toString("utf8").replace(/^\uFEFF/, "").trimStart();
     const extension = name.split(".").at(-1).toLowerCase();

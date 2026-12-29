@@ -2,9 +2,10 @@ import prisma from "../../infrastructure/database/prisma.js";
 import {
   CalendarValidationError,
   calendarRange,
-  calendarVisibilityWhere,
-  normalizeCalendarEvent
+  calendarVisibilityWhere
 } from "./calendar.validation.js";
+
+import { prepareCalendarEvent, assertCalendarEventEditable, calendarForbidden } from "./calendar.service.js";
 
 const eventInclude = {
   project: {
@@ -18,47 +19,6 @@ const eventInclude = {
 };
 
 const isAdmin = req => req.user?.role === "admin";
-
-const typeLabels = {
-  project: "Projektzeitraum",
-  measurement: "Aufmaß",
-  planning: "Planung",
-  manufacturing: "Fertigung",
-  installation: "Montage",
-  appointment: "Termin",
-  "company-closed": "Betriebsfrei",
-  holiday: "Feiertag"
-};
-
-const forbidden = message => {
-  throw new CalendarValidationError(message, 403, "CALENDAR_FORBIDDEN");
-};
-
-async function assertProject(projectId) {
-  if (!projectId) return null;
-  const project = await prisma.project.findFirst({
-    where: {
-      id: projectId,
-      deletedAt: null,
-      status: { in: ["active", "inactive"] }
-    },
-    select: { id: true, title: true, status: true, startDate: true }
-  });
-  if (!project) {
-    throw new CalendarValidationError("Das gewählte Projekt wurde nicht gefunden.", 404, "PROJECT_NOT_FOUND");
-  }
-  return project;
-}
-
-const responseTitle = (normalized, project) => {
-  if (normalized.title) return normalized.title;
-  if (project) {
-    return normalized.type === "project"
-      ? project.title
-      : `${project.title} · ${typeLabels[normalized.type] ?? "Termin"}`;
-  }
-  throw new CalendarValidationError("Bitte gib einen Termintitel ein.");
-};
 
 export async function listCalendarEvents(req, res) {
   const { from, to } = calendarRange(req.query);
@@ -136,15 +96,10 @@ export async function syncCompanyDays(req, res) {
 }
 
 export async function createCalendarEvent(req, res) {
-  const normalized = normalizeCalendarEvent(req.body ?? {});
-  if (normalized.scope === "production" && !isAdmin(req)) {
-    forbidden("Nur Administratoren dürfen die Produktionsplanung ändern.");
-  }
-  const project = await assertProject(normalized.projectId);
+  const normalized = await prepareCalendarEvent(prisma, req.user, req.body);
   const event = await prisma.calendarEvent.create({
     data: {
       ...normalized,
-      title: responseTitle(normalized, project),
       ownerUserId: req.user.id,
       createdById: req.user.id
     },
@@ -158,22 +113,10 @@ export async function updateCalendarEvent(req, res) {
   if (!current) {
     throw new CalendarValidationError("Termin nicht gefunden.", 404, "CALENDAR_EVENT_NOT_FOUND");
   }
-  if (current.scope === "production" ? !isAdmin(req) : current.ownerUserId !== req.user.id) {
-    forbidden("Du darfst diesen Termin nicht ändern.");
-  }
-
-  await assertCalendarEventEditable(current.id);
-  const normalized = normalizeCalendarEvent(req.body ?? {}, current);
-  if (normalized.scope === "production" && !isAdmin(req)) {
-    forbidden("Nur Administratoren dürfen die Produktionsplanung ändern.");
-  }
-  const project = await assertProject(normalized.projectId);
+  const normalized = await prepareCalendarEvent(prisma, req.user, req.body, current);
   const event = await prisma.calendarEvent.update({
     where: { id: current.id },
-    data: {
-      ...normalized,
-      title: responseTitle(normalized, project)
-    },
+    data: normalized,
     include: eventInclude
   });
   return res.json({ event });
@@ -185,14 +128,9 @@ export async function deleteCalendarEvent(req, res) {
     throw new CalendarValidationError("Termin nicht gefunden.", 404, "CALENDAR_EVENT_NOT_FOUND");
   }
   if (current.scope === "production" ? !isAdmin(req) : current.ownerUserId !== req.user.id) {
-    forbidden("Du darfst diesen Termin nicht löschen.");
+    calendarForbidden("Du darfst diesen Termin nicht löschen.");
   }
-  await assertCalendarEventEditable(current.id);
+  await assertCalendarEventEditable(prisma, current.id);
   await prisma.calendarEvent.delete({ where: { id: current.id } });
   return res.status(204).end();
-}
-
-async function assertCalendarEventEditable(id) {
-  const absence = await prisma.employeeAbsence.findFirst({ where: { calendarEventId: id }, select: { id: true } });
-  if (absence) forbidden("Diese Abwesenheit wird in der Arbeitszeiterfassung bearbeitet.");
 }

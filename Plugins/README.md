@@ -26,14 +26,13 @@ PaletteCAD10_Plugin.cmd
 Nur diese Datei muss auf den Zielrechner kopiert und dort per Doppelklick
 ausgefuehrt werden.
 
-## AV Product Fetch für Firefox
+## Carpenters Shop-Assistent für Firefox
 
 Die lieferantenübergreifende Browser-Erweiterung liegt unter
-`Plugins/av-firefox-extension`. Zum lokalen Laden in Firefox wird unter
+`Plugins/shop-firefox-extension`. Zum lokalen Laden in Firefox wird unter
 `about:debugging#/runtime/this-firefox` deren `manifest.json` ausgewählt.
 
-Lieferanten, Shop-Startadressen und der Abrufweg werden in
-CarpentersProduction unter **Einstellungen → Shop** konfiguriert.
+Die Anleitung beschreibt die [Verbindung zum Einkauf und die Shop-Einstellungen](shop-firefox-extension/README.md).
 
 ## XilogConvert
 

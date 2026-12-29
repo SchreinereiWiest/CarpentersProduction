@@ -92,6 +92,8 @@ nav:
       - Überblick: backend/index.md
       - Installation & Konfiguration: backend/installation.md
       - API-Referenz: backend/api.md
+      - Integrations-API: backend/integration-api.md
+      - Betrieb der Integrations-API: backend/integration-operations.md
       - Authentifizierung: backend/authentication.md
       - Lizenzierung: backend/licensing.md
       - Kunden: backend/customers.md

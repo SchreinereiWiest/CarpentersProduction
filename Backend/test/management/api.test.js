@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 
-// Nur eine ausdrücklich konfigurierte lokale Wegwerf-Datenbank darf zurückgesetzt werden.
+// Die API-Tests laufen ausschließlich in einer ausdrücklich konfigurierten lokalen Testdatenbank.
 const testUrl = process.env.MANAGEMENT_TEST_DATABASE_URL;
 if (!testUrl) {
   test('Management-API benötigt isolierte Testdatenbank', { skip: 'MANAGEMENT_TEST_DATABASE_URL fehlt' }, () => {});
@@ -10,29 +11,35 @@ if (!testUrl) {
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname) && url.pathname === '/management_test');
   process.env.DATABASE_URL = testUrl;
   process.env.JWT_ACCESS_SECRET = 'management-api-tests-local-only';
-  const [{ default: express }, { default: cookieParser }, { default: jwt }, { default: prisma }, { default: router }, { defaultConfig }, { prepareSetupConfig }] = await Promise.all([
+  process.env.LICENSE_PROVIDER = 'development';
+  const [
+    { default: express }, { default: cookieParser }, { default: jwt }, { default: prisma, systemPrisma },
+    { runWithTenant }, { default: router }, { defaultConfig }, { prepareSetupConfig }
+  ] = await Promise.all([
     import('express'), import('cookie-parser'), import('jsonwebtoken'), import('../../src/infrastructure/database/prisma.js'),
-    import('../../src/modules/management/management.routes.js'),
+    import('../../src/infrastructure/database/tenant-context.js'), import('../../src/modules/management/management.routes.js'),
     import('../../../Engine/src/management/defaults/config.defaults.mjs'), import('../../../Engine/src/management/config/normalize.mjs'),
   ]);
   test('Aktive Management-API: Einrichtung, Freigabe, Jahresbetrieb und bereinigte Endpunkte', async t => {
-    await prisma.$transaction([
-      prisma.auditLog.deleteMany({ where: { action: { startsWith: 'management.' } } }),
-      prisma.managementTransaction.deleteMany(), prisma.managementLoan.deleteMany(),
-      prisma.managementAsset.deleteMany(), prisma.managementPeriod.deleteMany(),
-      prisma.customer.deleteMany({ where: { companyName: 'Management-Testzeiten' } }),
-      prisma.user.deleteMany({ where: { email: { endsWith: '@management.test' } } }),
-    ]);
+    t.after(() => systemPrisma.$disconnect());
+    const suffix = randomUUID();
+    const tenant = await systemPrisma.tenant.create({ data: { name: `Management-Test ${suffix}`, slug: `management-${suffix}` } });
+    const inTenant = callback => runWithTenant({ tenantId: tenant.id }, callback);
+    const users = {};
+    for (const role of ['admin', 'manager', 'user']) {
+      const login = `${role}-${suffix}`;
+      const user = await systemPrisma.user.create({ data: { email: `${login}@management.test`, login, passwordHash: 'test-fixture' } });
+      await systemPrisma.tenantMembership.create({ data: { tenantId: tenant.id, userId: user.id, role } });
+      users[role] = user;
+    }
     const app = express(); app.use(express.json()); app.use(cookieParser()); app.use('/api/management', router);
     const server = await new Promise(resolve => { const next = app.listen(0, '127.0.0.1', () => resolve(next)); });
     const origin = `http://127.0.0.1:${server.address().port}/api/management`;
-    const users = [];
-    for (const role of ['admin', 'manager', 'user']) users.push(await prisma.user.create({ data: { email: `${role}-${Date.now()}@management.test`, login: `${role}-${Date.now()}`, passwordHash: 'test-fixture', role } }));
 
     /** Ruft einen API-Endpunkt mit der gewünschten Testrolle und isolierter Jahresbasis auf. */
     async function request(path = '', { method = 'GET', data, role = 'admin', anonymous = false } = {}) {
-      const user = users.find(item => item.role === role);
-      const token = jwt.sign({ id: user.id, authVersion: user.authVersion }, process.env.JWT_ACCESS_SECRET);
+      const user = users[role];
+      const token = jwt.sign({ id: user.id, tenantId: tenant.id, authVersion: user.authVersion }, process.env.JWT_ACCESS_SECRET);
       const target = new URL(`${origin}${path}`); if (!target.searchParams.has('year')) target.searchParams.set('year', '2026');
       const response = await fetch(target, { method, headers: { 'content-type': 'application/json', ...(anonymous ? {} : { cookie: `token=${token}` }) }, body: data === undefined ? undefined : JSON.stringify(data) });
       return { status: response.status, body: response.headers.get('content-type')?.includes('application/json') ? await response.json() : null };
@@ -45,12 +52,15 @@ if (!testUrl) {
       await t.test('Neuer Snapshot enthält ausschließlich aktive Jahresdaten und verwendete Referenzen', async () => {
         const snapshot = (await request()).body; assert.equal(snapshot.config.mode, 'full'); assert.deepEqual(snapshot.config.setup.assets, []);
         assert.equal('transactions' in snapshot, false); assert.equal('calculation' in snapshot, false); assert.equal('rules' in snapshot.config, false);
-        assert.ok(snapshot.references.employees.some(employee => employee.id === users[0].id));
-        const references = (await request('/references')).body; assert.ok(references.employees.some(employee => employee.id === users[0].id)); assert.equal('projects' in references, false);
+        assert.ok(snapshot.references.employees.some(employee => employee.id === users.admin.id));
+        const references = (await request('/references')).body; assert.ok(references.employees.some(employee => employee.id === users.admin.id)); assert.equal('projects' in references, false);
       });
       await t.test('Anlagen und Restschulden aus früheren Tabellen werden vor der ersten Einrichtung übernommen', async () => {
-        await prisma.managementAsset.create({ data: { name: 'Altmaschine', acquiredAt: new Date('2020-01-01'), purchaseCost: 10000, residualValue: 1000, usefulLifeYears: 10 } });
-        await prisma.managementLoan.create({ data: { name: 'Alter Kredit', startDate: new Date('2020-01-01'), principal: 10000, interestRate: 5, repayments: { create: { date: new Date('2021-01-01'), amount: 1000 } } } });
+        await inTenant(async () => {
+          await prisma.managementAsset.create({ data: { name: 'Altmaschine', acquiredAt: new Date('2020-01-01'), purchaseCost: 10000, residualValue: 1000, usefulLifeYears: 10 } });
+          const loan = await prisma.managementLoan.create({ data: { name: 'Alter Kredit', startDate: new Date('2020-01-01'), principal: 10000, interestRate: 5 } });
+          await prisma.managementRepayment.create({ data: { loanId: loan.id, date: new Date('2021-01-01'), amount: 1000 } });
+        });
         const snapshot = (await request()).body; assert.equal(snapshot.config.setup.assets[0].acquiredAt, '2020-01-01'); assert.equal(snapshot.config.setup.loans[0].balance, 9000);
       });
       const config = prepareSetupConfig({ config: defaultConfig() }); config.mode = 'full'; config.setup.companyName = '';
@@ -60,15 +70,18 @@ if (!testUrl) {
         assert.equal((await request('/settings', { method: 'PUT', data: { config, revision: 0 } })).status, 200);
         assert.equal((await request('/settings', { method: 'PUT', data: { config, revision: 0 } })).status, 409);
         const snapshot = (await request()).body; assert.deepEqual(snapshot.config.setup.assets, []); assert.equal(snapshot.setupCalculation.totalCosts, 12000); assert.equal(snapshot.operatingActual.totalCosts, 3000);
-        assert.equal(await prisma.managementAsset.count(), 1);
+        assert.equal(await inTenant(() => prisma.managementAsset.count()), 1);
       });
       await t.test('Unvollständige und veraltete Freigaben werden abgelehnt', async () => {
         assert.equal((await request('/setup/approve', { method: 'POST', data: { revision: 1 } })).status, 400);
         assert.equal((await request('/setup/approve', { method: 'POST', data: { revision: 999 } })).status, 409);
       });
-      const customer = await prisma.customer.create({ data: { companyName: 'Management-Testzeiten' } });
-      const project = await prisma.project.create({ data: { customerId: customer.id, title: 'Management-Stundentest' } });
-      await prisma.timeEntry.create({ data: { projectId: project.id, userId: users[0].id, workType: 'cutting', duration: 60, startedAt: new Date('2026-01-01T08:00:00Z'), endedAt: new Date('2026-01-01T09:00:00Z') } });
+      const project = await inTenant(async () => {
+        const customer = await prisma.customer.create({ data: { companyName: 'Management-Testzeiten' } });
+        const result = await prisma.project.create({ data: { customerId: customer.id, title: 'Management-Stundentest' } });
+        await prisma.timeEntry.create({ data: { projectId: result.id, userId: users.admin.id, workType: 'cutting', duration: 60, startedAt: new Date('2026-01-01T08:00:00Z'), endedAt: new Date('2026-01-01T09:00:00Z') } });
+        return result;
+      });
       await t.test('Freigabe fixiert die aktuelle Zeitberichtsbasis', async () => {
         config.setup.companyName = 'Schreinerei Test'; config.setup.hoursMode = 'recorded';
         assert.equal((await request('/settings', { method: 'PUT', data: { config, revision: 1 } })).status, 200);
@@ -76,7 +89,7 @@ if (!testUrl) {
         const published = (await request()).body; assert.equal(published.config.setup.approvals.length, 1); assert.equal(published.operatingPlan.rates[0].hours, 1);
       });
       await t.test('Neue Kalenderberichte ändern Ist und Entwurf, jedoch keine veröffentlichten Planstunden', async () => {
-        await prisma.timeEntry.create({ data: { projectId: project.id, userId: users[0].id, workType: 'edging', duration: 30, startedAt: new Date('2026-01-01T09:00:00Z'), endedAt: new Date('2026-01-01T09:30:00Z') } });
+        await inTenant(() => prisma.timeEntry.create({ data: { projectId: project.id, userId: users.admin.id, workType: 'edging', duration: 30, startedAt: new Date('2026-01-01T09:00:00Z'), endedAt: new Date('2026-01-01T09:30:00Z') } }));
         const live = (await request()).body; assert.equal(live.operatingActual.actualHours.total, 1.5); assert.equal(live.operatingPlan.rates[0].hours, 1); assert.equal(live.setupCalculation.rates[0].hours, 1.5);
       });
       await t.test('Manipulierte Historie und geänderte Plansummen ersetzen keine freigegebene Version', async () => {
@@ -103,11 +116,11 @@ if (!testUrl) {
         assert.equal((await request('/assets/test', { method: 'DELETE' })).status, 404);
       });
       await t.test('Konfiguration und Freigaben erzeugen Auditnachweise', async () => {
-        assert.ok(await prisma.auditLog.count({ where: { action: 'management.settings.save' } }) >= 3);
-        assert.ok(await prisma.auditLog.count({ where: { action: 'management.setup.approve' } }) >= 3);
+        assert.ok(await inTenant(() => prisma.auditLog.count({ where: { action: 'management.settings.save' } })) >= 3);
+        assert.ok(await inTenant(() => prisma.auditLog.count({ where: { action: 'management.setup.approve' } })) >= 3);
       });
     } finally {
-      await new Promise(resolve => server.close(resolve)); await prisma.$disconnect();
+      await new Promise(resolve => server.close(resolve));
     }
   });
 }

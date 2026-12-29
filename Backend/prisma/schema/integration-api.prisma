@@ -1,0 +1,170 @@
+enum ServiceAccountMode {
+  machine
+  delegated
+}
+
+model ServiceAccount {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  name            String             @db.VarChar(100)
+  purpose         String             @db.VarChar(300)
+  mode            ServiceAccountMode
+  audience        String             @db.VarChar(100)
+  active          Boolean            @default(false)
+  scopes          String[]           @default([])
+  grantVersion    Int                @default(1) @map("grant_version")
+  issuer          String?            @db.VarChar(100)
+  publicKey       String?            @map("public_key")
+  keyId           String?            @map("key_id")
+  createdById     String             @map("created_by") @db.Uuid
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tokens          ApiToken[]
+  bindings        ExternalIdentityBinding[]
+
+  @@unique([tenantId, id])
+  @@map("service_accounts")
+}
+
+model ApiToken {
+  id               String   @id @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  serviceAccountId String   @map("service_account_id") @db.Uuid
+  name             String   @db.VarChar(100)
+  prefix           String   @db.VarChar(12)
+  verifier         String   @db.Char(64)
+  scopes           String[] @default([])
+  grantVersion     Int      @default(1) @map("grant_version")
+  requestsPerMinute Int     @map("requests_per_minute")
+  windowStartedAt  DateTime? @map("window_started_at")
+  windowCount      Int      @default(0) @map("window_count")
+  expiresAt        DateTime @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  rotatedAt        DateTime? @map("rotated_at")
+  rotatedFromId    String?  @map("rotated_from_id") @db.Uuid
+  lastUsedAt       DateTime? @map("last_used_at")
+  lastVerifiedAt   DateTime? @map("last_verified_at")
+  createdById      String   @map("created_by") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  serviceAccount ServiceAccount @relation(fields: [tenantId, serviceAccountId], references: [tenantId, id], onDelete: Cascade)
+  nonces         ServiceDelegationNonce[]
+  mutations      ServiceMutation[]
+  artifacts     ServiceArtifact[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, serviceAccountId, createdAt])
+  @@map("api_tokens")
+}
+
+model ExternalIdentityBinding {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  serviceAccountId String    @map("service_account_id") @db.Uuid
+  subject          String    @db.VarChar(100)
+  memberUserId     String    @map("member_user_id") @db.Uuid
+  verifiedById     String    @map("verified_by") @db.Uuid
+  verifiedAt       DateTime  @default(now()) @map("verified_at")
+  revokedAt        DateTime? @map("revoked_at")
+
+  serviceAccount   ServiceAccount @relation(fields: [tenantId, serviceAccountId], references: [tenantId, id], onDelete: Cascade)
+  membership       TenantMembership @relation(fields: [tenantId, memberUserId], references: [tenantId, userId], onDelete: Cascade)
+  cancelledRuns    ServiceCancelledRun[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, serviceAccountId, subject])
+  @@map("external_identity_bindings")
+}
+
+model ServiceDelegationNonce {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  tokenId   String   @map("token_id") @db.Uuid
+  nonce     String   @db.VarChar(64)
+  expiresAt DateTime @map("expires_at")
+
+  token ApiToken @relation(fields: [tenantId, tokenId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, tokenId, nonce])
+  @@index([tenantId, tokenId, expiresAt])
+  @@map("service_delegation_nonces")
+}
+
+model ServiceCancelledRun {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  bindingId String   @map("binding_id") @db.Uuid
+  runId     String   @map("run_id") @db.Uuid
+  expiresAt DateTime @map("expires_at")
+
+  binding ExternalIdentityBinding @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, bindingId, runId])
+  @@index([tenantId, bindingId, expiresAt])
+  @@map("service_cancelled_runs")
+}
+
+model ServiceMutation {
+  id                   String   @id @db.Uuid
+  tenantId             String   @map("tenant_id") @db.Uuid
+  tokenId              String   @map("token_id") @db.Uuid
+  serviceAccountId     String   @map("service_account_id") @db.Uuid
+  bindingId            String   @map("binding_id") @db.Uuid
+  actorId              String   @map("actor_id") @db.Uuid
+  runId                String   @map("run_id") @db.Uuid
+  prepareStepId        String   @map("prepare_step_id") @db.Uuid
+  operation            String
+  serviceGrantVersion  Int      @map("service_grant_version")
+  tokenGrantVersion    Int      @map("token_grant_version")
+  policyVersion        Int      @map("policy_version")
+  idempotencyKey       String   @map("idempotency_key") @db.Uuid
+  argumentHash         String   @map("argument_hash")
+  fingerprint          String
+  encryptedProposal    Json?    @map("encrypted_proposal")
+  status               String   @default("pending")
+  reason               String?
+  result               Json?
+  decidedById          String?  @map("decided_by") @db.Uuid
+  decidedAt            DateTime? @map("decided_at")
+  executeStepId        String?  @map("execute_step_id") @db.Uuid
+  expiresAt            DateTime @map("expires_at")
+  retainUntil          DateTime @map("retain_until")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  token ApiToken @relation(fields: [tenantId, tokenId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, serviceAccountId, actorId, operation, idempotencyKey], map: "service_mutations_idempotency_key")
+  @@index([tenantId, status, expiresAt])
+  @@index([tenantId, retainUntil])
+  @@index([tenantId, bindingId, runId])
+  @@map("service_mutations")
+}
+
+model ServiceArtifact {
+  id           String   @id @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  tokenId      String   @map("token_id") @db.Uuid
+  bindingId    String   @map("binding_id") @db.Uuid
+  actorId      String   @map("actor_id") @db.Uuid
+  runId        String   @map("run_id") @db.Uuid
+  serviceGrantVersion Int @map("service_grant_version")
+  tokenGrantVersion   Int @map("token_grant_version")
+  name         String
+  mimeType     String   @map("mime_type")
+  sha256       String
+  size         Int
+  bucketName   String   @map("bucket_name")
+  objectKey    String   @map("object_key")
+  status       String   @default("reserved")
+  fileId       String?  @map("file_id") @db.Uuid
+  expiresAt    DateTime @map("expires_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  token ApiToken @relation(fields: [tenantId, tokenId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, expiresAt])
+  @@index([tenantId, tokenId, status])
+  @@map("service_artifacts")
+}

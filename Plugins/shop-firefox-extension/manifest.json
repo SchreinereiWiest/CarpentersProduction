@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Carpenters Shop-Assistent",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Erfasst, prüft und ergänzt Artikel und Anhänge für alle in CarpentersProduction hinterlegten Lieferanten.",
   "permissions": [
     "tabs",
@@ -11,7 +11,8 @@
     "menus"
   ],
   "host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "http://av.localhost/*"
   ],
   "background": {
     "scripts": [
@@ -37,6 +38,7 @@
   "content_scripts": [
     {
       "matches": [
+        "*://av.localhost/*",
         "*://*/Purchasing*"
       ],
       "js": [

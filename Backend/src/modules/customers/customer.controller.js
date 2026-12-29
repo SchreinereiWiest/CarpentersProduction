@@ -1,19 +1,10 @@
 import prisma from "../../infrastructure/database/prisma.js";
-import {
-    customerAddressData, customerAddressId, customerContactData, firstCustomerAddress
-} from "./customer-contact.validation.js";
+import { createCustomerContact, customerListInclude, updateCustomerContact } from "./customer-contact.service.js";
 
 const customerOrderBy = [
     { lastName: "asc" },
     { firstName: "asc" }
 ];
-
-const customerListInclude = {
-    addresses: {
-        where: { deletedAt: null },
-        orderBy: { createdAt: "asc" }
-    }
-};
 
 export const getCustomerDisplayStatus = (projects = []) => {
     const existingProjects = projects.filter(project => !project.deletedAt);
@@ -66,25 +57,7 @@ function customerSaveError(res, error) {
 export const newcustomer = async (req, res) => {
     try {
         const body = req.body ?? {};
-        const data = customerContactData(body);
-        customerAddressId(body.preferredPostalAddressId, "preferredPostalAddressId", []);
-        const { address, preferred } = firstCustomerAddress(body);
-        const customer = await prisma.$transaction(async transaction => {
-            const created = await transaction.customer.create({
-                data: {
-                    ...data,
-                    customerStatus: "active",
-                    ...(address && { addresses: { create: { ...address, tenantId: req.tenant.id } } })
-                },
-                include: customerListInclude
-            });
-            if (!preferred) return created;
-            return transaction.customer.update({
-                where: { id: created.id },
-                data: { preferredPostalAddressId: created.addresses[0].id },
-                include: customerListInclude
-            });
-        });
+        const customer = await prisma.$transaction(transaction => createCustomerContact(transaction, body, req.tenant.id));
         return res.status(201).json(customer);
     } catch (error) {
         return customerSaveError(res, error);
@@ -179,24 +152,7 @@ export const updateCustomer = async (req, res) => {
             });
             if (!existing) return null;
 
-            const data = customerContactData(body, existing);
-            const addressId = customerAddressId(body.addressId, "addressId", existing.addresses);
-            const preferredPostalAddressId = customerAddressId(
-                body.preferredPostalAddressId, "preferredPostalAddressId", existing.addresses
-            );
-
-            if (addressId) {
-                await transaction.customerAddress.update({
-                    where: { id: addressId, customerId: existing.id, deletedAt: null },
-                    data: customerAddressData(body)
-                });
-            }
-
-            return transaction.customer.update({
-                where: { id: existing.id, deletedAt: null },
-                data: { ...data, preferredPostalAddressId },
-                include: customerListInclude
-            });
+            return updateCustomerContact(transaction, existing, body);
         }, { isolationLevel: "Serializable" });
         if (!customer) return res.status(404).json({ message: "Kontakt nicht gefunden." });
         return res.json(customer);

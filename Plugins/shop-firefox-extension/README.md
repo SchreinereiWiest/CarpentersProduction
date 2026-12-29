@@ -6,6 +6,8 @@
 2. In CarpentersProduction den **Einkauf** (`/Purchasing`) öffnen. Das Add-on-Symbol oder `Alt+Shift+H` öffnet die Sidebar.
 3. Unter **Einstellungen → Integrationen → Shop-Importe & Anbindungen** eine HTTPS-Shopadresse und bei Bedarf weitere Domains eintragen. Das kann etwa die B2B-Adresse oder ein CAD-Portal sein. Die Erkennung verwendet diese Adressen unabhängig vom Preisimportverfahren.
 
+Die Entwicklungsumgebung unter `http://av.localhost` verbindet sich auch beim Wechsel über das Carpenters-Menü zum Einkauf. Nach einem Add-on-Update das Add-on und den bereits offenen Carpenters-Tab neu laden. Den Einkauf für die Katalogsuche und Übernahme in einem eigenen Tab geöffnet lassen. Die Sidebar erkennt den Lieferanten anhand der aktiven externen Produktseite.
+
 Für die Serverfunktion wird die Migration `20261228120000_shop_web_assistant` samt neu generiertem Prisma-Client benötigt. Firefox benötigt bei einem temporär geladenen Add-on nach dem Neustart einen erneuten Ladevorgang.
 
 ## Erfassen, prüfen und übertragen
@@ -29,6 +31,6 @@ Carpenters speichert Dateiinhalte in der vorhandenen Dateiablage am Shopartikel.
 - Der Produktextraktor liefert Artikelnummer, Felder, Quellen, Vertrauensangaben und Preishinweise. Ein Anhangskandidat enthält Typ, URL und Dateiname. Der Download startet erst bei Freigabe.
 - `/api/shop/assistant/v1` stellt Suche, Abgleich und feldweise Übernahme bereit. Der Server prüft Sitzung, Mandant, Berechtigung und Artikelrevision. Eine Freigabe-ID dient der Wiederholung und der Audit-Protokollierung.
 - `/api/shop/articles/:id/attachments` ordnet Uploads und Links einem bestehenden Shopartikel zu. Der Server ruft keine Hersteller-URLs ab.
-- Die Erweiterung nutzt `tabs`, `storage`, `scripting`, `activeTab` und `menus`. Die HTTPS-Hostberechtigung erlaubt den Zugriff auf konfigurierte Händler-Tabs und eine vom Benutzer ausgelöste Übernahme auf der aktiven Seite.
+- Die Erweiterung nutzt `tabs`, `storage`, `scripting`, `activeTab` und `menus`. Die HTTPS-Hostberechtigung erlaubt den Zugriff auf Händler-Tabs. Die HTTP-Berechtigung gilt für den Einkauf auf `av.localhost`.
 
 Tests für die Erweiterung laufen aus dem Projektverzeichnis mit `node --test Plugins/shop-firefox-extension/test/*.test.mjs`, sobald die Frontend-Abhängigkeiten installiert sind. Der Backend-Integrationstest verwendet ausschließlich eine ausdrücklich konfigurierte lokale Testdatenbank `shop_assistant_test`.

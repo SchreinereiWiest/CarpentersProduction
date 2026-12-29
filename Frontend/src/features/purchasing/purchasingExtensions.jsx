@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useId, useMemo, useState } from "react";
 
 const money = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
@@ -300,7 +301,7 @@ export function PurchaseListsView({ lists, search, canEdit, processingId, onCrea
                                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-700 p-4">
                                         <div>
                                             <h3 className="text-lg font-semibold">{list.name}</h3>
-                                            <p className="mt-1 text-sm text-gray-400">{list.description || "Wiederkehrende, projektfreie Bestellung"}</p>
+                                            <p className="mt-1 text-sm text-gray-400">{list.description || (list.projectId ? "Projektbezogener Einkaufsentwurf" : "Wiederkehrende, projektfreie Bestellung")}</p>
                                         </div>
                                         {canEdit && (
                                             <div className="flex gap-1">
@@ -325,10 +326,11 @@ export function PurchaseListsView({ lists, search, canEdit, processingId, onCrea
                                     </div>
                                     <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-900/40 p-4">
                                         <div><span className="text-sm text-gray-400">{list.items.length} Artikel · </span><span className="font-semibold">{money.format(total)} netto</span></div>
-                                        <button type="button" onClick={() => onRelease(list)} disabled={processingId === list.id || list.items.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
+                                        {list.projectId ? <Link className="ui-button" to={`/Projects/Purchasing/${list.projectId}`}>Projektbeschaffung öffnen</Link>
+                                        : <button type="button" onClick={() => onRelease(list)} disabled={processingId === list.id || list.items.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className="size-5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M5 5h2l1.5 9h8l2-6H8m4 1v5m-2.5-2.5h5M10 18a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm8 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z" /></svg>
                                             {processingId === list.id ? "Gibt frei …" : "Alle freigeben"}
-                                        </button>
+                                        </button>}
                                     </div>
                                 </article>
                             );

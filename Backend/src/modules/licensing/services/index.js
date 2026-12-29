@@ -27,17 +27,17 @@ function configuredProvider() {
 let provider;
 const getProvider = () => (provider ??= configuredProvider());
 
-export async function getLicense(tenant, { refresh = false } = {}) {
+export async function getLicense(tenant, { refresh = false, signal, database, strictStatus } = {}) {
   const cached = cache.get(tenant.id);
-  if (!refresh && cached && cached.expiresAt > Date.now()) return cached.value;
+  if (!refresh && !strictStatus && cached && cached.expiresAt > Date.now()) return cached.value;
 
-  const value = await getProvider().getLicense(tenant);
-  cache.set(tenant.id, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  const value = await getProvider().getLicense(tenant, { signal, database, strictStatus });
+  if (!strictStatus) cache.set(tenant.id, { value, expiresAt: Date.now() + CACHE_TTL_MS });
   return value;
 }
 
-export async function assertActiveLicense(tenant) {
-  const license = await getLicense(tenant);
+export async function assertActiveLicense(tenant, options) {
+  const license = await getLicense(tenant, options);
 
   if (license.status !== "active") {
     throw new LicenseError(

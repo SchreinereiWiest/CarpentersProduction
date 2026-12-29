@@ -143,6 +143,7 @@ model Project {
   storage                ProjectStorage[]
   timeEntries            TimeEntry[]
   managementTransactions ManagementTransaction[]
+  purchaseLists          PurchaseList[]
   calculationSnapshots   CalculationSnapshot[]
   preflightProfile       Json? @map("preflight_profile")
   preflightEpoch         Int   @default(0) @map("preflight_epoch")

@@ -27,11 +27,11 @@ const dueDateValue = value => {
   return date;
 };
 
-async function validateAssignees(req, value, isPrivate, kind) {
+async function validateAssignees(db, req, value, isPrivate, kind) {
   if (isPrivate) return [req.user.id];
   if (!Array.isArray(value) || !value.length || value.length > 50) invalid("Wähle mindestens einen und höchstens 50 Bearbeiter.");
   const ids = [...new Set(value.map(idValue))];
-  const count = await systemPrisma.tenantMembership.count({
+  const count = await db.tenantMembership.count({
     where: {
       ...activeMembers(req), userId: { in: ids },
       ...(kind === KIND.PAPERLESS_DOCUMENT ? { role: { in: ["admin", "manager"] } } : {})
@@ -149,25 +149,26 @@ export const listAssignments = run(async (req, res) => {
   });
 });
 
-export const createAssignment = run(async (req, res) => {
-  const body = req.body ?? {};
+export async function createAssignmentRecord(db, req, body) {
   const kind = body.kind ?? KIND.TASK;
   const isOffice = kind === KIND.TASK && body.isOffice === true;
   if (isOffice && (!isManagement(req.user) || !hasFeature(req, "business-management"))) invalid("Das Büro ist nicht verfügbar.", 403);
   const isPrivate = kind === KIND.TASK && body.isPrivate === true;
-  const assignees = await validateAssignees(req, body.assigneeIds, isPrivate, kind);
+  const assignees = await validateAssignees(db, req, body.assigneeIds, isPrivate, kind);
   const title = textValue(body.title, "Titel", true, 200);
   const info = textValue(body.info, "Beschreibung", false, 8000);
   const dueDate = dueDateValue(body.dueDate);
-  const result = await prisma.$transaction(async db => {
-    const source = await sourceData(db, req, kind, body.sourceId, body.projectId, isOffice);
-    if (kind !== KIND.TASK && await db.workAssignment.findFirst({
-      where: { kind, sourceId: source.sourceId, status: { not: "cancelled" } }, select: { id: true }
-    })) invalid("Für diesen Beleg gibt es bereits einen Auftrag.", 409);
-    const task = await createWorkAssignment(db, { ...source, title, info, dueDate, isPrivate, isOffice, createdById: req.user.id }, assignees);
-    await updateDocumentPrimary(db, task, assignees);
-    return task;
-  }, writeOptions);
+  const source = await sourceData(db, req, kind, body.sourceId, body.projectId, isOffice);
+  if (kind !== KIND.TASK && await db.workAssignment.findFirst({
+    where: { kind, sourceId: source.sourceId, status: { not: "cancelled" } }, select: { id: true }
+  })) invalid("Für diesen Beleg gibt es bereits einen Auftrag.", 409);
+  const task = await createWorkAssignment(db, { ...source, title, info, dueDate, isPrivate, isOffice, createdById: req.user.id }, assignees);
+  await updateDocumentPrimary(db, task, assignees);
+  return task;
+}
+
+export const createAssignment = run(async (req, res) => {
+  const result = await prisma.$transaction(db => createAssignmentRecord(db, req, req.body ?? {}), writeOptions);
   res.status(201).json({ assignment: presentWorkAssignment(result, req.user) });
 });
 
@@ -179,52 +180,54 @@ export const getAssignment = run(async (req, res) => {
   res.json({ assignment: detail(task, req.user) });
 });
 
-export const updateAssignment = run(async (req, res) => {
-  const id = idValue(req.params.id);
-  const { action, version, status, assigneeIds, note, comment, title, info, dueDate } = req.body ?? {};
+export async function updateAssignmentRecord(db, req, taskId, body) {
+  const id = idValue(taskId);
+  const { action, version, status, assigneeIds, note, comment, title, info, dueDate } = body;
   if (!["status", "assignment", "comment", "details"].includes(action)) invalid("Ungültige Auftragsaktion.");
   if (!Number.isSafeInteger(version)) invalid("Die Auftragsversion fehlt.");
-  const result = await prisma.$transaction(async db => {
-    const task = await db.workAssignment.findFirst({
-      where: { id, ...workAssignmentAccess(req.user) }, include: workAssignmentPeopleInclude
-    });
-    if (!task) invalid("Auftrag nicht gefunden.", 404);
-    if (task.version !== version) invalid("Der Auftrag wurde zwischenzeitlich geändert. Bitte neu laden.", 409);
-    if (task.status === "cancelled") invalid("Dieser Auftrag wurde zurückgezogen.", 409);
+  const task = await db.workAssignment.findFirst({
+    where: { id, ...workAssignmentAccess(req.user) }, include: workAssignmentPeopleInclude
+  });
+  if (!task) invalid("Auftrag nicht gefunden.", 404);
+  if (task.version !== version) invalid("Der Auftrag wurde zwischenzeitlich geändert. Bitte neu laden.", 409);
+  if (task.status === "cancelled") invalid("Dieser Auftrag wurde zurückgezogen.", 409);
 
-    const data = { version: { increment: 1 } };
-    if (action === "status") {
-      if (!WORK_ASSIGNMENT_STATUSES.includes(status)) invalid("Ungültiger Auftragsstatus.");
-      if (status !== task.status) {
-        data.status = status;
-        data.completedAt = status === "completed" ? new Date() : null;
-        data.dismissedAt = null;
-        await assignmentActivity(db, id, req.user.id, "status", { from: task.status, to: status });
-      }
+  const data = { version: { increment: 1 } };
+  if (action === "status") {
+    if (!WORK_ASSIGNMENT_STATUSES.includes(status)) invalid("Ungültiger Auftragsstatus.");
+    if (status !== task.status) {
+      data.status = status;
+      data.completedAt = status === "completed" ? new Date() : null;
+      data.dismissedAt = null;
+      await assignmentActivity(db, id, req.user.id, "status", { from: task.status, to: status });
     }
-    if (action === "assignment") {
-      if (task.isPrivate) invalid("Ein privater Auftrag kann nur persönlich bearbeitet werden.");
-      if ((task.kind === KIND.COMMERCIAL_DOCUMENT && !hasFeature(req, "crm"))
-        || (task.kind === KIND.PAPERLESS_DOCUMENT && !hasFeature(req, "business-management"))) {
-        invalid("Diese Auftragsquelle ist nicht verfügbar.", 403);
-      }
-      const targets = await validateAssignees(req, assigneeIds, false, task.kind);
-      await changeAssignmentParticipants(db, task, targets, req.user.id, textValue(note, "Übergabenotiz", false, 4000));
-      await updateDocumentPrimary(db, task, targets);
+  }
+  if (action === "assignment") {
+    if (task.isPrivate) invalid("Ein privater Auftrag kann nur persönlich bearbeitet werden.");
+    if ((task.kind === KIND.COMMERCIAL_DOCUMENT && !hasFeature(req, "crm"))
+      || (task.kind === KIND.PAPERLESS_DOCUMENT && !hasFeature(req, "business-management"))) {
+      invalid("Diese Auftragsquelle ist nicht verfügbar.", 403);
     }
-    if (action === "comment") {
-      await assignmentActivity(db, id, req.user.id, "comment", {}, textValue(comment, "Kommentar", true, 8000));
-    }
-    if (action === "details") {
-      data.title = textValue(title, "Titel", true, 200);
-      data.info = textValue(info, "Beschreibung", false, 8000);
-      data.dueDate = dueDateValue(dueDate);
-      await assignmentActivity(db, id, req.user.id, "details");
-    }
-    const updated = await db.workAssignment.update({ where: { id, version }, data, include: detailInclude });
-    // Bei einer Übergabe kann der bisherige Bearbeiter anschließend den Zugriff verlieren.
-    const stillVisible = await db.workAssignment.findFirst({ where: { id, ...workAssignmentAccess(req.user) }, select: { id: true } });
-    return stillVisible ? detail(updated, req.user) : null;
-  }, writeOptions);
+    const targets = await validateAssignees(db, req, assigneeIds, false, task.kind);
+    await changeAssignmentParticipants(db, task, targets, req.user.id, textValue(note, "Übergabenotiz", false, 4000));
+    await updateDocumentPrimary(db, task, targets);
+  }
+  if (action === "comment") {
+    await assignmentActivity(db, id, req.user.id, "comment", {}, textValue(comment, "Kommentar", true, 8000));
+  }
+  if (action === "details") {
+    data.title = textValue(title, "Titel", true, 200);
+    data.info = textValue(info, "Beschreibung", false, 8000);
+    data.dueDate = dueDateValue(dueDate);
+    await assignmentActivity(db, id, req.user.id, "details");
+  }
+  const updated = await db.workAssignment.update({ where: { id, version }, data, include: detailInclude });
+  // Bei einer Übergabe kann der bisherige Bearbeiter anschließend den Zugriff verlieren.
+  const stillVisible = await db.workAssignment.findFirst({ where: { id, ...workAssignmentAccess(req.user) }, select: { id: true } });
+  return stillVisible ? detail(updated, req.user) : null;
+}
+
+export const updateAssignment = run(async (req, res) => {
+  const result = await prisma.$transaction(db => updateAssignmentRecord(db, req, req.params.id, req.body ?? {}), writeOptions);
   res.json({ assignment: result });
 });

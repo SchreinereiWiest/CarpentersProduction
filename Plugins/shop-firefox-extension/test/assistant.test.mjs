@@ -10,7 +10,8 @@ test("Konfigurierte Domains, lokale Entwürfe und getrennte Carpenters-Sitzungen
     const storage = {};
     let activeTab;
     let receive;
-    const cp = { id: 1, url: "https://cp.company.example/Purchasing" };
+    const cp = { id: 1, url: "http://av.localhost/Purchasing?tab=shop" };
+    const cpSender = { tab: cp, url: "http://av.localhost/Dashboard", frameId: 0 };
     const tenantA = `${crypto.randomUUID()}:${crypto.randomUUID()}`;
     const tenantB = `${crypto.randomUUID()}:${crypto.randomUUID()}`;
     const event = { addListener() {} };
@@ -36,15 +37,21 @@ test("Konfigurierte Domains, lokale Entwürfe und getrennte Carpenters-Sitzungen
         { supplierId: "2", supplierName: "Manuell", shopUrl: "https://manual.vendor.example", shopDomains: ["shared.vendor.example"] },
         { supplierId: "3", supplierName: "Ohne Website", shopDomains: ["shared.vendor.example"] }
     ];
-    const configure = scope => receive({ type: "CONFIGURE_SHOPS", scope, shops, canEdit: true }, { tab: cp, url: cp.url });
+    const configure = (scope, sender = cpSender) => receive({ type: "CONFIGURE_SHOPS", scope, shops, canEdit: true }, sender);
     const read = () => receive({ type: "ASSISTANT_STATE" }, {});
     const visit = url => { activeTab = { id: 2, url }; };
     visit("https://cad.vendor.example/part");
     start();
     await configure(tenantA);
     const first = await read();
+    assert.equal(first.connected, true);
+    assert.equal(first.appOrigin, "http://av.localhost");
     assert.equal(first.context.shop.supplierId, "1");
     assert.equal(first.context.mode, "generic");
+    await configure(tenantB, { ...cpSender, url: "https://cp.company.example/Purchasing" });
+    assert.equal((await read()).scopeKey, first.scopeKey);
+    await configure(tenantB, { ...cpSender, frameId: 2 });
+    assert.equal((await read()).scopeKey, first.scopeKey);
     visit("https://shop.vendor.example.attacker.example/");
     assert.equal((await read()).context.shop, null);
     visit("https://shared.vendor.example/");

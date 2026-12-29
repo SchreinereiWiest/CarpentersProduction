@@ -186,10 +186,10 @@ export async function updateCommercialDocumentAssignee(req, res) {
   return res.json({ document: updated });
 }
 
-async function nextDocumentNumber(documentType) {
+export async function nextDocumentNumber(documentType, db = prisma) {
   const year = new Date().getFullYear();
   const prefix = { invoice: "RE", order_confirmation: "AB", partial_invoice: "AZ" }[documentType] || "ANG";
-  const count = await prisma.commercialDocument.count({ where: { documentType, createdAt: { gte: new Date(`${year}-01-01T00:00:00.000Z`) } } });
+  const count = await db.commercialDocument.count({ where: { documentType, createdAt: { gte: new Date(`${year}-01-01T00:00:00.000Z`) } } });
   return `${prefix}-${year}-${String(count + 1).padStart(4, "0")}`;
 }
 

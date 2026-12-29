@@ -430,7 +430,10 @@ async function rollbackImport(state) {
     if (state.project?.id) {
         await prisma.communication.deleteMany({ where: { projectId: state.project.id } });
         await prisma.appointment.deleteMany({ where: { projectId: state.project.id } });
-        await prisma.project.delete({ where: { id: state.project.id } }).catch(() => {});
+        await prisma.$transaction(async db => {
+            await db.purchaseList.updateMany({ where: { projectId: state.project.id }, data: { projectId: null } });
+            await db.project.delete({ where: { id: state.project.id } });
+        }).catch(() => {});
     }
     if (state.created.storageObjectIds.length) {
         await prisma.s3Object.deleteMany({ where: { id: { in: state.created.storageObjectIds } } }).catch(() => {});

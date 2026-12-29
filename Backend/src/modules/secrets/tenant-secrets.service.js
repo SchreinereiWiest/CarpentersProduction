@@ -61,8 +61,8 @@ export async function getTenantSecretStatus(name) {
     return { configured: Boolean(secret), updatedAt: secret?.updatedAt ?? null };
 }
 
-export async function getTenantSecret(name) {
-    const secret = await prisma.tenantSecret.findFirst({ where: { name } });
+export async function getTenantSecret(name, database = prisma) {
+    const secret = await database.tenantSecret.findFirst({ where: { name } });
     if (!secret) return null;
     return decryptTenantSecret(secret, { tenantId: getTenantId(), name });
 }

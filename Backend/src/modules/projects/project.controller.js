@@ -18,10 +18,10 @@ import {
     getProjectDocumentCalculationSource,
     isCalculationSource
 } from "../../../../Engine/src/contracts/project/calculation-source.js";
-import { initializeProjectStartDate, newProjectData, projectUpdateData } from "./project.logic.js";
+import { newProjectData } from "./project.logic.js";
+import { updateProjectRecord } from "./project.service.js";
 
 import { PREFLIGHT_CONFIRMATION_REQUIRED } from "../../../../Engine/src/contracts/project/preflight-workflow.js";
-import { keepLatestPreflightRun, requirePreflightConfirmation } from "./preflight/service.js";
 import { collectUnusedProjectObjects, lockProjectFiles } from "./project-file-versions.js";
 
 const managementStage = { select: { stageId: true } };
@@ -50,38 +50,9 @@ export const updateProject = async (req, res) => {
 
     try {
 
-        const project = await prisma.$transaction(async transaction => {
-            await lockProjectFiles(transaction, req.params.id);
-            const current = await transaction.project.findFirst({
-                where: { id: req.params.id, deletedAt: null },
-                select: { id: true, status: true, startDate: true, title: true, description: true, internalNotes: true, customerId: true }
-            });
-            if (!current) {
-                const error = new Error("Project not found");
-                error.statusCode = 404;
-                throw error;
-            }
-
-            const data = projectUpdateData(current, req.body);
-            const { startDate, ...projectData } = data;
-            const changed = ["title", "description", "internalNotes", "customerId"]
-                .some(field => data[field] !== undefined && data[field] !== current[field]);
-            const updated = await transaction.project.update({
-                where: { id: current.id },
-                data: { ...projectData, ...(changed && { preflightEpoch: { increment: 1 } }) }
-            });
-            if (current.status !== "active" && updated.status === "active" && req.body.confirmWithoutPreflight !== true) {
-                await requirePreflightConfirmation(transaction, current.id);
-            }
-            if (req.body.status === "archive") {
-                await keepLatestPreflightRun(transaction, current.id);
-            }
-            if (startDate) {
-                await initializeProjectStartDate(transaction, current.id, startDate);
-                updated.startDate = startDate;
-            }
-            return updated;
-        }, { timeout: 60_000 });
+        const project = await prisma.$transaction(
+            transaction => updateProjectRecord(transaction, req.params.id, req.body), { timeout: 60_000 }
+        );
 
         return res.status(200).json(project);
 
@@ -148,6 +119,7 @@ export const deleteProject = async (req, res) => {
                 transaction.projectStorage.findMany({ where: { projectId }, select: { storageObjectId: true } }),
                 transaction.projectPreflightFile.findMany({ where: { run: { projectId } }, select: { storageObjectId: true } })
             ]);
+            await transaction.purchaseList.updateMany({ where: { projectId }, data: { projectId: null } });
             await transaction.project.delete({ where: { id: projectId } });
             const orphanedObjects = await collectUnusedProjectObjects(transaction,
                 [...files, ...storage, ...snapshots].map(item => item.storageObjectId));

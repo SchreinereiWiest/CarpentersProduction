@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import app from "./app.js";
+import { startIntegrationRetention } from "./modules/integration-api/audit.js";
 import { startStorageDeletionWorker } from "./infrastructure/storage/storage-deletion.service.js";
 import { startPaperlessSyncWorker } from "./modules/paperless/paperless-sync.service.js";
 import { ensureDevelopmentTenant } from "./modules/tenants/tenant-bootstrap.service.js";
@@ -15,6 +16,7 @@ ensureDevelopmentTenant()
       startStorageDeletionWorker();
       startPaperlessSyncWorker();
       startContactHistoryScheduler();
+      startIntegrationRetention();
     });
   })
   .catch(error => {

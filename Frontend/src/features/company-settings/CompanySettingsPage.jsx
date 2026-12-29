@@ -19,6 +19,7 @@ import PaperlessSettingsPanel from "./panels/paperlessSettingsPanel.jsx";
 import ContactHistorySettingsPanel from "./panels/contactHistorySettingsPanel.jsx";
 import DocumentTemplateSettingsSection from "./panels/DocumentTemplateSettingsSection.jsx";
 import ManagementSettingsPanel from "./panels/managementSettingsPanel.jsx";
+import IntegrationSettingsPanel from "./panels/integrations/IntegrationSettingsPanel.jsx";
 import ResetSettingsPanel from "./panels/resetSettingsPanel.jsx";
 import { allowedSettings, resolveSettingsPage, searchSettings, settingsPath } from "./settingsRegistry.js";
 
@@ -28,7 +29,7 @@ const panels = {
   management: ManagementSettingsPanel, hourlyRates: HourlyRatesSettingsPanel, estimation: EstimationSettingsPanel,
   templates: DocumentTemplateSettingsSection, paperless: PaperlessSettingsPanel,
   contactHistory: ContactHistorySettingsPanel, ai: AiSettingsPanel, programSettings: ProgramSettingsPanel,
-  storage: StorageSettingsPanel, reset: ResetSettingsPanel
+  storage: StorageSettingsPanel, reset: ResetSettingsPanel, integrationSecurity: IntegrationSettingsPanel
 };
 
 export default function CompanySettings() {

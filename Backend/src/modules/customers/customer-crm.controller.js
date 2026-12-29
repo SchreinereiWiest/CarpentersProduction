@@ -31,8 +31,8 @@ const appointmentInclude = {
   createdBy: { select: actorSelect }
 };
 
-async function requireCustomer(customerId) {
-  const customer = await prisma.customer.findFirst({
+export async function requireCustomer(customerId, db = prisma) {
+  const customer = await db.customer.findFirst({
     where: { id: customerId, deletedAt: null },
     select: { id: true }
   });
@@ -40,16 +40,16 @@ async function requireCustomer(customerId) {
   return customer;
 }
 
-async function validateReferences(customerId, { projectId, addressId }) {
+export async function validateReferences(customerId, { projectId, addressId }, db = prisma) {
   if (projectId) {
-    const project = await prisma.project.findFirst({
+    const project = await db.project.findFirst({
       where: { id: projectId, customerId, deletedAt: null },
       select: { id: true }
     });
     if (!project) throw new CrmValidationError("Das Projekt gehört nicht zu diesem Kunden.");
   }
   if (addressId) {
-    const address = await prisma.customerAddress.findFirst({
+    const address = await db.customerAddress.findFirst({
       where: { id: addressId, customerId, deletedAt: null },
       select: { id: true }
     });

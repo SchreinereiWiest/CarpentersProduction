@@ -50,17 +50,15 @@ async function projectInputs(db, projectId, user) {
     select: { ...projectFields, customerId: true, status: true, preflightEpoch: true, preflightProfile: true }
   });
   if (!project) throw preflightError("Projekt nicht gefunden.", 404);
-  const [files, cncSettings] = await Promise.all([
-    db.file.findMany({
-      where: { projectId, deletedAt: null },
-      select: { ...fileFields, id: true, storageObjectId: true, storageObject: { select: { bucketName: true, objectKey: true } } },
-      orderBy: sortIds
-    }),
-    db.file.findFirst({
-      where: { projectId: null, customerId: null, deletedAt: null, fileName: "settings-cnc.json" },
-      select: { id: true, serverVersion: true, updatedAt: true, storageObject: { select: { bucketName: true, objectKey: true } } }
-    })
-  ]);
+  const files = await db.file.findMany({
+    where: { projectId, deletedAt: null },
+    select: { ...fileFields, id: true, storageObjectId: true, storageObject: { select: { bucketName: true, objectKey: true } } },
+    orderBy: sortIds
+  });
+  const cncSettings = await db.file.findFirst({
+    where: { projectId: null, customerId: null, deletedAt: null, fileName: "settings-cnc.json" },
+    select: { id: true, serverVersion: true, updatedAt: true, storageObject: { select: { bucketName: true, objectKey: true } } }
+  });
   return { project, files, cncSettings };
 }
 
@@ -101,6 +99,15 @@ async function currentState(db, projectId, inputs, includeFindings = false) {
   const { materialKeys, ...run } = latest;
   const materials = await materialsForKeys(db, materialKeys);
   return { status: classifyPreflight(run, revision(inputs, materials), PREFLIGHT_ENGINE_VERSION, true), run, materialKeys };
+}
+
+export async function projectPreflightSummary(db, projectId, user) {
+  const { status, run } = await currentState(db, projectId, await projectInputs(db, projectId, user));
+  return {
+    status,
+    run: run ? { id: run.id, createdAt: run.createdAt, revision: run.revision, acknowledgedAt: run.acknowledgedAt,
+      counts: pick(run.summary ?? {}, { error: true, warning: true, blocking: true, notCheckable: true }) } : null
+  };
 }
 
 export async function requirePreflightConfirmation(db, projectId) {

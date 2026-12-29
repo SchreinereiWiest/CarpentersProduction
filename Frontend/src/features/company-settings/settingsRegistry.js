@@ -42,6 +42,14 @@ export const SETTINGS_SECTIONS = [
     { id: "shop-imports", label: "Shop-Importe & Anbindungen", panel: "shop", view: "imports", feature: "shop", scope: technical, keywords: "DATANORM Firefox Plugin Lieferanten" },
     { id: "postprocessors", label: "CNC-Postprozessoren", panel: "cnc", view: "postprocessors", feature: "work-preparation", scope: technical, keywords: "Maschinenadapter CNC-Schnittstellen Plugins" }
   ] },
+  { id: "security", label: "Sicherheit & API-Zugänge", pages: [
+    { id: "api-access", label: "Service-Accounts & API-Tokens", panel: "integrationSecurity", view: "access", feature: "service-api", scope: technical, keywords: "Hermes Harness Dienstkonto Schlüssel Rotation" },
+    { id: "api-profiles", label: "Berechtigungsprofile", panel: "integrationSecurity", view: "profiles", feature: "service-api", scope: technical, keywords: "Rollen Scopes effektive Rechte" },
+    { id: "api-delegations", label: "Benutzerdelegationen", panel: "integrationSecurity", view: "delegations", feature: "service-api", scope: technical, keywords: "Identität Aussteller Benutzerbindung" },
+    { id: "api-privacy", label: "Datenschutz & Datenklassen", panel: "integrationSecurity", view: "privacy", feature: "service-api", scope: technical, keywords: "Local Only Export personenbezogen" },
+    { id: "api-approvals", label: "Aktionsfreigaben", panel: "integrationSecurity", view: "approvals", feature: "service-api", scope: technical, keywords: "Entwurf Antrag Bestätigung Chef" },
+    { id: "api-audit", label: "Zugriffsprotokoll", panel: "integrationSecurity", view: "audit", feature: "service-api", scope: technical, keywords: "Audit Lauf Run Zugriff" }
+  ] },
   { id: "system", label: "System & Erweitert", pages: [
     { id: "license", label: "Lizenz & Module", panel: "programSettings", scope: system, keywords: "Programmstatus Lizenz aktivieren Features" },
     { id: "files-backups", label: "Dateiverwaltung & Backups", panel: "storage", feature: "work-preparation", scope: system, keywords: "Garage Dateien Storage Datenbank Vollbackup Restore wiederherstellen löschen" },

@@ -21,6 +21,13 @@ export const systemPrisma = new PrismaClient({ adapter });
 // werden; andernfalls schlägt die zusätzliche Datenbankschutzschicht nicht an.
 const TENANT_DELEGATES = new Set([
     "auditLog",
+    "serviceAccount",
+    "apiToken",
+    "externalIdentityBinding",
+    "serviceDelegationNonce",
+    "serviceCancelledRun",
+    "serviceMutation",
+    "serviceArtifact",
     "storageDeletionJob",
     "tenantBackup",
     "customer",

@@ -58,6 +58,7 @@ const serializeArticle = article => ({
 });
 
 const serializeList = list => ({
+    ...(list.projectId && { projectId: list.projectId }),
     id: list.id,
     name: list.name,
     description: list.description || "",
@@ -387,7 +388,7 @@ export const getPurchaseLists = async (_req, res) => {
     }
 };
 
-const validateListPayload = body => {
+export const validateListPayload = body => {
     const items = Array.isArray(body?.items) ? body.items : null;
     if (!String(body?.name || "").trim() || !items || items.length === 0) return null;
     if (items.some(item => (
@@ -406,6 +407,19 @@ const validateListPayload = body => {
     };
 };
 
+export async function persistPurchaseList(db, payload, { id, expectedVersion, projectId } = {}) {
+    const articleIds = payload.items.map(item => item.articleId);
+    const articleCount = await db.shopArticle.count({ where: { id: { in: articleIds } } });
+    if (articleCount !== articleIds.length) throw Object.assign(new Error("One or more articles do not exist"), { statusCode: 400 });
+    const data = { name: payload.name, description: payload.description, category: payload.category, projectId };
+    const list = id
+        ? await db.purchaseList.update({ where: { id, updatedAt: expectedVersion }, data })
+        : await db.purchaseList.create({ data });
+    await db.purchaseListItem.deleteMany({ where: { listId: list.id } });
+    await db.purchaseListItem.createMany({ data: payload.items.map(item => ({ ...item, listId: list.id })) });
+    return list;
+}
+
 const savePurchaseList = async (req, res) => {
     const payload = validateListPayload(req.body);
     const id = req.params.id || req.body?.id;
@@ -414,30 +428,12 @@ const savePurchaseList = async (req, res) => {
     }
 
     try {
-        const articleIds = payload.items.map(item => item.articleId);
-        const articleCount = await prisma.shopArticle.count({ where: { id: { in: articleIds } } });
-        if (articleCount !== articleIds.length) {
-            return res.status(400).json({ error: "One or more articles do not exist" });
-        }
-
-        await prisma.$transaction(async transaction => {
-            const list = id
-                ? await transaction.purchaseList.update({
-                    where: { id },
-                    data: { name: payload.name, description: payload.description, category: payload.category }
-                })
-                : await transaction.purchaseList.create({
-                    data: { name: payload.name, description: payload.description, category: payload.category }
-                });
-            await transaction.purchaseListItem.deleteMany({ where: { listId: list.id } });
-            await transaction.purchaseListItem.createMany({
-                data: payload.items.map(item => ({ ...item, listId: list.id }))
-            });
-        });
+        await prisma.$transaction(transaction => persistPurchaseList(transaction, payload, { id }));
 
         const lists = await readLists();
         res.status(id ? 200 : 201).json({ version: 1, lists: lists.map(serializeList) });
     } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ error: error.message });
         console.error("Bestellliste konnte nicht gespeichert werden:", error);
         res.status(400).json({ error: "Purchase list could not be saved" });
     }
@@ -465,6 +461,7 @@ export const releasePurchaseList = async (req, res) => {
             include: { items: { include: { article: { include: { supplier: true } } } } }
         });
         if (!list) return res.status(404).json({ error: "Purchase list not found" });
+        if (list.projectId) return res.status(409).json({ error: "Projektbezogene Listen werden in der Projektbeschaffung bearbeitet." });
         if (list.items.length === 0) return res.status(400).json({ error: "Purchase list is empty" });
 
         await prisma.nonProjectPurchase.createMany({

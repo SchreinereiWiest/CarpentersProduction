@@ -205,7 +205,7 @@ export class RemoteLicenseProvider extends LicenseProvider {
     this.now = now;
   }
 
-  async request(path, tenant, extraBody = {}) {
+  async request(path, tenant, extraBody = {}, signal) {
     if (typeof this.fetch !== "function") {
       throw new LicenseError("HTTP-Client ist nicht verfügbar", "LICENSE_CONFIGURATION", 503);
     }
@@ -233,7 +233,7 @@ export class RemoteLicenseProvider extends LicenseProvider {
           },
           ...extraBody
         }),
-        signal: controller.signal
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
       });
 
       if (!response.ok) throw errorForResponse(response);
@@ -275,8 +275,8 @@ export class RemoteLicenseProvider extends LicenseProvider {
     }
   }
 
-  async getLicense(tenant) {
-    return this.request("api/v1/licenses/validate", tenant);
+  async getLicense(tenant, { signal } = {}) {
+    return this.request("api/v1/licenses/validate", tenant, {}, signal);
   }
 
   async activateLicense(tenant, licenseKey) {

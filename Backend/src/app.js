@@ -30,11 +30,14 @@ import workAssignmentRoutes from "./modules/assignments/work-assignment.routes.j
 import onboardingRoutes from "./modules/onboarding/onboarding.routes.js";
 import eticketRoutes from "./modules/etickets/eticket.routes.js";
 import commercialRoutes from "./modules/commercial/commercial.routes.js";
+import { createServiceRouter } from "./modules/integration-api/service.router.js";
+import { integrationAdminRouter } from "./modules/integration-api/admin.router.js";
 
 export function createApp() {
   const app = express();
 
   app.set("trust proxy", 1);
+  app.use("/api/service/v1", createServiceRouter());
   app.use((req, res, next) => {
     if (process.env.NODE_ENV === "production" && !req.secure) {
       return res.status(426).json({ message: "HTTPS required" });
@@ -68,6 +71,7 @@ export function createApp() {
   app.use("/api/materials", inventoryRoutes);
   app.use("/api/time", timeRoutes);
   app.use("/api/user", userRoutes);
+  app.use("/api/settings/integrations", integrationAdminRouter);
   app.use("/api/settings", settingsRoutes);
   app.use("/api/shop", purchasingRoutes);
   app.use("/api/management", managementRoutes);
