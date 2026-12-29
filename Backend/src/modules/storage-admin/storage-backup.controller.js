@@ -48,6 +48,7 @@ const RESTORE_ORDER = [
     "shop_configurations",
     "shop_article_groups",
     "shop_articles",
+    "shop_article_attachments",
     "shop_catalog_entries",
     "shop_hardware_mappings",
     "time_entries",
@@ -294,7 +295,7 @@ function validateArchive(manifest, database, expectedType = null) {
     }
     // Vor Einführung des schlanken Artikelkatalogs erstellte V1-Backups
     // bleiben importierbar; für sie wird die neue Tabelle leer ergänzt.
-    const optionalV1Tables = new Set(["shop_catalog_entries", "supplier_catalog_articles", ...PROTECTED_WORK_TIME_TABLES]);
+    const optionalV1Tables = new Set(["shop_catalog_entries", "supplier_catalog_articles", "shop_article_attachments", ...PROTECTED_WORK_TIME_TABLES]);
     const requiredTables = backupTables(backupType).filter(table => !optionalV1Tables.has(table));
     if (!database.tables || requiredTables.some(table => !Array.isArray(database.tables[table]))
         || [...optionalV1Tables].some(table => database.tables[table] != null && !Array.isArray(database.tables[table]))) {
@@ -333,9 +334,11 @@ async function replaceTenantDatabase(database, req, backupType, { validateOnly =
         tables = {
             shop_catalog_entries: [],
             supplier_catalog_articles: [],
+            shop_article_attachments: [],
             ...database.tables,
             // Older snapshots stored every material as a plate and have no kind column.
             materials: database.tables.materials.map(material => ({ kind: "plate", ...material })),
+            suppliers: database.tables.suppliers.map(supplier => ({ ...supplier, shop_domains: supplier.shop_domains || [] })),
             s3_objects: database.tables.s3_objects.map(object => ({
                 ...object,
                 tenant_id: tenantId,
@@ -351,7 +354,15 @@ async function replaceTenantDatabase(database, req, backupType, { validateOnly =
                 await transaction.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
             }
             for (const table of SHOP_BACKUP_TABLES) {
-                const rows = tables[table];
+                let rows = tables[table];
+                if (table === "shop_article_attachments") {
+                    const fileIds = rows.map(row => row.file_id).filter(Boolean);
+                    const files = await transaction.file.findMany({
+                        where: { id: { in: fileIds }, category: "shop", deletedAt: null }, select: { id: true }
+                    });
+                    const ids = new Set(files.map(file => file.id));
+                    rows = rows.filter(row => !row.file_id || ids.has(row.file_id));
+                }
                 if (!rows.length) continue;
                 if (table === "suppliers") {
                     await transaction.$executeRawUnsafe(
@@ -360,6 +371,7 @@ async function replaceTenantDatabase(database, req, backupType, { validateOnly =
                            "name" = EXCLUDED."name",
                            "external_id" = EXCLUDED."external_id",
                            "shop_url" = EXCLUDED."shop_url",
+                           "shop_domains" = EXCLUDED."shop_domains",
                            "procurement_type" = EXCLUDED."procurement_type",
                            "updated_at" = EXCLUDED."updated_at"`,
                         JSON.stringify(rows)

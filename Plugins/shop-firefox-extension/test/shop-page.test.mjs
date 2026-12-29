@@ -134,7 +134,57 @@ while (Date.now() < genericDeadline && !genericResult) {
 assert.ok(genericResult, "generic shop processing must report an item result");
 assert.equal(genericResult.ok, true);
 assert.equal(genericResult.data.productSku, "0123456");
-assert.equal(genericResult.data.netPrice, 14.95);
+assert.equal(genericResult.data.netPrice, null);
+assert.match(genericResult.data.warnings.join(" "), /14.95.*unbekannt/);
 assert.equal(genericResult.data.name, "Senkkopfschraube");
 
 console.log("Product Fetch automatic generic shop extraction: ok");
+
+async function capture(url, markup) {
+    const page = new JSDOM(markup, { url, runScripts: "outside-only" });
+    let listen;
+    page.window.browser = { runtime: {
+        onMessage: { addListener(callback) { listen = callback; } },
+        async sendMessage() {}
+    } };
+    try {
+        page.window.eval(script);
+        return await listen({ type: "CAPTURE_PAGE" });
+    } finally { page.window.close(); }
+}
+
+const thalhofer = await capture("https://shop.thalhofer.example/rohspanplatte", `
+    <script type="application/ld+json">
+    {"@type":"Product","sku":"001010000000019","name":"Rohspanplatte","image":["/platte.jpg","/detail.png"],
+     "offers":{"@type":"Offer","priceSpecification":{"price":"3.66","priceCurrency":"EUR","valueAddedTaxIncluded":false,"referenceQuantity":{"value":1,"unitCode":"MTK"}}}}
+    </script><main><a href="/zeichnung.dxf">CAD</a><a href="/datenblatt.pdf">Datenblatt</a>
+    <a href="/agb.pdf">AGB</a><a href="javascript:alert(1)">CAD</a></main>
+`);
+assert.equal(thalhofer.data.netPrice, 3.66);
+assert.equal(thalhofer.data.unit, "m²");
+assert.equal(thalhofer.data.fields.netPrice.source, "JSON-LD");
+assert.deepEqual(Array.from(thalhofer.attachments, item => item.type), ["image", "image", "cad", "pdf"]);
+
+const deckenShop = await capture("https://produkte.deckenshop.example/schiene", `
+    <meta property="og:image" content="/schiene.jpg">
+    <main itemscope itemtype="https://schema.org/Product"><h1>Schiene</h1>
+    <meta itemprop="sku" content="SH-002"><p itemprop="description">Eloxiert</p>
+    <p class="product-price">18,70 EUR / m netto</p><a href="/installation.pdf">Montageanleitung</a></main>
+`);
+assert.equal(deckenShop.data.productSku, "SH-002");
+assert.equal(deckenShop.data.netPrice, 18.7);
+assert.equal(deckenShop.data.unit, "m");
+assert.equal(deckenShop.attachments[1].type, "manual");
+
+const beschlagShop = await capture("https://beschlag.example/produkt", `
+    <main class="product-detail"><h1>Scharnier</h1><p>Artikelnummer HS-42</p>
+    <p class="product-price">49,99 € inkl. MwSt. / Packung, ab 10 Packungen</p></main>
+    <script type="application/ld+json">{"@type":"Product","name":"Scharnier","sku":"WIDERSPRUCH"}</script>
+`);
+assert.equal(beschlagShop.data.productSku, "");
+assert.equal(beschlagShop.data.netPrice, null);
+assert.match(beschlagShop.data.warnings.join(" "), /Mehrere Artikelnummern.*brutto.*Verpackung.*Staffel/);
+
+const withoutMarkup = await capture("https://cad.hersteller.example/", "<main><a href='/modell.step'>STEP</a></main>");
+assert.equal(withoutMarkup.ok, false);
+assert.equal(withoutMarkup.attachments[0].type, "cad");

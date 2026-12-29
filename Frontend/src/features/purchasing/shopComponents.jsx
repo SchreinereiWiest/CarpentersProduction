@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createArticleId } from "@Engine/procurement/procurement.js";
+import ShopArticleAttachments from "./ShopArticleAttachments.jsx";
 
 const money = new Intl.NumberFormat("de-DE", {
     style: "currency",
@@ -56,7 +57,7 @@ const normalizeArticleCategories = value => {
     return categories.length > 0 ? categories.join(", ") : "Sonstiges";
 };
 
-export function ArticleModal({ article, groups, suppliers = [], imageUrl, onClose, onSave }) {
+export function ArticleModal({ article, groups, suppliers = [], imageUrl, onClose, onSave, readOnly = false }) {
     const [form, setForm] = useState({ ...EMPTY_ARTICLE, ...(article || {}) });
     const [imageFile, setImageFile] = useState(null);
     const [imageInputKey, setImageInputKey] = useState(0);
@@ -97,6 +98,7 @@ export function ArticleModal({ article, groups, suppliers = [], imageUrl, onClos
 
     const submit = async event => {
         event.preventDefault();
+        if (readOnly) return;
         const normalizedImageUrl = normalizeExternalImageUrl(form.imageUrl);
         if (normalizedImageUrl === null) {
             setError("Bitte einen gültigen Bild-Link mit http:// oder https:// eingeben.");
@@ -165,6 +167,7 @@ export function ArticleModal({ article, groups, suppliers = [], imageUrl, onClos
                     <button type="button" onClick={onClose} disabled={saving} className="text-2xl text-gray-400 hover:text-white disabled:opacity-50" aria-label="Dialog schließen">×</button>
                 </div>
 
+                <fieldset disabled={readOnly} className="min-w-0">
                 <label className="mt-6 block">
                     <span className="mb-1.5 block text-sm text-gray-300">Artikelbild</span>
                     <span className="relative flex h-44 cursor-pointer items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-gray-600 bg-gray-900 hover:border-blue-500">
@@ -231,12 +234,15 @@ export function ArticleModal({ article, groups, suppliers = [], imageUrl, onClos
                     </label>
                     {field("description", "Beschreibung", { textarea: true, wide: true })}
                 </div>
+                </fieldset>
+
+                {article?.id && <ShopArticleAttachments articleId={article.id} readOnly={readOnly} />}
 
                 {error && <p className="mt-4 text-sm text-red-400">{error}</p>}
 
                 <div className="mt-6 flex justify-end gap-3">
                     <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-gray-600 px-4 py-2 text-gray-300 hover:bg-gray-700 disabled:opacity-50">Abbrechen</button>
-                    <button type="submit" disabled={saving} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold hover:bg-blue-500 disabled:opacity-50">{saving ? "Artikel wird gespeichert …" : "Artikel übernehmen"}</button>
+                    {!readOnly && <button type="submit" disabled={saving} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold hover:bg-blue-500 disabled:opacity-50">{saving ? "Artikel wird gespeichert …" : "Artikel übernehmen"}</button>}
                 </div>
             </form>
         </div>

@@ -56,7 +56,8 @@ import { formatShopFetchFailures } from "./shopFetchReport.js";
 import {
     configureAvFirefoxExtension,
     fetchWithAvFirefoxExtension,
-    subscribeToAvFirefoxStandaloneResults
+    subscribeToAvFirefoxStandaloneResults,
+    subscribeToFirefoxShopAssistant
 } from "./avFirefoxExtension.js";
 
 const money = new Intl.NumberFormat("de-DE", {
@@ -459,8 +460,38 @@ export default function Purchasing() {
     }, []);
 
     useEffect(() => {
-        if (!loading) configureAvFirefoxExtension(suppliers);
-    }, [loading, suppliers]);
+        if (!loading && user) configureAvFirefoxExtension(suppliers, user);
+    }, [loading, suppliers, user]);
+
+    useEffect(() => subscribeToFirefoxShopAssistant(user, () => {
+        void Promise.all([loadProcurementCatalog(), loadArticleCatalog()]).then(([catalog, index]) => {
+            const normalized = normalizeCatalog(catalog);
+            setArticles(normalized.articles);
+            setArticleGroups(normalized.groups);
+            setArticleCatalogEntries(index?.entries || []);
+        }).catch(console.error);
+    }), [user]);
+
+    useEffect(() => {
+        const refresh = () => {
+            if (document.visibilityState !== "visible") return;
+            void loadShopSettings().then(settings => {
+                if (settings) setSuppliers(normalizeShopSettings(settings).suppliers);
+            });
+        };
+        document.addEventListener("visibilitychange", refresh);
+        return () => document.removeEventListener("visibilitychange", refresh);
+    }, []);
+
+    const linkedArticleId = params.get("article");
+    useEffect(() => {
+        if (!linkedArticleId || loading || activeTab !== "shop") return;
+        const linkedArticle = articles.find(article => article.id === linkedArticleId);
+        if (linkedArticle) {
+            setEditingArticle(linkedArticle);
+            setShowArticleModal(true);
+        } else setError("Der verknüpfte Shopartikel ist nicht verfügbar.");
+    }, [linkedArticleId, loading, activeTab, articles]);
 
     useEffect(() => subscribeToAvFirefoxStandaloneResults(async results => {
         setFetchingShopData(true);
@@ -484,7 +515,7 @@ export default function Purchasing() {
         } finally {
             setFetchingShopData(false);
         }
-    }, () => configureAvFirefoxExtension(suppliers)), [suppliers]);
+    }, () => { if (!loading && user) configureAvFirefoxExtension(suppliers, user); }), [loading, suppliers, user]);
 
     const shopEntries = useMemo(() => {
         const needle = search.trim().toLocaleLowerCase("de");
@@ -652,9 +683,12 @@ export default function Purchasing() {
                     const browserResults = await fetchWithAvFirefoxExtension(
                         extensionEntries,
                         suppliers,
-                        progress => setMessage(progress)
+                        progress => setMessage(progress),
+                        user
                     );
-                    browserReport = await saveBrowserExtensionResults(browserResults);
+                    browserReport = Array.isArray(browserResults)
+                        ? await saveBrowserExtensionResults(browserResults)
+                        : browserResults;
                 } catch (extensionError) {
                     browserError = extensionError.message;
                 }
@@ -1228,11 +1262,17 @@ export default function Purchasing() {
 
             {showArticleModal && (
                 <ArticleModal
+                    key={editingArticle?.id || "new"}
                     article={editingArticle}
                     groups={articleGroups}
                     suppliers={suppliers}
                     imageUrl={editingArticle?.imageUrl || imageUrls[editingArticle?.imageFileId]}
-                    onClose={() => { setShowArticleModal(false); setEditingArticle(null); }}
+                    readOnly={!canEdit}
+                    onClose={() => {
+                        setShowArticleModal(false);
+                        setEditingArticle(null);
+                        if (linkedArticleId) setParams(current => { current.delete("article"); return current; }, { replace: true });
+                    }}
                     onSave={upsertArticle}
                 />
             )}

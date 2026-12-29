@@ -74,6 +74,7 @@ model Supplier {
   name       String
   externalId String? @map("external_id")
   shopUrl    String? @map("shop_url")
+  shopDomains String[] @default([]) @map("shop_domains")
 
   // Die Plugin-Auswahl und die öffentliche Shop-Startadresse sind nicht geheim.
   // Anmeldung und Cookies bleiben bei Browser-Abrufen ausschließlich in Firefox.
@@ -164,6 +165,10 @@ model ShopArticle {
   imageFile   File?   @relation("ShopArticleImage", fields: [imageFileId], references: [id], onDelete: SetNull)
   imageUrl    String? @map("image_url")
 
+  webSourceUrl    String?   @map("web_source_url")
+  webLastCheckedAt DateTime? @map("web_last_checked_at")
+  attachments     ShopArticleAttachment[]
+
   hardwareMappings    ShopHardwareMapping[]
   purchaseListItems   PurchaseListItem[]
   archivedOptions     ShopArticleArchive[]
@@ -180,6 +185,29 @@ model ShopArticle {
   @@index([supplierId])
   @@index([groupId])
   @@map("shop_articles")
+}
+
+model ShopArticleAttachment {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String      @map("tenant_id") @db.Uuid
+  shopArticleId String      @map("shop_article_id") @db.Uuid
+  shopArticle   ShopArticle @relation(fields: [tenantId, shopArticleId], references: [tenantId, id], onDelete: Cascade)
+  fileId        String?     @map("file_id") @db.Uuid
+  file          File?       @relation(fields: [tenantId, fileId], references: [tenantId, id], onDelete: Cascade)
+  supplierId    String?     @map("supplier_id") @db.Uuid
+  displayName   String      @map("display_name")
+  type          String
+  sourceUrl     String?     @map("source_url")
+  sourceDomain  String?     @map("source_domain")
+  checksum      String?
+  dedupeKey     String      @map("dedupe_key")
+  importedAt    DateTime    @default(now()) @map("imported_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, fileId])
+  @@unique([tenantId, shopArticleId, dedupeKey], map: "shop_article_attachments_dedupe_key")
+  @@map("shop_article_attachments")
 }
 
 // Schlanker Recherchekatalog. Er bleibt bewusst vom internen Shop getrennt:

@@ -29,6 +29,7 @@ export const BACKUP_TABLES = Object.freeze([
     "shop_configurations",
     "shop_article_groups",
     "shop_articles",
+    "shop_article_attachments",
     "shop_catalog_entries",
     "shop_hardware_mappings",
     "time_entries",
@@ -52,6 +53,7 @@ export const SHOP_BACKUP_TABLES = Object.freeze([
     "supplier_catalog_articles",
     "shop_article_groups",
     "shop_articles",
+    "shop_article_attachments",
     "shop_catalog_entries",
     "shop_hardware_mappings"
 ]);
@@ -70,6 +72,7 @@ export function prepareShopRestore(database, tenantId) {
     const supplierIds = idMap(source.suppliers);
     const groupIds = idMap(source.shop_article_groups);
     const articleIds = idMap(source.shop_articles);
+    const attachmentIds = idMap(source.shop_article_attachments || []);
     const catalogEntryIds = idMap(source.shop_catalog_entries || []);
     const supplierCatalogArticleIds = idMap(source.supplier_catalog_articles || []);
     const mappingIds = idMap(source.shop_hardware_mappings);
@@ -78,6 +81,7 @@ export function prepareShopRestore(database, tenantId) {
         shop_configurations: source.shop_configurations.map(row => ({ ...row, tenant_id: tenantId })),
         suppliers: source.suppliers.map(row => ({
             ...row,
+            shop_domains: row.shop_domains || [],
             id: supplierIds.get(row.id),
             tenant_id: tenantId
         })),
@@ -103,6 +107,15 @@ export function prepareShopRestore(database, tenantId) {
             // in einem anderen Tenant wäre dieselbe ID dagegen verwaist.
             image_file_id: preserveIds ? row.image_file_id || null : null
         })),
+        shop_article_attachments: (source.shop_article_attachments || [])
+            .filter(row => articleIds.has(row.shop_article_id) && (preserveIds || !row.file_id))
+            .map(row => ({
+                ...row,
+                id: attachmentIds.get(row.id),
+                tenant_id: tenantId,
+                shop_article_id: articleIds.get(row.shop_article_id),
+                supplier_id: supplierIds.get(row.supplier_id) || null
+            })),
         shop_catalog_entries: (source.shop_catalog_entries || []).map(row => ({
             ...row,
             id: catalogEntryIds.get(row.id),

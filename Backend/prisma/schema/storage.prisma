@@ -113,6 +113,7 @@ model File {
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   shopArticles           ShopArticle[]           @relation("ShopArticleImage")
+  shopAttachment         ShopArticleAttachment?
   managementTransactions ManagementTransaction[]
   syncMutations          SyncMutation[]
   measurementScans       MeasurementScan[]

@@ -36,14 +36,14 @@
                 const flatten = value => {
                     if (Array.isArray(value)) return value.flatMap(flatten);
                     if (!value || typeof value !== "object") return [];
-                    return [value, ...flatten(value["@graph"]), ...flatten(value.itemListElement)];
+                    return [value, ...flatten(value["@graph"]), ...flatten(value.itemListElement), ...flatten(value.mainEntity), ...flatten(value.item)];
                 };
                 return flatten(JSON.parse(script.textContent || ""));
             } catch { return []; }
         })
         .filter(item => {
             const types = Array.isArray(item?.["@type"]) ? item["@type"] : [item?.["@type"]];
-            return types.some(type => String(type || "").toLowerCase() === "product");
+            return types.some(type => /(?:^|[/:#])product$/i.test(String(type || "")));
         });
 
     const content = selector => document.querySelector(selector)?.getAttribute("content") || "";
@@ -165,7 +165,161 @@
         return afterPrice?.[1] || "Stk.";
     };
 
+    const isHaefelePage = () => /(^|\.)(?:haefele\.de|haefele\.com|hafele\.com)$/i.test(window.location.hostname);
+    const limited = (value, limit) => typeof value === "string" ? value.trim().slice(0, limit) : "";
+
+    const httpsUrl = (value, { keepQuery = false } = {}) => {
+        if (typeof value !== "string" || !value || value.length > 2048) return "";
+        try {
+            const url = new URL(value, window.location.href);
+            if (url.protocol !== "https:" || url.username || url.password || url.port ||
+                !url.hostname.includes(".") || /^(?:\d+\.){3}\d+$/.test(url.hostname) ||
+                /\.(?:localhost|local|internal|lan|home|onion|arpa)\.?$/i.test(url.hostname)) return "";
+            url.hash = "";
+            if (!keepQuery) url.search = "";
+            return url.href;
+        } catch { return ""; }
+    };
+
+    const usableImage = value => httpsUrl(typeof value === "string" ? value : value?.url || value?.contentUrl);
+    const imageList = value => (Array.isArray(value) ? value : [value]).map(usableImage).filter(Boolean);
+    const itemValue = element => element?.getAttribute("content") || element?.getAttribute("href") || element?.textContent?.trim() || "";
+    const localizedAmount = value => {
+        if (typeof value === "number") return value >= 0 && Number.isFinite(value) ? value : null;
+        const label = String(value ?? "");
+        const amount = /-?\d+(?:[.,'\u00a0 ]\d{3})*(?:[.,]\d{1,2})?/u;
+        const currency = "(?:€|EUR|CHF|USD|GBP|PLN|SEK|NOK)";
+        const token = label.match(new RegExp(`(${amount.source})\\s*${currency}`, "iu"))?.[1] ||
+            label.match(new RegExp(`${currency}\\s*(${amount.source})`, "iu"))?.[1] ||
+            label.match(amount)?.[0];
+        if (!token || token.startsWith("-")) return null;
+        const digits = token.replace(/['\u00a0 ]/gu, "");
+        const normalized = /[.,]\d{1,2}$/.test(digits)
+            ? digits.slice(0, digits.search(/[.,]\d{1,2}$/)).replace(/[.,]/g, "") + "." + digits.split(/[.,]/).at(-1)
+            : digits.replace(/[.,]/g, "");
+        return Number(normalized);
+    };
+
+    const normalizeUnit = value => {
+        const unit = limited(value, 50).toLowerCase();
+        if (/(?:^|\b)(?:stk\.?|stück|piece|pce|c62|h87)(?:$|\b)/i.test(unit)) return "Stk.";
+        if (/^(?:m²|m2|qm|mtk|quadratmeter)$/i.test(unit)) return "m²";
+        if (/^(?:m|lfm|mtr|meter|laufmeter)$/i.test(unit)) return "m";
+        if (/^(?:kg|kgm|kilogramm)$/i.test(unit)) return "kg";
+        if (/^(?:paket|packung|pack|pkg)$/i.test(unit)) return "Packung";
+        if (/^(?:rol|rolle|roll)$/i.test(unit)) return "Rolle";
+        return "";
+    };
+
+    const genericPrice = (product, root) => {
+        const candidates = [];
+        const add = (value, source, { context = "", currency = "", tax, unit = "", tier = false } = {}) => {
+            const amount = localizedAmount(value);
+            if (value === "" || amount === null || amount > 9999999999.99) return;
+            const label = `${value} ${context}`;
+            const gross = /\bbrutto\b|(?:inkl\.?|incl\.?)\s*(?:der\s*)?(?:mwst|ust|vat)/i.test(label) || tax === true || tax === "true";
+            const net = /\bnetto(?:preis)?\b|\bnet price\b|(?:zzgl\.?|excl\.?)\s*(?:der\s*)?(?:mwst|ust|vat)/i.test(label) || tax === false || tax === "false";
+            const packaging = /\b(?:vpe|pack(?:ung|age)?|gebinde|karton)\b/i.test(label) || unit === "Packung";
+            const tiered = tier || /(?:\bab\s+\d+\s*(?:stk|stück|pack)|staffel|\bmindestmenge\b)/i.test(label);
+            const resolvedUnit = unit || normalizeUnit(label.match(/(?:€|EUR)\s*(?:\/|pro|je)\s*(m²|m2|lfm|meter|m|kg|stk\.?|stück|rolle|packung)(?![\p{L}\p{N}])/iu)?.[1]);
+            const type = gross === net ? "unbekannt" : gross ? "brutto" : "netto";
+            const currencyCode = String(currency || label.match(/\b(?:EUR|CHF|USD|GBP|PLN|SEK|NOK)\b/i)?.[0] || (label.includes("€") ? "EUR" : "")).toUpperCase();
+            candidates.push({ amount, source, currency: currencyCode, type, unit: resolvedUnit, packaging, tiered,
+                safe: type === "netto" && currencyCode === "EUR" && Boolean(resolvedUnit) && !packaging && !tiered });
+        };
+        const offers = Array.isArray(product?.offers) ? product.offers : [product?.offers].filter(Boolean);
+        for (const offer of offers.slice(0, 15)) {
+            const specifications = Array.isArray(offer?.priceSpecification) ? offer.priceSpecification : [offer?.priceSpecification].filter(Boolean);
+            if (specifications.length) {
+                for (const spec of specifications.slice(0, 15)) {
+                    const quantity = spec.referenceQuantity || spec.eligibleQuantity;
+                    add(spec.price, "JSON-LD", {
+                        currency: spec.priceCurrency || offer.priceCurrency, tax: spec.valueAddedTaxIncluded ?? offer.valueAddedTaxIncluded,
+                        context: limited(spec.description || spec.name, 240), unit: normalizeUnit(quantity?.unitCode || quantity?.unitText),
+                        tier: Number(quantity?.value || quantity?.minValue || 1) !== 1 || offer.eligibleQuantity != null
+                    });
+                }
+            } else add(offer?.price ?? offer?.lowPrice, "JSON-LD", {
+                currency: offer?.priceCurrency, tax: offer?.valueAddedTaxIncluded,
+                unit: normalizeUnit(offer?.unitCode || offer?.unitText),
+                tier: offer?.eligibleQuantity != null || offer?.lowPrice != null || offers.length > 1
+            });
+        }
+        const currency = itemValue(root?.querySelector('[itemprop="priceCurrency"]')) || content('meta[property="product:price:currency"]');
+        const selectors = '[itemprop="price"], [data-price], [class*="product-price" i], [class*="net-price" i], [class*="netprice" i], [class*="netto" i]';
+        for (const element of [...(root?.querySelectorAll(selectors) || [])].slice(0, 24)) {
+            const parent = element.parentElement?.textContent?.trim() || "";
+            const context = parent.length <= 160 ? parent : "";
+            const offer = element.closest('[itemprop="offers"], [itemtype*="schema.org/Offer"]');
+            const offerUnit = normalizeUnit(itemValue(offer?.querySelector('[itemprop="unitCode"], [itemprop="unitText"]')));
+            const tax = itemValue(offer?.querySelector('[itemprop="valueAddedTaxIncluded"]'));
+            add(element.getAttribute("content") || element.textContent?.trim() || element.getAttribute("data-price"), "Produktbereich", {
+                context: `${element.className || ""} ${context}`,
+                currency: itemValue(offer?.querySelector('[itemprop="priceCurrency"]')) || currency,
+                tax, unit: offerUnit, tier: Boolean(offer?.querySelector('[itemprop="eligibleQuantity"]'))
+            });
+        }
+        add(content('meta[property="product:price:amount"]'), "Meta", { currency });
+        const safe = candidates.filter(item => item.safe);
+        const distinct = new Set(safe.map(item => `${item.amount}:${item.unit}`));
+        const firstPrice = safe[0] || candidates[0] || null;
+        return { candidate: firstPrice, safe: distinct.size === 1 && !candidates.some(item => item.tiered), conflict: distinct.size > 1 };
+    };
+
+    const extractGeneric = (expectedSku, allowMismatch) => {
+        const products = productObjects();
+        const root = document.querySelector('[itemtype*="schema.org/Product"], [data-testid*="product-detail" i], .product-detail') ||
+            document.querySelector("main");
+        const metaTitle = content('meta[property="og:title"]');
+        const normalizedPage = httpsUrl(window.location.href);
+        const onPage = products.filter(product => httpsUrl(product.url || product.mainEntityOfPage?.["@id"]) === normalizedPage);
+        const product = (onPage.length === 1 && onPage[0]) || (products.length === 1 && products[0]) || null;
+        const skuElement = root?.querySelector('[itemprop="sku"], [data-article-number], [class*="article-number" i]');
+        const rootText = (root?.innerText || root?.textContent || "").slice(0, 80000);
+        const visibleSku = skuElement?.getAttribute("data-article-number") || itemValue(skuElement) ||
+            rootText.match(/(?:Artikelnummer|Art(?:ikel)?\.?\s*[-–]?\s*Nr\.?|SKU)\s*[:#]?\s*([\p{L}\p{N}][\p{L}\p{N}./_-]{1,119})/iu)?.[1];
+        const ids = [[limited(product?.sku, 120), "JSON-LD"], [visibleSku && cleanArticleNumber(visibleSku), "Produktbereich"]]
+            .filter(([value]) => normalizeSku(value));
+        const conflict = new Set(ids.map(([value]) => normalizeSku(value))).size > 1;
+        const sku = conflict ? "" : limited(ids[0]?.[0], 120);
+        const isProduct = Boolean(product || visibleSku || /\bproduct\b/i.test(content('meta[property="og:type"]')) ||
+            root?.matches('[itemtype*="schema.org/Product"], [data-testid*="product-detail" i], .product-detail'));
+        if (!isProduct || (!allowMismatch && (!sku || normalizeSku(sku) !== normalizeSku(expectedSku)))) return null;
+
+        const field = (value, source, confidence = "mittel") => ({ value, source, confidence });
+        const DOMName = itemValue(root?.querySelector('[itemprop="name"], h1')) || text(["h1"]);
+        const name = limited(product?.name || metaTitle || DOMName, 500);
+        const DOMDescription = itemValue(root?.querySelector('[itemprop="description"], [class*="product-description" i]'));
+        const description = limited(product?.description || DOMDescription || content('meta[name="description"]'), 20000);
+        const structuredImages = imageList(product?.image);
+        const metaImage = usableImage(content('meta[property="og:image"]'));
+        const DOMImage = usableImage(root?.querySelector('[itemprop="image"], [class*="gallery" i] img[src]')?.getAttribute("src"));
+        const imageUrl = structuredImages[0] || metaImage || DOMImage || "";
+        const price = genericPrice(product, root);
+        const warnings = [];
+        if (conflict || (products.length > 1 && !product)) warnings.push("Mehrere Artikelnummern gefunden. Bitte die richtige Nummer prüfen.");
+        if (price.conflict) warnings.push("Widersprüchliche Nettopreise gefunden.");
+        if (price.candidate && !price.safe) {
+            const candidate = price.candidate;
+            warnings.push(`Preisvorschlag: ${candidate.amount} ${candidate.currency || "(Währung offen)"} · ${candidate.type}${candidate.packaging ? " · Verpackung" : ""}${candidate.tiered ? " · Staffel/Menge" : ""}. Bitte Preis und Einheit prüfen.`);
+        }
+        const unit = price.candidate?.unit || "";
+        const fields = {
+            sku: field(sku, ids[0]?.[1] || "", sku ? "hoch" : "offen"),
+            name: field(name, product?.name ? "JSON-LD" : metaTitle ? "Open Graph" : "Produktbereich"),
+            description: field(description, product?.description ? "JSON-LD" : DOMDescription ? "Produktbereich" : "Meta"),
+            imageUrl: field(imageUrl, structuredImages.length ? "JSON-LD" : metaImage ? "Open Graph" : "Produktbereich"),
+            unit: field(unit, price.candidate?.source || ""),
+            netPrice: { ...field(price.safe ? price.candidate.amount : null, price.candidate?.source || "", price.safe ? "hoch" : "offen"),
+                currency: price.candidate?.currency, priceType: price.candidate?.type, unit }
+        };
+        return { name, description, imageUrl, unit, netPrice: fields.netPrice.value, productSku: sku, productUrl: normalizedPage,
+            priceSource: price.candidate?.source, priceConfidence: price.safe ? 100 : 0, extractor: "generic",
+            observedAt: new Date().toISOString(), fields, warnings };
+    };
+
     const extractProduct = (expectedSku, { allowMismatch = false } = {}) => {
+        if (!isHaefelePage()) return extractGeneric(expectedSku, allowMismatch);
         const expected = normalizeSku(expectedSku);
         const products = productObjects();
         const identifiers = pageArticleIdentifiers(products);
@@ -198,6 +352,7 @@
             unit: extractUnit(),
             productSku: sku,
             productUrl: window.location.href,
+            extractor: "haefele",
             priceConfidence: price.score,
             priceSource: price.source
         };
@@ -215,10 +370,11 @@
         let best = null;
         let stablePrice = null;
         let stableSince = 0;
-        const requiresVisiblePrice = /(^|\.)haefele\.de$/i.test(window.location.hostname);
+        const requiresVisiblePrice = isHaefelePage();
         while (Date.now() - startedAt < timeout) {
             const current = extractProduct(expectedSku, { allowMismatch });
             if (current) {
+                if (!requiresVisiblePrice && Date.now() - startedAt >= 1000) return current;
                 if (!best || current.priceConfidence >= best.priceConfidence) best = current;
                 else best = {
                     ...current,
@@ -343,12 +499,90 @@
         }
     };
 
+    const attachmentCandidates = () => {
+        const candidates = new Map();
+        const add = (value, label, explicitType) => {
+            const url = httpsUrl(value, { keepQuery: true });
+            if (!url || candidates.has(url) || candidates.size >= 45) return;
+            const path = new URL(url).pathname;
+            const extension = path.split(".").at(-1).toLowerCase();
+            const fileName = path.split("/").at(-1);
+            const name = limited(label || fileName, 240) || "Herstellerlink";
+            const type = explicitType ||
+                (/^(?:png|jpe?g|gif|webp)$/.test(extension) ? "image" :
+                    extension === "pdf" ? (/montage|anleitung|install/i.test(name) ? "manual" : "pdf") :
+                        /^(?:step|stp|dxf|dwg|iges|igs|skp|ifc|stl|zip)$/.test(extension) ? "cad" : "link");
+            candidates.set(url, { url, name, fileName, type, direct: type !== "link" && /\.[a-z0-9]{2,5}$/i.test(path) });
+        };
+
+        const products = productObjects();
+        const primary = products.find(product => httpsUrl(product.url) === httpsUrl(window.location.href)) ||
+            (products.length === 1 ? products[0] : null);
+        for (const image of (Array.isArray(primary?.image) ? primary.image : [primary?.image])) {
+            add(typeof image === "string" ? image : image?.url || image?.contentUrl, "", "image");
+        }
+        add(content('meta[property="og:image"]'), "Produktbild", "image");
+        const root = document.querySelector('[itemtype*="schema.org/Product"], .product-detail, main') || document.body;
+        if (!root) return [];
+        for (const image of [...root.querySelectorAll('[itemprop="image"], [class*="gallery" i] img[src], [class*="galerie" i] img[src]')].slice(0, 40)) {
+            add(image.getAttribute("data-src") || image.getAttribute("src") || image.getAttribute("content"), image.getAttribute("alt"), "image");
+        }
+        for (const link of [...root.querySelectorAll("a[href]")].slice(0, 600)) {
+            const href = link.getAttribute("href");
+            const label = link.textContent?.trim() || link.getAttribute("title") || "";
+            if (/datenschutz|privacy|cookies|agb|impressum|allgemeine geschäftsbedingungen/i.test(label + " " + href)) continue;
+            const download = link.getAttribute("download");
+            if (download !== null || /\.(?:png|jpe?g|gif|webp|pdf|stp|step|dxf|dwg|iges|igs|skp|ifc|stl|zip)(?:[?#]|$)/i.test(href) ||
+                /\b(?:CAD|3D|STEP|DXF|Datenblatt|Montageanleitung|Maßzeichnung|Zertifikat)\b/i.test(label)) {
+                add(href, download || label);
+            }
+        }
+        return [...candidates.values()];
+    };
+
+    const downloadAttachment = async value => {
+        const url = httpsUrl(value, { keepQuery: true });
+        if (!url || new URL(url).origin !== window.location.origin) {
+            throw new Error("Für diese Datei bitte den Hersteller-Tab öffnen oder die Datei manuell hochladen.");
+        }
+        const response = await fetch(url, { credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(30000) });
+        if (!response.ok || !response.body) throw new Error("Datei ist im Händler-Tab nicht verfügbar.");
+        const mimeType = response.headers.get("content-type")?.split(";")[0] || "application/octet-stream";
+        if (mimeType.startsWith("text/html") || mimeType.includes("javascript")) throw new Error("Die URL liefert eine Webseite statt einer Datei.");
+        const limit = 20 * 1024 * 1024;
+        if (Number(response.headers.get("content-length")) > limit) throw new Error("Die Datei ist größer als 20 MB.");
+        const reader = response.body.getReader();
+        let size = 0;
+        const chunks = [];
+        try {
+            for (;;) {
+                const { done, value: chunk } = await reader.read();
+                if (done) break;
+                size += chunk.length;
+                if (size > limit) throw new Error("Die Datei ist größer als 20 MB.");
+                chunks.push(chunk);
+            }
+        } catch (error) {
+            await reader.cancel().catch(() => {});
+            throw error;
+        }
+        return { mimeType, bytes: await new Blob(chunks).arrayBuffer() };
+    };
+
     let processing = false;
     browser.runtime.onMessage.addListener(message => {
+        if (message?.type === "ATTACHMENT_CANDIDATES") return Promise.resolve(attachmentCandidates());
+        if (message?.type === "SELECTED_TEXT") return Promise.resolve(String(window.getSelection?.() || "").slice(0, 20000));
+        if (message?.type === "DOWNLOAD_ATTACHMENT") return downloadAttachment(message.url);
         if (message?.type === "CAPTURE_PAGE") {
-            return waitForCompleteProduct("", { allowMismatch: true, timeout: 15000 }).then(product => product
-                ? { ok: true, data: product, productSku: product.productSku, productUrl: product.productUrl }
-                : { ok: false, error: "Die geöffnete Seite enthält keine erkennbaren Produktdaten" });
+            if (pageHasChallenge()) return Promise.resolve({ ok: false, error: "Bitte die Sicherheitsprüfung im Shop-Tab abschließen" });
+            if (visiblePasswordField()) return Promise.resolve({ ok: false, error: "Bitte im Shop-Tab anmelden" });
+            const read = isHaefelePage()
+                ? waitForCompleteProduct("", { allowMismatch: true, timeout: 15000 })
+                : Promise.resolve(extractGeneric("", true));
+            return read.then(product => product
+                ? { ok: true, data: product, productSku: product.productSku, productUrl: product.productUrl, attachments: attachmentCandidates() }
+                : { ok: false, error: "Keine Produktdaten erkannt. Die Angaben können manuell erfasst werden.", attachments: attachmentCandidates() });
         }
         if (message?.type !== "PROCESS_ITEM" || processing) return;
         processing = true;

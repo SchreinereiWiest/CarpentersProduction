@@ -23,14 +23,21 @@
         if (message.type === "configure") {
             browser.runtime.sendMessage({
                 type: "CONFIGURE_SHOPS",
+                scope: message.scope,
+                canEdit: message.canEdit,
                 shops: Array.isArray(message.shops) ? message.shops : []
             }).catch(() => {});
+            return;
+        }
+        if (message.type === "assistant-response") {
+            browser.runtime.sendMessage({ ...message, type: "ASSISTANT_RESPONSE" }).catch(() => {});
             return;
         }
         if (message.type !== "start") return;
         browser.runtime.sendMessage({
             type: "START_JOB",
             requestId: message.requestId,
+            scope: message.scope,
             entries: Array.isArray(message.entries) ? message.entries : []
         }).catch(error => sendToApplication({
             type: "error",

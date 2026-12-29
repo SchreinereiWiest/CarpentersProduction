@@ -4,12 +4,21 @@ const JOB_KEY = "carpentersProductFetchJob";
 const MAPPINGS_KEY = "carpentersProductFetchMappings";
 const SETTINGS_KEY = "carpentersProductFetchSettings";
 const SHOPS_KEY = "carpentersProductFetchShops";
+const SCOPE_JOB_PREFIX = "carpentersShopScopedJob:";
 const APP_CONNECTION_KEY = "carpentersProductFetchAppConnection";
 const ACTIVE_STATUSES = new Set(["running", "paused", "review"]);
 
 const readStored = async () => browser.storage.local.get([JOB_KEY, MAPPINGS_KEY, SETTINGS_KEY, SHOPS_KEY, APP_CONNECTION_KEY]);
 const readJob = async () => (await readStored())[JOB_KEY] || null;
-const readMappings = async () => (await readStored())[MAPPINGS_KEY] || {};
+const readMappings = async (stored = null) => {
+    stored ||= await readStored();
+    const mappings = stored[MAPPINGS_KEY] || {};
+    const scope = stored[APP_CONNECTION_KEY]?.key;
+    if (!scope) return mappings;
+    const ids = new Set((stored[SHOPS_KEY] || []).map(shop => shop.supplierId));
+    const legacy = Object.fromEntries(Object.entries(mappings).filter(([, mapping]) => ids.has(mapping?.supplierId)));
+    return Object.hasOwn(mappings, scope) ? mappings[scope] : legacy;
+};
 const readSettings = async () => {
     const stored = await readStored();
     return {
@@ -22,8 +31,8 @@ const publicState = async () => {
     const stored = await readStored();
     const knownShops = Array.isArray(stored[SHOPS_KEY]) ? stored[SHOPS_KEY] : [];
     return {
-        job: stored[JOB_KEY] || null,
-        mappings: stored[MAPPINGS_KEY] || {},
+        job: belongsToConnection(stored[JOB_KEY], stored[APP_CONNECTION_KEY]) ? stored[JOB_KEY] || null : null,
+        mappings: await readMappings(stored),
         knownShops,
         currentShop: await detectCurrentShop(knownShops),
         settings: {
@@ -39,18 +48,32 @@ const notifySidebar = async () => {
 
 const writeJob = async job => {
     job.updatedAt = new Date().toISOString();
-    await browser.storage.local.set({ [JOB_KEY]: job });
+    const connection = (await readStored())[APP_CONNECTION_KEY];
+    const records = {};
+    if (job.scope) records[SCOPE_JOB_PREFIX + job.scope] = job;
+    if (belongsToConnection(job, connection)) records[JOB_KEY] = job;
+    await browser.storage.local.set(records);
     await notifySidebar();
     return job;
 };
 
 const writeMappings = async mappings => {
-    await browser.storage.local.set({ [MAPPINGS_KEY]: mappings });
+    const stored = await readStored();
+    const scope = stored[APP_CONNECTION_KEY]?.key;
+    const allMappings = scope ? { ...stored[MAPPINGS_KEY], [scope]: mappings } : mappings;
+    await browser.storage.local.set({ [MAPPINGS_KEY]: allMappings });
     await notifySidebar();
 };
 
 const sendAppEvent = async (job, payload) => {
     try {
+        if (job.scope) {
+            const connection = (await readStored())[APP_CONNECTION_KEY];
+            const currentTab = await browser.tabs.get(job.appTabId);
+            if (connection?.key !== job.scope || new URL(currentTab.url).origin !== connection.origin || !isPurchasingPage(currentTab.url)) {
+                throw new Error("Die Carpenters-Sitzung hat gewechselt");
+            }
+        }
         await browser.tabs.sendMessage(job.appTabId, {
             type: "APP_EVENT",
             payload: { requestId: job.requestId, ...payload }
@@ -74,32 +97,44 @@ const safeShopUrl = value => {
     if (!value) return "";
     try {
         const url = new URL(String(value));
-        return url.protocol === "https:" && !url.username && !url.password ? url.toString() : "";
+        return url.protocol === "https:" && !url.username && !url.password && !url.port ? url.toString() : "";
     } catch { return ""; }
 };
 
 const hostname = value => {
-    try { return new URL(value).hostname.toLocaleLowerCase("de"); } catch { return ""; }
+    try {
+        const host = new URL(value).hostname.toLowerCase().replace(/\.$/, "");
+        return host.includes(".") && !/^(?:\d+\.){3}\d+$/.test(host) &&
+            !/\.(?:localhost|local|internal|lan|home|onion|arpa)$/i.test(host) ? host : "";
+    } catch { return ""; }
 };
 
-const sameShopHost = (left, right) => {
-    const leftHost = hostname(left);
-    const rightHost = hostname(right);
-    return Boolean(leftHost && rightHost && (
-        leftHost === rightHost || leftHost.endsWith(`.${rightHost}`) || rightHost.endsWith(`.${leftHost}`)
-    ));
-};
+const hostMatches = (candidate, allowed) => Boolean(candidate && allowed &&
+    (candidate === allowed || candidate.endsWith(`.${allowed}`)));
+const sameShopHost = (left, right) => hostMatches(hostname(safeShopUrl(left)), hostname(safeShopUrl(right)));
+const shopHostMatches = (url, shop) => [shop?.shopUrl, ...(shop?.shopDomains || []).map(host => `https://${host}`)]
+    .some(allowed => sameShopHost(url, allowed));
+const isHaefeleShop = url => /(^|\.)(?:haefele\.de|haefele\.com|hafele\.com)$/i.test(hostname(safeShopUrl(url)));
 
-const sanitizeKnownShops = value => (Array.isArray(value) ? value : [])
+const sanitizeKnownShops = value => (Array.isArray(value) ? value : []).slice(0, 1000)
     .map(shop => ({
         supplierId: cleanText(shop?.supplierId, 100),
         supplierName: cleanText(shop?.supplierName || "Lieferant", 500),
-        shopUrl: safeShopUrl(shop?.shopUrl)
+        procurementType: cleanText(shop?.procurementType, 50),
+        shopUrl: hostname(safeShopUrl(shop?.shopUrl)) ? safeShopUrl(shop.shopUrl) : "",
+        shopDomains: (Array.isArray(shop?.shopDomains) ? shop.shopDomains : []).slice(0, 12)
+            .map(host => hostname(safeShopUrl(`https://${host}`))).filter(Boolean)
     }))
-    .filter(shop => shop.supplierId && shop.shopUrl)
+    .filter(shop => shop.supplierId)
     .filter((shop, index, shops) => shops.findIndex(candidate => candidate.supplierId === shop.supplierId) === index);
 
-const knownShopForUrl = (url, shops) => shops.find(shop => sameShopHost(url, shop.shopUrl)) || null;
+const knownShopForUrl = (url, shops) => {
+    const matches = shops.filter(shop => shopHostMatches(url, shop));
+    return matches.length === 1 ? matches[0] : null;
+};
+const belongsToConnection = (job, connection) => !job?.scope ? !connection?.key : job.scope === connection?.key;
+const fromSidebar = sender => !sender.tab ||
+    (typeof sender.url === "string" && sender.url === browser.runtime.getURL?.("sidebar/sidebar.html"));
 
 const detectCurrentShop = async shops => {
     try {
@@ -113,7 +148,7 @@ const detectCurrentShop = async shops => {
 
 const safeProductUrl = (value, entry) => {
     const candidate = safeShopUrl(value);
-    return candidate && sameShopHost(candidate, entry?.shopUrl) ? candidate : "";
+    return candidate && shopHostMatches(candidate, entry) ? candidate : "";
 };
 
 const sanitizeProductData = value => {
@@ -127,7 +162,8 @@ const sanitizeProductData = value => {
         imageUrl: safeShopUrl(value?.imageUrl),
         netPrice: Number.isFinite(price) && price >= 0 ? price : null,
         productSku: cleanText(value?.productSku, 120),
-        productUrl: safeShopUrl(value?.productUrl)
+        productUrl: safeShopUrl(value?.productUrl),
+        extractor: ["haefele", "generic", "manual"].includes(value?.extractor) ? value.extractor : null
     };
 };
 
@@ -151,13 +187,40 @@ const orderedResults = job => {
 const currentEntry = job => job.entries[job.index] || null;
 const shopLabel = entry => entry?.supplierName || "Shop";
 
+const batchReport = job => {
+    const results = orderedResults(job).flatMap(result => result.receipt ? [result.receipt] : result.ok ? [] : [result]);
+    return { results, total: results.length, created: results.filter(item => item.ok && item.created).length,
+        updated: results.filter(item => item.ok && !item.created).length, failed: results.filter(item => !item.ok).length };
+};
+
+const sendBatchSelection = async (job, selection, automatic = false) => {
+    const chosen = job.results.filter(result => {
+        if (!result.ok || result.receipt?.ok || !selection.has(result.entryId)) return false;
+        const entry = job.entries.find(candidate => candidate.entryId === result.entryId);
+        return isHaefeleShop(entry?.shopUrl) || entry?.origin === "storage" && result.data?.netPrice != null;
+    });
+    if (!chosen.length) return;
+    const connection = (await readStored())[APP_CONNECTION_KEY];
+    if (!belongsToConnection(job, connection)) throw new Error("Die Carpenters-Sitzung hat gewechselt");
+    const report = await requestApplication(connection, "batch", { results: chosen.map(result => ({
+        ...result, priceOnly: automatic
+    })) });
+    for (const receipt of report.results || []) {
+        const result = job.results.find(item => item.entryId === receipt.entryId);
+        if (result) result.receipt = receipt;
+    }
+    await writeJob(job);
+};
+
 const finishJob = async job => {
     job.status = "submitted";
     job.finishedAt = new Date().toISOString();
-    job.message = `${job.results.length} Ergebnisse wurden an CarpentersProduction übertragen.`;
+    const report = job.scope ? batchReport(job) : null;
     job.results = orderedResults(job);
+    job.message = job.scope ? `${report.created + report.updated} von ${job.results.length} Artikeln übertragen.`
+        : `${job.results.length} Ergebnisse wurden an CarpentersProduction übertragen.`;
     await writeJob(job);
-    await sendAppEvent(job, { type: "complete", results: job.results, standalone: Boolean(job.standalone) });
+    await sendAppEvent(job, { type: "complete", results: report ? [] : job.results, report, standalone: Boolean(job.standalone) });
     try { await browser.tabs.update(job.appTabId, { active: true }); } catch {}
 };
 
@@ -177,6 +240,15 @@ const processCurrentPage = async (job, tabId) => {
     if (!job || job.status !== "running" || job.shopTabId !== tabId) return;
     const entry = currentEntry(job);
     if (!entry) return;
+    if (job.scope) {
+        const stored = await readStored();
+        if (!belongsToConnection(job, stored[APP_CONNECTION_KEY])) return;
+        const tab = await browser.tabs.get(tabId).catch(() => null);
+        if (!shopHostMatches(tab?.url, entry)) {
+            await setProgress(job, "Der Shop hat auf eine andere Domain weitergeleitet. Bitte anmelden oder die Shopdomain in CP hinterlegen.");
+            return;
+        }
+    }
     const mappings = await readMappings();
     const mapping = mappings[entry.entryId] || null;
     try {
@@ -195,10 +267,19 @@ const processCurrentPage = async (job, tabId) => {
 };
 
 const completeExtraction = async job => {
-    if (job.reviewBeforeSubmit) {
+    if (job.reviewBeforeSubmit || job.entries.some(entry => !isHaefeleShop(entry.shopUrl))) {
         job.status = "review";
         await setProgress(job, `${job.results.length} Ergebnisse warten in der Sidebar auf Prüfung.`);
     } else {
+        if (job.scope) {
+            try {
+                await sendBatchSelection(job, new Set(job.results.map(result => result.entryId)), true);
+            } catch (error) {
+                job.status = "review";
+                await setProgress(job, error.message);
+                return;
+            }
+        }
         await finishJob(job);
     }
 };
@@ -264,8 +345,8 @@ const capturePage = async job => {
 const entryForCurrentShop = async job => {
     const tab = await browser.tabs.get(job.shopTabId).catch(() => null);
     const current = currentEntry(job);
-    if (current && sameShopHost(tab?.url, current.shopUrl)) return current;
-    const jobEntry = job.entries.find(entry => sameShopHost(tab?.url, entry.shopUrl));
+    if (current && shopHostMatches(tab?.url, current)) return current;
+    const jobEntry = job.entries.find(entry => shopHostMatches(tab?.url, entry));
     if (jobEntry) return jobEntry;
     const stored = await readStored();
     const shop = knownShopForUrl(tab?.url, Array.isArray(stored[SHOPS_KEY]) ? stored[SHOPS_KEY] : []);
@@ -370,13 +451,14 @@ const compareCurrentPage = async job => {
 };
 
 const sidebarMessage = async message => {
-    let job = await readJob();
+    const stored = await readStored();
+    let job = belongsToConnection(stored[JOB_KEY], stored[APP_CONNECTION_KEY]) ? stored[JOB_KEY] : null;
     if (message.type === "GET_STATE") return publicState();
     if (message.type === "CLEAR_PANEL") {
         if (job && ACTIVE_STATUSES.has(job.status)) {
             await sendAppEvent(job, { type: "error", error: "Product Fetch wurde über „Panel leeren“ beendet" });
         }
-        await browser.storage.local.remove(JOB_KEY);
+        await browser.storage.local.remove(job?.scope ? [JOB_KEY, SCOPE_JOB_PREFIX + job.scope] : JOB_KEY);
         await notifySidebar();
         return publicState();
     }
@@ -399,6 +481,12 @@ const sidebarMessage = async message => {
             job.reviewBeforeSubmit = settings.reviewBeforeSubmit;
             await writeJob(job);
         } else await notifySidebar();
+        return publicState();
+    }
+    if (message.type === "DELETE_MAPPING") {
+        const mappings = await readMappings();
+        delete mappings[message.entryId];
+        await writeMappings(mappings);
         return publicState();
     }
     if (message.type === "COMPARE_CURRENT_PAGE" && (!job || !ACTIVE_STATUSES.has(job.status))) job = await createStandaloneJob();
@@ -448,12 +536,6 @@ const sidebarMessage = async message => {
         await openCurrentItem(job);
         return publicState();
     }
-    if (message.type === "DELETE_MAPPING") {
-        const mappings = await readMappings();
-        delete mappings[message.entryId];
-        await writeMappings(mappings);
-        return publicState();
-    }
     if (message.type === "CAPTURE_PAGE") return capturePage(job);
     if (message.type === "COMPARE_CURRENT_PAGE") return compareCurrentPage(job);
     if (message.type === "SAVE_MANUAL_RESULT") {
@@ -483,7 +565,11 @@ const sidebarMessage = async message => {
     if (message.type === "SUBMIT_JOB") {
         if (job.status !== "review") throw new Error("Der Abruf ist noch nicht zur Übertragung freigegeben");
         if (pendingIndex(job) >= 0) throw new Error("Noch nicht alle Artikel besitzen ein Ergebnis");
-        await finishJob(job);
+        if (job.scope && !message.finish) {
+            await sendBatchSelection(job, new Set(message.entryIds || []));
+        } else {
+            await finishJob(job);
+        }
         return publicState();
     }
     if (message.type === "CANCEL_JOB") {
@@ -494,13 +580,47 @@ const sidebarMessage = async message => {
 };
 
 browser.runtime.onMessage.addListener(async (message, sender) => {
+    if (typeof handleAssistantMessage === "function" && message?.type?.startsWith("ASSISTANT_")) {
+        return handleAssistantMessage(message, sender);
+    }
     if (message?.type === "CONFIGURE_SHOPS") {
         if (!Number.isInteger(sender.tab?.id)) throw new Error("CarpentersProduction-Tab wurde nicht erkannt");
         const shops = sanitizeKnownShops(message.shops);
-        await browser.storage.local.set({
+        const tabUrl = sender.url || sender.tab.url;
+        const scope = cleanText(message.scope, 90);
+        const origin = tabUrl ? new URL(tabUrl).origin : "";
+        if (tabUrl && (!isPurchasingPage(tabUrl) || !/^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(scope))) return;
+        const key = scope && origin ? `${origin}|${scope}` : "";
+        const previous = await readStored();
+        const job = previous[JOB_KEY];
+        if (job?.scope && job.scope !== key) {
+            if (job.status === "running") {
+                job.status = "paused";
+                job.message = "Abruf pausiert, weil die Carpenters-Sitzung gewechselt hat.";
+            }
+            await browser.storage.local.set({ [SCOPE_JOB_PREFIX + job.scope]: job });
+        }
+        const storedJob = key ? (await browser.storage.local.get(SCOPE_JOB_PREFIX + key))[SCOPE_JOB_PREFIX + key] : null;
+        const adoptLegacy = job && !job.scope && key && job.appTabId === sender.tab.id &&
+            job.entries.every(entry => shops.some(shop => shop.supplierId === entry.supplierId && shopHostMatches(entry.shopUrl, shop)));
+        const activeJob = (job?.scope === key ? job : storedJob) || (adoptLegacy ? { ...job, scope: key } : null);
+        const records = {
             [SHOPS_KEY]: shops,
-            [APP_CONNECTION_KEY]: { appTabId: sender.tab.id, updatedAt: new Date().toISOString() }
-        });
+            [APP_CONNECTION_KEY]: { appTabId: sender.tab.id, scope, origin, key, canEdit: message.canEdit === true,
+                updatedAt: new Date().toISOString() }
+        };
+        if (key) {
+            if (activeJob) {
+                const initiatingTab = await browser.tabs.get(activeJob.appTabId).catch(() => null);
+                if (!initiatingTab || !isPurchasingPage(initiatingTab.url) || new URL(initiatingTab.url).origin !== origin) {
+                    activeJob.appTabId = sender.tab.id;
+                    if (adoptLegacy && activeJob.status === "running") activeJob.status = "paused";
+                }
+                records[SCOPE_JOB_PREFIX + key] = activeJob;
+            }
+            records[JOB_KEY] = activeJob;
+        }
+        await browser.storage.local.set(records);
         await notifySidebar();
         return { configured: shops.length };
     }
@@ -509,14 +629,29 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
         "GET_STATE", "CLEAR_PANEL", "OPEN_SHOP", "SET_REVIEW_SETTING", "PAUSE_JOB", "RESUME_JOB",
         "SKIP_ENTRY", "RETRY_ENTRY", "DELETE_MAPPING", "CAPTURE_PAGE", "COMPARE_CURRENT_PAGE",
         "SAVE_MANUAL_RESULT", "SUBMIT_JOB", "CANCEL_JOB"
-    ].includes(message?.type)) return sidebarMessage(message);
+    ].includes(message?.type)) {
+        if (!fromSidebar(sender)) return;
+        return sidebarMessage(message);
+    }
 
     if (message?.type === "START_JOB") {
-        const current = await readJob();
+        const stored = await readStored();
+        const connection = stored[APP_CONNECTION_KEY];
+        const fromUrl = sender.url || sender.tab?.url;
+        if (fromUrl && (!isPurchasingPage(fromUrl) || connection?.origin !== new URL(fromUrl).origin ||
+            connection?.scope !== message.scope || !connection?.canEdit)) {
+            throw new Error("Bitte den Abruf in der verbundenen Carpenters-Sitzung starten");
+        }
+        const current = stored[JOB_KEY];
         if (current && ACTIVE_STATUSES.has(current.status)) throw new Error("Es läuft bereits ein Product-Fetch-Abruf");
         const entries = (Array.isArray(message.entries) ? message.entries : [])
             .filter(entry => entry?.entryId && entry?.supplierId && String(entry?.sku || "").trim() && safeShopUrl(entry?.shopUrl))
             .slice(0, 10000)
+            .flatMap(entry => {
+                if (!connection?.key) return [entry];
+                const shop = (stored[SHOPS_KEY] || []).find(item => item.supplierId === entry.supplierId);
+                return shop?.procurementType === "av-firefox-extension" && shop.shopUrl ? [{ ...entry, ...shop }] : [];
+            })
             .sort((left, right) => (
                 String(left.supplierName || "").localeCompare(String(right.supplierName || ""), "de") ||
                 compareArticleNumber(left.sku, right.sku)
@@ -525,6 +660,7 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
         const settings = await readSettings();
         const job = {
             requestId: String(message.requestId || ""),
+            scope: connection?.key || "",
             appTabId: sender.tab?.id,
             shopTabId: null,
             entries,
@@ -538,7 +674,7 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
         };
         if (!Number.isInteger(job.appTabId)) throw new Error("CarpentersProduction-Tab wurde nicht erkannt");
         const storedConfiguration = await readStored();
-        await browser.storage.local.set({
+        if (!connection?.key) await browser.storage.local.set({
             [SHOPS_KEY]: sanitizeKnownShops([
                 ...(Array.isArray(storedConfiguration[SHOPS_KEY]) ? storedConfiguration[SHOPS_KEY] : []),
                 ...entries.map(entry => ({
@@ -557,7 +693,9 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
     }
 
     const job = await readJob();
-    if (!job || sender.tab?.id !== job.shopTabId) return;
+    if (!job || sender.tab?.id !== job.shopTabId || !["running", "paused"].includes(job.status)) return;
+    if (job.scope && (!belongsToConnection(job, (await readStored())[APP_CONNECTION_KEY]) ||
+        !shopHostMatches(sender.url || sender.tab.url, currentEntry(job)))) return;
     if (message?.type === "PAGE_READY") {
         await processCurrentPage(job, sender.tab.id);
         return;
@@ -567,13 +705,13 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
         return;
     }
     if (message?.type === "NAVIGATING") {
-        job.phase = message.phase || job.phase;
+        if (["home", "login", "search-results", "product"].includes(message.phase)) job.phase = message.phase;
         await writeJob(job);
         return;
     }
     if (message?.type === "ITEM_RESULT") {
-        const entry = job.entries.find(item => item.entryId === message.entryId) || currentEntry(job);
-        if (!entry) return;
+        const entry = currentEntry(job);
+        if (!entry || entry.entryId !== message.entryId) return;
         const existing = job.results.find(result => result.entryId === entry.entryId);
         if (existing?.manual) {
             if (job.status === "running" && currentEntry(job)?.entryId === entry.entryId) await openCurrentItem(job);
@@ -597,9 +735,9 @@ browser.runtime.onMessage.addListener(async (message, sender) => {
 });
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.status !== "complete") return;
+    if (changeInfo.status !== "complete" && !changeInfo.url) return;
     void readJob().then(job => {
-        if (job?.status === "running" && job.shopTabId === tabId) return processCurrentPage(job, tabId);
+        if (changeInfo.status === "complete" && job?.status === "running" && job.shopTabId === tabId) return processCurrentPage(job, tabId);
         return null;
     }).finally(() => notifySidebar());
 });
@@ -610,8 +748,8 @@ browser.tabs.onRemoved.addListener(async tabId => {
     const job = await readJob();
     if (job && ACTIVE_STATUSES.has(job.status) && tabId === job.shopTabId) await failJob(job, "Der aktuelle Shop-Tab wurde geschlossen");
     else if (job && ACTIVE_STATUSES.has(job.status) && tabId === job.appTabId) {
-        job.status = "cancelled";
-        job.message = "Der CarpentersProduction-Tab wurde geschlossen.";
+        if (job.status === "running") job.status = "paused";
+        job.message = "Bitte den Carpenters-Einkauf erneut öffnen, um den Abruf fortzusetzen.";
         await writeJob(job);
     } else await notifySidebar();
 });
@@ -626,8 +764,11 @@ const openSidebarAndShop = async tab => {
             await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["app-bridge.js"] });
         } catch {}
     }
-    const job = await readJob();
-    if (job) await activateShopTab(job).catch(() => {});
+    const stored = await readStored();
+    const job = stored[JOB_KEY];
+    if (job?.status === "running" && belongsToConnection(job, stored[APP_CONNECTION_KEY])) {
+        await activateShopTab(job).catch(() => {});
+    }
 };
 
 browser.action.onClicked.addListener(tab => {

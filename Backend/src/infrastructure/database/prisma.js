@@ -40,6 +40,7 @@ const TENANT_DELEGATES = new Set([
     "supplier",
     "shopArticleGroup",
     "shopArticle",
+    "shopArticleAttachment",
     "shopCatalogEntry",
     "supplierCatalogArticle",
     "shopHardwareMapping",

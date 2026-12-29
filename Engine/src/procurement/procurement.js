@@ -29,6 +29,7 @@ export const normalizeShopSettings = data => {
             name: String(supplier.name),
             externalId: String(supplier.externalId || ""),
             shopUrl: String(supplier.shopUrl || ""),
+            ...(Array.isArray(supplier.shopDomains) ? { shopDomains: supplier.shopDomains } : {}),
             procurementType: supplier.procurementType || null,
             datanormArticleCount: Math.max(0, Number(supplier.datanormArticleCount) || 0)
         }));

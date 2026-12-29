@@ -164,6 +164,7 @@ export default function ShopSettingsPanel({ section } = {}) {
                 name: supplier.name.trim(),
                 externalId: supplier.externalId.trim(),
                 shopUrl: supplier.shopUrl.trim(),
+                ...(supplier.shopDomains !== undefined ? { shopDomains: supplier.shopDomains.map(domain => domain.trim()).filter(Boolean) } : {}),
                 procurementType: supplier.procurementType || null
             }))
             .filter(supplier => supplier.name);
@@ -333,19 +334,29 @@ export default function ShopSettingsPanel({ section } = {}) {
                                         </div>
                                     )}
 
-                                    {showImports && supplier.procurementType === "av-firefox-extension" && (
+                                    {showImports && (
                                         <div className="rounded-lg border border-gray-700 bg-gray-900/60 p-4">
-                                            <p className="text-sm font-semibold text-gray-200">AV Product Fetch</p>
-                                            <p className="mt-1 max-w-3xl text-xs leading-5 text-gray-500">Die Erweiterung aus <code>Plugins/av-firefox-extension</code> öffnet diesen Händler im normalen Firefox-Profil. Login, Cookies und Sicherheitsprüfungen bleiben im Browser und werden nie an CarpentersProduction übertragen.</p>
+                                            <p className="text-sm font-semibold text-gray-200">Firefox-Shop-Assistent</p>
+                                            <p className="mt-1 max-w-3xl text-xs leading-5 text-gray-500">Der Shop-Assistent erkennt die hinterlegten Domains unabhängig vom Preisimport.</p>
                                             <label className="mt-4 block">
                                                 <span className="mb-1.5 block text-xs uppercase tracking-wide text-gray-500">Shop-Startadresse</span>
                                                 <input
                                                     type="url"
-                                                    required
+                                                    required={supplier.procurementType === "av-firefox-extension"}
                                                     value={supplier.shopUrl || ""}
                                                     onChange={event => updateSupplier(supplier.id, "shopUrl", event.target.value)}
                                                     placeholder="https://www.haefele.de/de/ oder https://eshop.wuerth.de/"
                                                     className="w-full rounded-lg border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-500"
+                                                />
+                                            </label>
+                                            <label className="mt-4 block">
+                                                <span className="mb-1.5 block text-xs uppercase tracking-wide text-gray-500">Weitere Shopdomains, eine pro Zeile</span>
+                                                <textarea
+                                                    rows={2}
+                                                    value={(supplier.shopDomains || []).join("\n")}
+                                                    onChange={event => updateSupplier(supplier.id, "shopDomains", event.target.value.split("\n"))}
+                                                    placeholder="cad.hersteller.de"
+                                                    className="w-full rounded-lg border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-gray-300"
                                                 />
                                             </label>
                                         </div>

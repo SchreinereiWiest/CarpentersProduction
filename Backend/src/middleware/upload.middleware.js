@@ -193,7 +193,8 @@ export async function createUpload(req, res) {
                 },
             });
 
-            return createdFile;
+            const attachment = req.attachShopFile ? await req.attachShopFile(transaction, createdFile) : null;
+            return { ...createdFile, ...(attachment ? { attachment } : {}) };
         });
 
         publishFileChange({
@@ -237,7 +238,7 @@ export async function createUpload(req, res) {
 
     }
     catch (error) {
-        if (customerId && storageObject) {
+        if ((customerId || req.attachShopFile) && storageObject) {
             try {
                 await prisma.$transaction(async transaction => {
                     const removed = await transaction.s3Object.deleteMany({
@@ -249,6 +250,10 @@ export async function createUpload(req, res) {
                     const previous = await getCustomerUploadByRequest(uploadRequestId);
                     if (previous) return reuseCustomerUpload(res, previous, customerId, req.file);
                 }
+                if (req.findExistingShopAttachment && error.code === "P2002") {
+                    const attachment = await req.findExistingShopAttachment();
+                    if (attachment) return res.json({ success: true, fileEntry: { attachment } });
+                }
             } catch (cleanupError) {
                 console.error("Cleanup after customer upload failed:", cleanupError);
             }
@@ -259,6 +264,11 @@ export async function createUpload(req, res) {
             error
         );
 
+        if (req.attachShopFile) {
+            return res.status(error.statusCode || 500).json({
+                error: error.statusCode ? error.message : "Die Datei konnte nicht gespeichert werden."
+            });
+        }
         return res.status(500).json({
 
             error:
@@ -329,7 +339,7 @@ export async function streamFileContent(req, res) {
     try {
         const file = await prisma.file.findUnique({
             where: { id: req.params.id },
-            include: { storageObject: true }
+            include: { storageObject: true, shopAttachment: { select: { type: true } } }
         });
         if (!file?.storageObject) {
             return res.status(404).json({ message: "File not found" });
@@ -341,7 +351,7 @@ export async function streamFileContent(req, res) {
         }));
         res.set("Content-Type", object.ContentType || file.mimeType || "application/octet-stream");
         const directCustomerFile = req.authorizedFile?.customer && !req.authorizedFile.project && !req.authorizedFile.category;
-        const disposition = directCustomerFile ? "attachment" : "inline";
+        const disposition = directCustomerFile || file.shopAttachment?.type === "cad" ? "attachment" : "inline";
         res.set("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(file.fileName || "datei")}`);
         res.set("Cache-Control", "private, no-store, max-age=0");
         res.set("X-Content-Type-Options", "nosniff");

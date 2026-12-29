@@ -5,6 +5,7 @@ import {
 } from "../inventory/storage-shop.js";
 import { isWuerthSupplier } from "./datanorm/datanorm-sku.js";
 import { shopFetchPlugins } from "./shop-fetch/plugins/index.js";
+import { shopWebUrl } from "./shop-web-url.js";
 
 const normalizeKeyPart = value => String(value || "").trim().toLocaleLowerCase("de");
 const normalizeSku = value => String(value || "").replace(/[^\p{L}\p{N}]/gu, "").toLocaleLowerCase("de");
@@ -128,6 +129,13 @@ const validHttpUrl = value => {
     }
 };
 
+const priceUnitKey = value => {
+    const unit = String(value || "").normalize("NFKC").toLowerCase().replace(/[.\s]/g, "");
+    return ["st", "stk", "stück", "stueck", "pce", "c62"].includes(unit) ? "piece" : unit;
+};
+const haefeleSupplier = supplier => /(^|\.)(?:haefele\.de|haefele\.com|hafele\.com)$/
+    .test(shopWebUrl(supplier?.shopUrl)?.hostname || "");
+
 const fetchedArticleData = (entry, data, currentArticle) => {
     const price = Number(data?.netPrice);
     const hasPrice = data?.netPrice !== null && data?.netPrice !== undefined && Number.isFinite(price) && price >= 0;
@@ -185,6 +193,14 @@ const persistFetchResults = async (results, storageEntries, requiredProcurementT
                     throw new Error("Katalogeintrag gehört nicht zum erwarteten Händler-Plugin");
                 }
                 const currentArticle = await findShopArticle(transaction, entry);
+                if (currentArticle && result.priceOnly) {
+                    if (result.data.netPrice == null) throw new Error("Der Lieferant hat keinen Nettopreis geliefert");
+                    if (result.data.unit && priceUnitKey(result.data.unit) !== priceUnitKey(currentArticle.unit)) {
+                        throw new Error("Die Preiseinheit weicht vom Shopartikel ab. Bitte vor der Übernahme prüfen.");
+                    }
+                    await transaction.shopArticle.update({ where: { id: currentArticle.id }, data: { netPrice: result.data.netPrice } });
+                    return { articleId: currentArticle.id, created: false };
+                }
                 const data = fetchedArticleData(entry, result.data, currentArticle);
                 const article = currentArticle
                     ? await transaction.shopArticle.update({ where: { id: currentArticle.id }, data })
@@ -212,7 +228,7 @@ const summarizeResults = (completed, groups = []) => ({
     results: completed
 });
 
-export const persistBrowserArticleCatalogResults = async (results, includeStorage = false) => {
+export const persistBrowserArticleCatalogResults = async (results, includeStorage = false, scoped = false) => {
     const [entries, storageEntries] = await Promise.all([
         prisma.shopCatalogEntry.findMany({
             where: { id: { in: results.map(result => result.entryId) } },
@@ -245,7 +261,8 @@ export const persistBrowserArticleCatalogResults = async (results, includeStorag
         let entry = byId.get(result.entryId);
         if (!entry && result.newEntry) {
             const supplier = suppliersById.get(result.supplierId);
-            if (supplier?.procurementType === "av-firefox-extension" && result.sku && result.data?.name) {
+            if (supplier?.procurementType === "av-firefox-extension" && result.sku && result.data?.name &&
+                (!scoped || haefeleSupplier(supplier))) {
                 entry = await prisma.shopCatalogEntry.findFirst({
                     where: {
                         supplierId: supplier.id,
@@ -268,6 +285,10 @@ export const persistBrowserArticleCatalogResults = async (results, includeStorag
         }
         if (!entry || entry.supplier?.procurementType !== "av-firefox-extension") {
             verified.push({ ...result, ok: false, error: "Katalogeintrag gehört nicht zur AV Firefox-Erweiterung" });
+            continue;
+        }
+        if (scoped && !haefeleSupplier(entry.supplier)) {
+            verified.push({ ...result, ok: false, error: "Bitte die Felder dieses Shopartikels in der Prüfliste freigeben" });
             continue;
         }
         verified.push({ ...result, entryId: entry.id, supplierId: entry.supplierId, sku: entry.sku });

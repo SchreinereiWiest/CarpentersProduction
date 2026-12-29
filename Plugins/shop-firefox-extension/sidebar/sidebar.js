@@ -1,331 +1,554 @@
 "use strict";
 
-const byId = id => document.getElementById(id);
-const elements = {
-    notice: byId("notice"),
-    empty: byId("empty-state"),
-    jobPanel: byId("job-panel"),
-    status: byId("job-status"),
-    count: byId("job-count"),
-    progress: byId("progress-bar"),
-    message: byId("job-message"),
-    currentCard: byId("current-card"),
-    currentSku: byId("current-sku"),
-    currentName: byId("current-name"),
-    pauseResume: byId("pause-resume"),
-    skipCurrent: byId("skip-current"),
-    resultList: byId("result-list"),
-    reviewSetting: byId("review-setting"),
-    entrySelect: byId("editor-entry"),
-    targetSku: byId("editor-target-sku"),
-    productUrl: byId("editor-product-url"),
-    name: byId("editor-name"),
-    description: byId("editor-description"),
-    price: byId("editor-price"),
-    unit: byId("editor-unit"),
-    image: byId("editor-image"),
-    submitJob: byId("submit-job"),
-    submitHint: byId("submit-hint"),
-    cancelJob: byId("cancel-job"),
-    mappingCount: byId("mapping-count"),
-    mappingList: byId("mapping-list"),
-    currentShopName: byId("current-shop-name"),
-    compareCurrentPage: byId("compare-current-page"),
-    clearPanel: byId("clear-panel")
+const FIELD_LABELS = {
+    name: "Bezeichnung", sku: "Artikelnummer", netPrice: "Nettopreis in EUR", unit: "Einheit",
+    description: "Beschreibung", imageUrl: "Artikelbild (Link)", category: "Kategorie", groupId: "Artikelgruppe"
 };
-elements.capturePage = byId("capture-page");
-elements.saveManual = byId("save-manual");
+const LABELS = { editing: "Entwurf", pending: "Zu prüfen", ready: "Freigegeben", transferring: "Übertragung",
+    failed: "Fehler", done: "Übertragen", created: "Angelegt", updated: "Aktualisiert", catalog: "Vorgemerkt" };
+const MODES = { haefele: "Häfele-Automatik", generic: "Generische Erkennung", manual: "Manuelle Erfassung" };
+const MEDIA_LABELS = { image: "Produktbilder", pdf: "Datenblätter", manual: "Anleitungen", cad: "CAD / 3D", link: "Herstellerlinks" };
+const $ = id => document.getElementById(id);
+let state = { scopeKey: "local", drafts: [], context: {}, knownShops: [] };
+let tab = "capture";
+let editor = null;
+let jobEditorId = null;
+let settingsOpen = false;
+let selected = new Set();
+let batchSelected = new Set();
+let search = { q: "", supplierId: "", page: 0 };
+let searchSequence = 0;
+let autosave;
+let paintTicket = 0;
+let transferInProgress = false;
 
-let state = { job: null, mappings: {}, knownShops: [], currentShop: null, settings: { reviewBeforeSubmit: true } };
-let editorEntryId = null;
+function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(props)) {
+        if (value === undefined || value === null || value === false) continue;
+        if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+        else if (name === "className") node.className = value;
+        else if (name === "checked" || name === "value") node[name] = value;
+        else node.setAttribute(name, value === true ? "" : value);
+    }
+    node.append(...children.filter(child => child !== null && child !== undefined && child !== false));
+    return node;
+}
 
-const statusLabels = {
-    running: "Läuft",
-    paused: "Pausiert",
-    review: "Prüfung",
-    submitted: "Übertragen",
-    cancelled: "Abgebrochen",
-    error: "Fehler"
+const replace = (container, ...children) => container.replaceChildren(...children.filter(child => child != null && child !== false));
+
+const button = (label, action, props) => el("button", { type: "button", ...props,
+    onclick: event => { void run(() => action(event)); } }, label);
+const link = (label, url) => /^https:\/\//i.test(url || "")
+    ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer", referrerpolicy: "no-referrer" }, label) : null;
+const message = (type, payload = {}) => browser.runtime.sendMessage({ type, scopeKey: state.scopeKey, ...payload });
+
+function feedback(text, warning = false) {
+    $("feedback").textContent = text || "";
+    $("feedback").className = warning ? "warning" : "";
+    $("feedback").hidden = !text;
+}
+
+async function run(action) {
+    try { await action(); } catch (error) { feedback(error.message || "Die Aktion ist fehlgeschlagen.", true); }
+}
+
+async function refresh(redraw = true) {
+    const ticket = ++paintTicket;
+    const updated = await message("ASSISTANT_STATE");
+    if (ticket !== paintTicket) return;
+    if (state.scopeKey !== updated.scopeKey) {
+        clearTimeout(autosave);
+        editor = null;
+        selected = new Set();
+        batchSelected = new Set();
+        jobEditorId = null;
+        search = { q: "", supplierId: "", page: 0 };
+    }
+    state = updated;
+    if (redraw) render();
+    else renderHeader();
+}
+
+function renderHeader() {
+    $("connection-status").textContent = state.connected ? "CP verbunden" : "CP offline";
+    const context = state.context;
+    $("vendor-status").textContent = context.shop?.supplierName || (context.ambiguous ? "Mehrdeutige Shopdomain" : "Keine Shopzuordnung");
+    $("vendor-status").title = context.url || "";
+    const count = state.drafts.filter(item => item.status !== "done").length + (state.job?.status === "review" ? state.job.results.length : 0);
+    $("queue-count").textContent = count ? `(${count})` : "";
+    $("settings-toggle").setAttribute("aria-expanded", String(settingsOpen));
+    for (const control of document.querySelectorAll("nav button")) {
+        if (!settingsOpen && control.dataset.tab === tab) control.setAttribute("aria-current", "page");
+        else control.removeAttribute("aria-current");
+    }
+}
+
+function render() {
+    renderHeader();
+    $("settings").hidden = !settingsOpen;
+    for (const id of ["capture", "queue", "catalog"]) $(id).hidden = settingsOpen || tab !== id;
+    if (settingsOpen) renderSettings();
+    else if (tab === "capture") renderCapture();
+    else if (tab === "queue") renderQueue();
+    else renderCatalog();
+}
+
+async function changeTab(next) {
+    if (editor?.dirty) await saveEditor(false, { quiet: true });
+    tab = next;
+    settingsOpen = false;
+    feedback("");
+    await refresh();
+}
+
+const supplierName = id => state.knownShops.find(shop => shop.supplierId === id)?.supplierName || "Lieferant offen";
+const shopOption = (label, supplierId, onChange, allowEmpty = true) => {
+    const control = el("select", { "aria-label": label, onchange: event => onChange(event.target.value) },
+        el("option", { value: "" }, allowEmpty ? "Alle Lieferanten" : "Lieferant auswählen"),
+        ...state.knownShops.map(shop => el("option", { value: shop.supplierId }, shop.supplierName)));
+    control.value = supplierId || "";
+    return control;
 };
 
-const showNotice = (message, kind = "") => {
-    elements.notice.textContent = message;
-    elements.notice.className = `notice ${kind}`.trim();
-    elements.notice.hidden = !message;
-    if (message) setTimeout(() => {
-        if (elements.notice.textContent === message) elements.notice.hidden = true;
-    }, 6000);
-};
+function openDraft(draft, current = null) {
+    editor = { draft, current, candidates: null, groups: [], dirty: false,
+        patch: new Set(draft.patchFields || []), values: { ...draft.values },
+        supplierId: draft.supplierId, intent: draft.intent || "shop",
+        media: { ...draft.attachmentModes } };
+    jobEditorId = null;
+    tab = "capture";
+    settingsOpen = false;
+    render();
+    $("capture-title")?.focus();
+}
 
-const send = async (type, payload = {}) => {
+async function startDraft(options = {}) {
+    if (editor?.dirty) await saveEditor(false, { quiet: true });
+    feedback(options.capture ? "Produktseite wird eingelesen …" : "");
+    const draft = await message("ASSISTANT_NEW", options);
+    feedback("");
+    openDraft(draft, options.article || null);
+    await refresh(false);
+}
+
+function scheduleSave() {
+    editor.dirty = true;
+    clearTimeout(autosave);
+    autosave = setTimeout(() => { if (editor?.dirty) void run(() => saveEditor(false, { quiet: true })); }, 350);
+}
+
+async function saveEditor(ready, { quiet = false } = {}) {
+    clearTimeout(autosave);
+    const active = editor;
+    if (!active) return;
+    if (ready && active.candidates === null && active.intent === "shop" && !active.current) {
+        throw new Error("Bitte zuerst mit dem CP-Katalog abgleichen.");
+    }
+    if (ready && active.candidates?.length && !active.current) throw new Error("Bitte einen vorhandenen Artikel auswählen.");
+    const patchFields = [...active.patch];
+    if (!active.current && active.intent === "catalog" && active.values.name && !patchFields.includes("name")) patchFields.push("name");
+    active.dirty = false;
     try {
-        const response = await browser.runtime.sendMessage({ type, ...payload });
-        if (response?.job !== undefined) {
-            state = response;
-            render();
-        }
-        return response;
+        const draft = await message("ASSISTANT_SAVE", { id: active.draft.id, update: {
+            values: { ...active.values }, supplierId: active.supplierId, patchFields,
+            attachmentModes: { ...active.media }, intent: active.intent, summary: active.current?.name || "",
+            articleId: active.current?.id || active.draft.articleId, revision: active.current?.revision || active.draft.revision, ready
+        } });
+        if (editor === active) active.draft = draft;
+        if (quiet) return;
+        editor = null;
+        tab = "queue";
+        if (ready) selected.add(draft.id);
+        feedback(ready ? "Artikel ist zur Übertragung ausgewählt." : "Entwurf ist in der Prüfliste gespeichert.");
+        await refresh();
     } catch (error) {
-        showNotice(error.message || "Aktion konnte nicht ausgeführt werden", "error");
+        active.dirty = true;
         throw error;
     }
-};
+}
 
-const button = (label, action, title = "") => {
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "mini-button";
-    item.textContent = label;
-    item.title = title;
-    item.addEventListener("click", action);
-    return item;
-};
-
-const getResult = entryId => state.job?.results?.find(result => result.entryId === entryId) || null;
-const getEntry = entryId => state.job?.entries?.find(entry => entry.entryId === entryId) || null;
-
-const markSelectedResult = () => {
-    for (const row of elements.resultList.querySelectorAll(".result-row")) {
-        row.classList.toggle("selected", row.dataset.entryId === editorEntryId);
-    }
-};
-
-const loadEditor = entryId => {
-    const entry = getEntry(entryId);
-    if (!entry) return;
-    editorEntryId = entry.entryId;
-    elements.entrySelect.value = entry.entryId;
-    const result = getResult(entry.entryId);
-    const data = result?.ok ? result.data || {} : {};
-    const mapping = state.mappings?.[entry.entryId] || {};
-    elements.targetSku.value = mapping.targetSku || data.productSku || entry.sku || "";
-    elements.productUrl.value = mapping.productUrl || data.productUrl || "";
-    elements.name.value = data.name || entry.name || "";
-    elements.description.value = data.description || "";
-    elements.price.value = data.netPrice ?? "";
-    elements.unit.value = data.unit || "Stk.";
-    elements.image.value = data.imageUrl || "";
-    markSelectedResult();
-};
-
-const renderEditorOptions = job => {
-    const prior = editorEntryId;
-    elements.entrySelect.replaceChildren();
-    for (const entry of job.entries) {
-        const option = document.createElement("option");
-        option.value = entry.entryId;
-        option.textContent = `${entry.supplierName || "Shop"} · ${entry.sku} · ${entry.name || "Ohne Bezeichnung"}`;
-        elements.entrySelect.append(option);
-    }
-    const fallback = job.entries[job.index]?.entryId || job.entries[0]?.entryId || null;
-    const selected = job.entries.some(entry => entry.entryId === prior) ? prior : fallback;
-    if (selected && selected !== editorEntryId) loadEditor(selected);
-    else if (selected) elements.entrySelect.value = selected;
-};
-
-const renderResults = job => {
-    elements.resultList.replaceChildren();
-    const byResult = new Map(job.results.map(result => [result.entryId, result]));
-    for (const entry of job.entries) {
-        const result = byResult.get(entry.entryId);
-        const row = document.createElement("div");
-        row.className = "result-row";
-        row.dataset.entryId = entry.entryId;
-        row.tabIndex = 0;
-        row.setAttribute("role", "button");
-        row.setAttribute("aria-label", `${entry.sku} in der manuellen Korrektur anzeigen`);
-        row.title = "Treffer in der manuellen Korrektur anzeigen";
-        const openInEditor = () => {
-            loadEditor(entry.entryId);
-            byId("editor-entry").scrollIntoView({ behavior: "smooth", block: "center" });
-        };
-        row.addEventListener("click", event => {
-            if (!event.target.closest("button")) openInEditor();
-        });
-        row.addEventListener("keydown", event => {
-            if (["Enter", " "].includes(event.key) && event.target === row) {
-                event.preventDefault();
-                openInEditor();
-            }
-        });
-        const copy = document.createElement("div");
-        copy.className = "result-copy";
-        const title = document.createElement("strong");
-        const dot = document.createElement("span");
-        dot.className = `result-dot ${result ? result.ok ? "" : "failed" : "pending"}`.trim();
-        title.append(dot, document.createTextNode(entry.sku));
-        const detail = document.createElement("span");
-        detail.textContent = result
-            ? result.ok ? `${entry.supplierName || "Shop"} · ${result.data?.name || entry.name}${result.manual ? " · manuell" : ""}` : `${entry.supplierName || "Shop"} · ${result.error}`
-            : `${entry.supplierName || "Shop"} · ${entry.entryId === job.entries[job.index]?.entryId ? "Wird verarbeitet …" : "Ausstehend"}`;
-        copy.append(title, detail);
-        const actions = document.createElement("div");
-        actions.className = "result-actions";
-        actions.append(button("Bearbeiten", openInEditor));
-        if (result && ["running", "paused", "review"].includes(job.status)) {
-            actions.append(button("↻", () => void send("RETRY_ENTRY", { entryId: entry.entryId }), "Erneut abrufen"));
-        }
-        row.append(copy, actions);
-        elements.resultList.append(row);
-    }
-    markSelectedResult();
-};
-
-const renderMappings = () => {
-    const mappings = Object.values(state.mappings || {}).sort((left, right) => String(left.sourceSku).localeCompare(String(right.sourceSku), "de", { numeric: true }));
-    elements.mappingCount.textContent = String(mappings.length);
-    elements.mappingList.replaceChildren();
-    if (mappings.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "mapping-empty";
-        empty.textContent = "Noch keine manuellen Verknüpfungen gespeichert.";
-        elements.mappingList.append(empty);
-        return;
-    }
-    for (const mapping of mappings) {
-        const row = document.createElement("div");
-        row.className = "mapping-row";
-        const copy = document.createElement("div");
-        copy.className = "mapping-copy-main";
-        const title = document.createElement("strong");
-        title.textContent = `${mapping.sourceSku} → ${mapping.targetSku || mapping.sourceSku}`;
-        const detail = document.createElement("span");
-        detail.textContent = `${mapping.supplierName || "Shop"} · ${mapping.label || mapping.productUrl || "Produkt"}`;
-        copy.append(title, detail);
-        row.append(copy, button("Löschen", () => void send("DELETE_MAPPING", { entryId: mapping.entryId })));
-        elements.mappingList.append(row);
-    }
-};
-
-const render = () => {
+function renderSettings() {
     const job = state.job;
-    elements.reviewSetting.checked = state.settings?.reviewBeforeSubmit !== false;
-    elements.empty.hidden = Boolean(job);
-    elements.jobPanel.hidden = !job;
-    renderMappings();
-    if (!job) {
-        elements.currentShopName.textContent = state.currentShop?.supplierName || "Kein bekannter Shop aktiv";
-        elements.compareCurrentPage.disabled = !state.currentShop;
+    const mappings = Object.values(state.mappings || {});
+    replace($("settings"),
+        el("h1", {}, "Einstellungen"),
+        el("div", { className: "card stack" },
+            el("label", { className: "option" },
+                el("input", { type: "checkbox", checked: state.settings?.reviewBeforeSubmit,
+                    onchange: event => void run(async () => {
+                        await message("SET_REVIEW_SETTING", { value: event.target.checked });
+                        await refresh();
+                    }) }), "Häfele-Preisjob vor Übertragung prüfen"),
+            button("Einkauf in CP öffnen", () => message("ASSISTANT_OPEN_CP")),
+            ...(state.localDraftCount ? [button(`${state.localDraftCount} lokale Entwürfe in diese Sitzung übernehmen`, async () => {
+                await message("ASSISTANT_ADOPT_LOCAL");
+                await changeTab("queue");
+            })] : []),
+            job ? button("Aktuellen Abruf schließen", async () => { await message("CLEAR_PANEL"); await refresh(); }) : null),
+        el("details", { className: "card" }, el("summary", {}, `Artikelverknüpfungen (${mappings.length})`),
+            el("div", { className: "stack" }, ...mappings.map(mapping => el("div", { className: "row" },
+                el("small", {}, `${mapping.supplierName} · ${mapping.sourceSku} → ${mapping.targetSku}`),
+                button("Entfernen", async () => { await message("DELETE_MAPPING", { entryId: mapping.entryId }); await refresh(); }))))),
+        button("Zurück", () => changeTab(tab)));
+}
+
+async function compareEditor() {
+    const active = editor;
+    if (!active.supplierId || !active.values.sku?.trim()) throw new Error("Lieferant und Artikelnummer werden für den Abgleich benötigt.");
+    const result = await message("ASSISTANT_PREVIEW", { payload: {
+        sku: active.values.sku, supplierId: active.supplierId, articleId: active.current?.id || active.draft.articleId
+    } });
+    if (editor !== active) return;
+    active.candidates = result.items;
+    active.groups = result.groups || [];
+    active.current = result.items.find(item => item.id === (active.current?.id || active.draft.articleId)) ||
+        (result.items.length === 1 ? result.items[0] : null);
+    if (active.current) {
+        active.intent = "shop";
+        active.patch.clear();
+        active.draft.articleId = active.current.id;
+        active.draft.revision = active.current.revision;
+    } else {
+        for (const [field, value] of Object.entries(active.values)) {
+            if (value !== "" && FIELD_LABELS[field]) active.patch.add(field);
+        }
+    }
+    if (result.catalogCount && !active.current) feedback("Diese Artikelnummer ist bereits im Recherchekatalog vorgemerkt.");
+    else feedback(active.current ? "Carpenters-Werte geladen. Wähle die Felder, die du ändern möchtest." : "Kein zugehöriger Shopartikel gefunden.");
+    scheduleSave();
+    renderCapture();
+}
+
+function editField(field, { showWhenEqual = false } = {}) {
+    const current = editor.current?.[field];
+    const value = editor.values[field] ?? "";
+    if (!showWhenEqual && editor.current && (value === "" || String(current ?? "") === String(value)) && !editor.patch.has(field)) return null;
+    const changed = event => {
+        editor.values[field] = event.target.value;
+        if (field === "sku" && !editor.current) editor.candidates = null;
+        scheduleSave();
+    };
+    const props = { "aria-label": FIELD_LABELS[field], value: String(value), oninput: changed };
+    if (field === "groupId" && !editor.groups.length) return null;
+    const input = field === "description" ? el("textarea", props, String(value)) : field === "groupId"
+        ? el("select", { "aria-label": FIELD_LABELS[field], onchange: changed }, el("option", { value: "" }, "Gruppe auswählen"),
+            ...editor.groups.map(group => el("option", { value: group.id }, group.name)))
+        : el("input", { ...props,
+        inputmode: field === "netPrice" ? "decimal" : undefined, type: field === "imageUrl" ? "url" : "text" });
+    if (["description", "groupId"].includes(field)) input.value = String(value);
+    const confidence = editor.draft.fields?.[field];
+    const currentLabel = field === "imageUrl" && editor.current?.imageFileId ? "Gespeichertes Artikelbild"
+        : field === "groupId" ? editor.current?.groupName : current;
+    return el("div", { className: "field" },
+        el("label", {}, FIELD_LABELS[field], input),
+        currentLabel !== undefined && currentLabel !== null && currentLabel !== "" ? el("small", {}, `CP: ${currentLabel}`) : null,
+        confidence?.source ? el("small", {}, `Quelle: ${confidence.source}${confidence.confidence ? " · " + confidence.confidence : ""}`) : null,
+        el("label", { className: "option" },
+            el("input", { type: "checkbox", checked: editor.patch.has(field), onchange: event => {
+                if (event.target.checked) editor.patch.add(field);
+                else editor.patch.delete(field);
+                scheduleSave();
+            } }), "Übernehmen"));
+}
+
+function renderMedia() {
+    const draft = editor.draft;
+    const groups = Object.entries(MEDIA_LABELS).map(([type, label]) => {
+        const items = draft.attachments.filter(item => item.type === type);
+        if (!items.length) return null;
+        return el("div", { className: "stack" }, el("h3", {}, label), ...items.map(item => {
+            const selector = el("select", { "aria-label": `Übernahme: ${item.name}`, onchange: event => {
+                editor.media[item.url] = event.target.value;
+                scheduleSave();
+            } }, el("option", { value: "" }, "Auslassen"), el("option", { value: "link" }, "Als Link speichern"),
+            item.direct ? el("option", { value: "file" }, "Datei importieren") : null,
+            item.direct && item.type === "image" ? el("option", { value: "cover" }, "Datei als Artikelbild") : null);
+            selector.value = editor.media[item.url] || "";
+            return el("div", { className: "stack" }, link(item.name, item.url), selector);
+        }));
+    }).filter(Boolean);
+    const url = el("input", { type: "url", placeholder: "https://…", "aria-label": "Herstellerlink" });
+    return el("details", { className: "card", open: draft.attachments.length > 0 },
+        el("summary", {}, `Anhänge (${draft.attachments.length})`),
+        el("div", { className: "stack" }, ...groups,
+            el("div", { className: "row" }, url, button("Link hinzufügen", async () => {
+                if (!url.value.startsWith("https://")) throw new Error("Bitte eine HTTPS-Adresse eingeben.");
+                editor.draft = await message("ASSISTANT_NOTE_ATTACHMENT", { id: draft.id, attachment: { url: url.value, type: "link" } });
+                renderCapture();
+            }))));
+}
+
+function renderCapture() {
+    const panel = $("capture");
+    const context = state.context;
+    if (!editor) {
+        const domain = context.url ? new URL(context.url).hostname : "";
+        replace(panel, el("h1", {}, "Artikel erfassen"),
+            el("div", { className: "card stack" },
+                el("strong", {}, context.shop?.supplierName || (context.ambiguous ? "Lieferant auswählen" : domain || "Keine Produktseite aktiv")),
+                el("p", { className: "muted" }, MODES[context.mode] || MODES.manual),
+                button("Artikeldaten einlesen", () => startDraft({ capture: true }), { className: "primary", disabled: !context.url }),
+                button("Artikel manuell anlegen", () => startDraft())),
+            !state.connected ? button("Mit Carpenters verbinden", () => message("ASSISTANT_OPEN_CP"), { className: "link" }) : null,
+            state.localDraftCount ? button("Lokale Entwürfe übernehmen", async () => {
+                await message("ASSISTANT_ADOPT_LOCAL");
+                await changeTab("queue");
+            }) : null);
         return;
     }
+    const { draft, current, values } = editor;
+    if (draft.result) {
+        replace(panel, el("h1", {}, values.name || "Übertragener Artikel"),
+            el("p", {}, draft.error || LABELS[draft.result.status] || "Artikel übertragen."),
+            draft.result.articleId ? button("In Carpenters öffnen", () => message("ASSISTANT_OPEN_CP", { articleId: draft.result.articleId })) : null,
+            ...draft.attachments.filter(item => draft.attachmentModes?.[item.url] && !draft.attached?.[item.url]).map(item =>
+                el("div", { className: "card stack" }, el("span", {}, item.name), el("div", { className: "actions" },
+                    button("Als Link versuchen", async () => {
+                        editor.draft = await message("ASSISTANT_ATTACHMENT_MODE", { id: draft.id, url: item.url, mode: "link" });
+                        renderCapture();
+                    }),
+                    button("Auslassen", async () => {
+                        editor.draft = await message("ASSISTANT_ATTACHMENT_MODE", { id: draft.id, url: item.url, mode: "remove" });
+                        renderCapture();
+                    })))),
+            button("Zur Prüfliste", () => changeTab("queue")));
+        return;
+    }
+    const supplier = shopOption("Lieferant", editor.supplierId, value => {
+        editor.supplierId = value;
+        editor.current = null;
+        editor.draft.articleId = null;
+        editor.draft.revision = null;
+        editor.candidates = null;
+        editor.patch.clear();
+        scheduleSave();
+        renderCapture();
+    }, false);
+    const additional = ["name", "sku", "netPrice", "unit", "description", "imageUrl", "category", "groupId"];
+    const differences = additional.map(field => editField(field)).filter(Boolean);
+    const chooseIntent = el("select", { "aria-label": "Ziel", onchange: event => {
+        editor.intent = event.target.value;
+        scheduleSave();
+    } }, el("option", { value: "shop" }, current ? "Shopartikel aktualisieren" : "Im Shop anlegen"),
+    current ? null : el("option", { value: "catalog" }, "Nur vormerken"));
+    chooseIntent.value = editor.intent;
+    const useSafe = () => {
+        for (const field of additional) if (editor.values[field] && editor.draft.fields?.[field]?.confidence === "hoch") editor.patch.add(field);
+        scheduleSave();
+        renderCapture();
+    };
+    replace(panel,
+        el("div", { className: "row" },
+            el("h1", { id: "capture-title", tabindex: "-1" }, current ? "Artikel abgleichen" : "Artikelentwurf"),
+            button("Zur Übersicht", async () => {
+                if (editor.dirty) await saveEditor(false, { quiet: true });
+                editor = null;
+                renderCapture();
+            }, { className: "link" })),
+        el("div", { className: "card stack" },
+            el("div", { className: "row" },
+                el("div", {}, el("strong", {}, values.name || current?.name || "Manueller Artikel"),
+                    el("p", { className: "muted" }, [values.sku, values.netPrice ? `${values.netPrice} € netto` : "", values.unit].filter(Boolean).join(" · "))),
+                values.imageUrl ? el("img", { src: values.imageUrl, alt: "", referrerpolicy: "no-referrer" }) : null),
+            el("label", {}, "Lieferant", supplier),
+            link("Produktquelle öffnen", draft.sourceUrl),
+            ...(draft.warnings || []).map(warning => el("small", { className: "warning" }, warning))),
+        current ? el("div", { className: "card stack" },
+            el("strong", {}, current.name),
+            el("small", {}, [current.sku, `${current.netPrice} € / ${current.unit}`, current.category, current.groupName].filter(Boolean).join(" · ")),
+            button("In Carpenters öffnen", () => message("ASSISTANT_OPEN_CP", { articleId: current.id }), { className: "link" }),
+            ...differences,
+            button("Sichere Vorschläge wählen", useSafe),
+            el("details", {}, el("summary", {}, "Weitere Felder bearbeiten"),
+                el("div", { className: "stack" }, ...additional.filter(field => !editField(field)).map(field => editField(field, { showWhenEqual: true })))))
+            : el("div", { className: "card stack" },
+                ...["name", "sku"].map(field => editField(field, { showWhenEqual: true })),
+                el("details", { open: !values.name }, el("summary", {}, "Preis, Einheit und weitere Felder"),
+                    el("div", { className: "stack" }, ...additional.slice(2).map(field => editField(field, { showWhenEqual: true }))))),
+        draft.sourceUrl ? el("details", { className: "card" }, el("summary", {}, "Markierten Seitentext übernehmen"),
+            el("div", { className: "actions" }, ...["name", "sku", "description"].map(field =>
+                button(FIELD_LABELS[field], async () => {
+                    const value = await message("ASSISTANT_SELECTION");
+                    if (!value) throw new Error("Markiere zuerst Text auf der Produktseite.");
+                    editor.values[field] = value;
+                    editor.patch.add(field);
+                    if (field === "sku") editor.candidates = null;
+                    scheduleSave();
+                    renderCapture();
+                })))) : null,
+        editor.candidates?.length > 1 ? el("div", { className: "card stack" }, el("h2", {}, "Passenden Artikel auswählen"),
+            ...editor.candidates.map(item => button(`${item.name} · ${item.sku}`, () => {
+                editor.current = item;
+                editor.intent = "shop";
+                editor.patch.clear();
+                scheduleSave();
+                renderCapture();
+            }))) : null,
+        renderMedia(),
+        el("label", {}, "Ziel", chooseIntent),
+        draft.error ? el("small", { className: "warning" }, draft.error) : null,
+        el("div", { className: "actions" },
+            button("Mit CP abgleichen", compareEditor, { disabled: !state.connected }),
+            button("Zur Prüfliste", () => saveEditor(false)),
+            button("Freigeben", () => saveEditor(true), { className: "primary", disabled: !state.canEdit })));
+}
 
-    const done = job.results.length;
-    const total = job.entries.length;
-    const current = job.entries[job.index] || null;
-    const activeJob = ["running", "paused", "review"].includes(job.status);
-    elements.currentShopName.textContent = activeJob
-        ? current?.supplierName || job.currentShopName || state.currentShop?.supplierName || "Kein Shop aktiv"
-        : state.currentShop?.supplierName || "Kein bekannter Shop aktiv";
-    elements.status.textContent = statusLabels[job.status] || job.status || "Bereit";
-    elements.status.dataset.status = job.status || "";
-    elements.count.textContent = `${done} / ${total}`;
-    elements.progress.style.width = `${total ? Math.min(100, (done / total) * 100) : 0}%`;
-    elements.message.textContent = job.message || "";
-    elements.currentCard.hidden = !current || !["running", "paused"].includes(job.status);
-    elements.currentSku.textContent = current?.sku || "–";
-    elements.currentName.textContent = current?.name || "Ohne Bezeichnung";
-    elements.pauseResume.textContent = job.status === "paused" ? "Fortsetzen" : "Pausieren";
-    elements.pauseResume.disabled = !["running", "paused"].includes(job.status);
-    elements.skipCurrent.disabled = !current || !["running", "paused"].includes(job.status);
-    renderResults(job);
-    renderEditorOptions(job);
+function renderBatch(job) {
+    if (!job) return null;
+    const command = (type, payload) => async () => { await message(type, payload); await refresh(); };
+    return el("div", { className: "card stack" },
+        el("h2", {}, "Katalogabruf"),
+        el("p", { className: "muted" }, job.message || ""),
+        el("div", { className: "actions" },
+            job.status === "running" ? button("Pausieren", command("PAUSE_JOB")) : null,
+            job.status === "paused" ? button("Fortsetzen", command("RESUME_JOB")) : null,
+            ["running", "paused"].includes(job.status) ? button("Überspringen", command("SKIP_ENTRY")) : null,
+            ["running", "paused", "review"].includes(job.status) ? button("Abbrechen", command("CANCEL_JOB")) : null,
+            job.status === "review" ? button("Ausgewählte Abrufe übertragen", async () => {
+                await command("SUBMIT_JOB", { entryIds: [...batchSelected] })();
+                batchSelected.clear();
+                renderQueue();
+            }) : null,
+            job.status === "review" ? button("Abruf beenden", command("SUBMIT_JOB", { finish: true })) : null),
+        ...job.results.map(result => {
+            const entry = job.entries.find(candidate => candidate.entryId === result.entryId);
+            const special = /(^|\.)(?:haefele\.de|haefele\.com|hafele\.com)$/i.test(new URL(entry?.shopUrl || "https://invalid.invalid").hostname);
+            const review = result.ok && !result.receipt?.ok && (special || entry?.origin === "storage" && result.data?.netPrice != null) && job.status === "review";
+            const selector = review ? el("input", { type: "checkbox", "aria-label": `Abruf freigeben: ${entry.sku}`, checked: batchSelected.has(entry.entryId),
+                onchange: event => event.target.checked ? batchSelected.add(entry.entryId) : batchSelected.delete(entry.entryId) }) : el("span");
+            const title = result.data?.name || entry?.name || result.sku;
+            return el("div", { className: "stack" }, el("div", { className: "queue-entry" }, selector,
+                el("div", {}, el("p", {}, title), el("small", {}, `${entry?.supplierName || ""} · ${result.sku}${result.data?.netPrice == null ? "" : ` · ${result.data.netPrice} € / ${result.data.unit || "?"}`}`),
+                    result.receipt?.ok ? el("p", { className: "muted" }, "Übertragen") :
+                        result.receipt?.error || result.error ? el("p", { className: "warning" }, result.receipt?.error || result.error) : null),
+                special && ["review", "paused"].includes(job.status)
+                    ? button("Bearbeiten", () => { jobEditorId = entry.entryId; renderQueue(); }, { className: "link" })
+                    : entry?.origin !== "storage" ? button("Prüfen", () => startDraft({ jobEntryId: entry.entryId }), { className: "link" }) : null),
+                jobEditorId === entry?.entryId ? renderBatchEditor(job, entry, result, command) : null,
+                !result.ok && ["paused", "review"].includes(job.status) ? button("Erneut abrufen", command("RETRY_ENTRY", { entryId: entry.entryId }), { className: "link" }) : null);
+        }));
+}
 
-    const complete = done === total;
-    const editable = ["running", "paused", "review"].includes(job.status);
-    elements.entrySelect.disabled = !editable;
-    elements.capturePage.disabled = !editable;
-    elements.saveManual.disabled = !editable;
-    elements.submitJob.disabled = !complete || job.status !== "review";
-    elements.submitHint.textContent = job.status === "submitted"
-        ? "Die Daten wurden an CarpentersProduction übertragen."
-        : complete ? "Alle Ergebnisse sind vollständig und können übertragen werden." : `${total - done} Artikel benötigen noch ein Ergebnis.`;
-    elements.cancelJob.disabled = !["running", "paused", "review"].includes(job.status);
-    elements.compareCurrentPage.disabled = !editable && !state.currentShop;
-};
+function renderBatchEditor(job, entry, result, command) {
+    const fields = { ...(result.data || {}), targetSku: result.data?.productSku || state.mappings?.[entry.entryId]?.targetSku || entry.sku,
+        productUrl: result.data?.productUrl || state.mappings?.[entry.entryId]?.productUrl || "" };
+    return el("div", { className: "card stack" },
+        el("h3", {}, "Abrufdaten und Verknüpfung"),
+        ...Object.entries({ name: "Bezeichnung", targetSku: "Shop-Artikelnummer", netPrice: "Nettopreis in EUR", unit: "Einheit", productUrl: "Shop-Link", description: "Beschreibung", imageUrl: "Bild-Link" }).map(([field, label]) =>
+            el("label", {}, label, el("input", { value: fields[field] ?? "", oninput: event => { fields[field] = event.target.value; } }))),
+        el("div", { className: "actions" },
+            button("Shop-Tab öffnen", command("OPEN_SHOP")),
+            button("Shop-Tab einlesen", async () => {
+                await message("COMPARE_CURRENT_PAGE");
+                await refresh();
+            }),
+            button("Korrektur speichern", async () => {
+                await message("SAVE_MANUAL_RESULT", { entryId: entry.entryId,
+                    data: { ...fields, extractor: "manual", netPrice: fields.netPrice === "" || fields.netPrice == null ? null : Number(String(fields.netPrice).replace(",", ".")) },
+                    mapping: { targetSku: fields.targetSku, productUrl: fields.productUrl } });
+                jobEditorId = null;
+                await refresh();
+            }, { className: "primary" })));
+}
 
-const loadState = async () => {
-    state = await browser.runtime.sendMessage({ type: "GET_STATE" });
-    render();
-};
+function renderQueue() {
+    const drafts = state.drafts || [];
+    const panel = $("queue");
+    replace(panel, el("h1", {}, "Prüfliste"),
+        ...drafts.map(draft => {
+            const ready = ["ready", "failed", "transferring"].includes(draft.status);
+            const label = draft.values.name || draft.values.sku || "Unvollständiger Entwurf";
+            const checkbox = ready ? el("input", { type: "checkbox", "aria-label": `${label} auswählen`, checked: selected.has(draft.id),
+                onchange: event => { if (event.target.checked) selected.add(draft.id); else selected.delete(draft.id);
+                    $("transfer-selected").disabled = !state.canEdit || selected.size === 0 || transferInProgress; } }) : el("span");
+            return el("div", { className: "card queue-entry" }, checkbox,
+                el("div", {}, button(label, () => openDraft(draft), { className: "link" }),
+                    el("p", { className: "muted" }, `${supplierName(draft.supplierId)} · ${draft.result && draft.status === "done" ? LABELS[draft.result.status] : LABELS[draft.status] || draft.status}`),
+                    draft.error ? el("p", { className: "warning" }, draft.error) : null),
+                button("×", async () => {
+                    await message("ASSISTANT_REMOVE", { id: draft.id });
+                    selected.delete(draft.id);
+                    await refresh();
+                }, { "aria-label": `Entwurf entfernen: ${label}`, disabled: draft.status === "transferring" && transferInProgress }));
+        }),
+        drafts.length ? button("Ausgewählte übertragen", async () => {
+            transferInProgress = true;
+            renderQueue();
+            try {
+                feedback("Carpenters verarbeitet die ausgewählten Artikel …");
+                const ids = [...selected];
+                const result = await message("ASSISTANT_TRANSFER", { ids });
+                selected = new Set(result.drafts.filter(item => ids.includes(item.id) && item.status !== "done").map(item => item.id));
+                const complete = result.drafts.filter(item => ids.includes(item.id) && item.status === "done").length;
+                feedback(`${complete} von ${ids.length} Einträgen übertragen.`, complete < ids.length);
+            } finally { transferInProgress = false; await refresh(); }
+        }, { id: "transfer-selected", className: "primary", disabled: !state.canEdit || selected.size === 0 || transferInProgress }) : null,
+        !drafts.length && !state.job ? el("p", { className: "muted" }, "Noch keine Artikel zur Prüfung vorgemerkt.") : null,
+        renderBatch(state.job));
+}
 
-byId("open-shop").addEventListener("click", () => void send("OPEN_SHOP"));
-byId("empty-open-shop").addEventListener("click", () => void send("OPEN_SHOP"));
-elements.reviewSetting.addEventListener("change", event => void send("SET_REVIEW_SETTING", { value: event.target.checked }));
-elements.pauseResume.addEventListener("click", () => void send(state.job?.status === "paused" ? "RESUME_JOB" : "PAUSE_JOB"));
-elements.skipCurrent.addEventListener("click", () => void send("SKIP_ENTRY", { entryId: state.job?.entries?.[state.job.index]?.entryId }));
-elements.entrySelect.addEventListener("change", event => loadEditor(event.target.value));
+function renderCatalog() {
+    const panel = $("catalog");
+    const items = el("div", { className: "stack", id: "catalog-results", "aria-live": "polite" });
+    const input = el("input", { type: "search", placeholder: "Name, Artikelnummer oder Lieferant", "aria-label": "Katalog durchsuchen", value: search.q,
+        oninput: event => { search.q = event.target.value; search.page = 0; void run(() => loadCatalog(items, true)); } });
+    replace(panel, el("h1", {}, "Katalog"), input,
+        shopOption("Nach Lieferant filtern", search.supplierId, value => {
+            search.supplierId = value;
+            search.page = 0;
+            void run(() => loadCatalog(items));
+        }), items);
+    void run(() => loadCatalog(items));
+}
 
-elements.capturePage.addEventListener("click", async () => {
-    try {
-        const capture = await send("CAPTURE_PAGE");
-        const data = capture.data || {};
-        elements.targetSku.value = capture.productSku || data.productSku || elements.targetSku.value;
-        elements.productUrl.value = capture.productUrl || data.productUrl || elements.productUrl.value;
-        elements.name.value = data.name || elements.name.value;
-        elements.description.value = data.description || "";
-        elements.price.value = data.netPrice ?? "";
-        elements.unit.value = data.unit || "Stk.";
-        elements.image.value = data.imageUrl || "";
-        showNotice("Produktdaten aus der geöffneten Shopseite übernommen.", "success");
-    } catch {}
+async function loadCatalog(container, debounce = false) {
+    const id = ++searchSequence;
+    if (!state.connected) {
+        replace(container, el("p", { className: "muted" }, "Öffne den Einkauf in Carpenters, um den Katalog zu durchsuchen."));
+        return;
+    }
+    if (debounce) await new Promise(resolve => setTimeout(resolve, 200));
+    if (id !== searchSequence) return;
+    const result = await message("ASSISTANT_SEARCH", { payload: { ...search } });
+    if (id !== searchSequence || !container.isConnected) return;
+    replace(container, ...result.items.map(article => el("article", { className: "card stack" },
+        el("strong", {}, article.name),
+        el("small", {}, [article.supplierName, article.sku, `${article.netPrice} € / ${article.unit}`, article.category,
+            article.groupName, `${article.attachmentCount} Anhänge`].filter(Boolean).join(" · ")),
+        article.checkedAt ? el("small", {}, `Geprüft am ${new Date(article.checkedAt).toLocaleDateString("de-DE")}`) : null,
+        link("Produktquelle", article.sourceUrl),
+        el("div", { className: "actions" },
+            button("In Carpenters öffnen", () => message("ASSISTANT_OPEN_CP", { articleId: article.id }), { className: "link" }),
+            article.supplierId && state.canEdit ? button("Aus Seite ergänzen", () => startDraft({ capture: true, article })) : null))),
+        !result.items.length ? el("p", { className: "muted" }, "Keine Shopartikel gefunden.") : null,
+        el("div", { className: "actions" },
+            search.page > 0 ? button("Zurück", () => { search.page--; return loadCatalog(container); }) : null,
+            result.hasMore ? button("Weiter", () => { search.page++; return loadCatalog(container); }) : null));
+}
+
+document.querySelectorAll("nav button").forEach(control => {
+    control.addEventListener("click", () => void run(() => changeTab(control.dataset.tab)));
 });
-
-elements.saveManual.addEventListener("click", async () => {
-    const entryId = elements.entrySelect.value;
-    if (!entryId || !elements.name.value.trim()) {
-        showNotice("Bitte Katalogartikel und Name angeben.", "error");
-        return;
+$("settings-toggle").addEventListener("click", () => void run(async () => {
+    if (editor?.dirty) await saveEditor(false, { quiet: true });
+    settingsOpen = !settingsOpen;
+    render();
+}));
+browser.runtime.onMessage.addListener(update => {
+    if (update?.type === "STATE_UPDATED") {
+        void run(() => refresh(!(tab === "capture" && editor) && tab !== "catalog"));
     }
-    try {
-        await send("SAVE_MANUAL_RESULT", {
-            entryId,
-            data: {
-                name: elements.name.value,
-                description: elements.description.value,
-                netPrice: elements.price.value === "" ? null : Number(elements.price.value),
-                unit: elements.unit.value,
-                imageUrl: elements.image.value
-            },
-            mapping: {
-                targetSku: elements.targetSku.value,
-                productUrl: elements.productUrl.value
-            }
+    if (update?.type === "ASSISTANT_ATTACHMENT_ADDED") {
+        void run(async () => {
+            await refresh(false);
+            if (update.scopeKey !== state.scopeKey) return;
+            const draft = state.drafts.find(item => item.id === update.id);
+            if (draft && editor?.draft.id === draft.id) {
+                editor.draft.attachments = draft.attachments;
+                renderCapture();
+            } else if (draft) openDraft(draft);
         });
-        showNotice("Produktdaten und Verknüpfung gespeichert.", "success");
-    } catch {}
-});
-
-elements.submitJob.addEventListener("click", () => void send("SUBMIT_JOB"));
-elements.cancelJob.addEventListener("click", () => {
-    if (confirm("Den laufenden Product-Fetch-Abruf wirklich abbrechen?")) void send("CANCEL_JOB");
-});
-
-elements.compareCurrentPage.addEventListener("click", async () => {
-    try {
-        const response = await send("COMPARE_CURRENT_PAGE");
-        if (response?.comparedEntryId) loadEditor(response.comparedEntryId);
-        showNotice(response?.added
-            ? "Artikel wurde aus der aktuellen Seite neu in die Prüfliste aufgenommen."
-            : "Aktuelle Seite wurde mit dem vorhandenen Prüflistenartikel abgeglichen.", "success");
-    } catch {}
-});
-
-elements.clearPanel.addEventListener("click", () => {
-    if (state.job && !confirm("Prüfliste und aktuellen Abruf wirklich aus dem Panel entfernen? Gespeicherte Verknüpfungen bleiben erhalten.")) return;
-    editorEntryId = null;
-    void send("CLEAR_PANEL");
-});
-
-browser.runtime.onMessage.addListener(message => {
-    if (message?.type !== "STATE_UPDATED" || !message.state) return;
-    state = message.state;
-    render();
-});
-
-browser.storage.onChanged.addListener(changes => {
-    if (changes.carpentersProductFetchJob || changes.carpentersProductFetchMappings || changes.carpentersProductFetchSettings || changes.carpentersProductFetchShops) {
-        void loadState();
     }
 });
-
-void loadState().catch(error => showNotice(error.message || "Erweiterungsstatus konnte nicht geladen werden", "error"));
+void run(() => refresh());

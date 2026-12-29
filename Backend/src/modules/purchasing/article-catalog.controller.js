@@ -71,6 +71,7 @@ const validateBrowserResults = value => {
         supplierId: result?.supplierId ? String(result.supplierId) : null,
         sku: String(result?.sku || "").slice(0, 120),
         newEntry: Boolean(result?.newEntry),
+        priceOnly: result?.priceOnly === true,
         ok: Boolean(result?.ok),
         error: result?.error ? String(result.error).slice(0, 1000) : null,
         data: result?.ok ? {
@@ -94,10 +95,14 @@ const validateBrowserResults = value => {
 };
 
 export const saveBrowserArticleCatalogResults = async (req, res) => {
+    const scoped = req.body?.scope !== undefined;
+    if (scoped && req.body.scope !== `${req.tenant.id}:${req.user.id}`) {
+        return res.status(409).json({ error: "Die Carpenters-Sitzung hat gewechselt." });
+    }
     const results = validateBrowserResults(req.body?.results);
     if (!results) return res.status(400).json({ error: "Invalid browser extension results" });
     try {
-        res.json(await persistBrowserArticleCatalogResults(results, canAccessStorage(req)));
+        res.json(await persistBrowserArticleCatalogResults(results, canAccessStorage(req), scoped));
     } catch (error) {
         console.error("Browser-Ergebnisse konnten nicht gespeichert werden:", error);
         res.status(400).json({ error: "Browser extension results could not be saved" });

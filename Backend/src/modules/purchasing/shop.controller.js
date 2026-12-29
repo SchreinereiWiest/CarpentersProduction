@@ -1,6 +1,8 @@
 import prisma from "../../infrastructure/database/prisma.js";
 import { getTenantId } from "../../infrastructure/database/tenant-context.js";
 import { SHOP_FETCH_TYPES } from "./shop-fetch/types.js";
+import { shopDomain, shopWebUrl } from "./shop-web-url.js";
+import { collectShopAttachmentFiles } from "./shop-attachments.js";
 
 const LEGRABOX_VARIANTS = ["M", "K", "C", "L"];
 const LEGRABOX_COLORS = ["white", "gray"];
@@ -39,15 +41,6 @@ const isHttpUrlOrEmpty = value => {
     } catch {
         return false;
     }
-};
-
-const isHttpsUrl = value => {
-    const text = String(value ?? "").trim();
-    if (!text || text.length > 2048) return false;
-    try {
-        const url = new URL(text);
-        return url.protocol === "https:" && !url.username && !url.password;
-    } catch { return false; }
 };
 
 const serializeArticle = article => ({
@@ -161,6 +154,7 @@ const readSettings = async () => {
             name: supplier.name,
             externalId: supplier.externalId || "",
             shopUrl: supplier.shopUrl || "",
+            shopDomains: supplier.shopDomains || [],
             procurementType: supplier.procurementType || null,
             datanormArticleCount: supplier._count.datanormArticles
         })),
@@ -258,9 +252,9 @@ export const saveShopCatalog = async (req, res) => {
 
             const articleIds = articles.map(article => article.id);
             const groupIds = groups.map(group => group.id);
-            await transaction.shopArticle.deleteMany({
-                where: articleIds.length > 0 ? { id: { notIn: articleIds } } : {}
-            });
+            const removedArticles = articleIds.length > 0 ? { id: { notIn: articleIds } } : {};
+            await collectShopAttachmentFiles(transaction, removedArticles);
+            await transaction.shopArticle.deleteMany({ where: removedArticles });
             await transaction.shopArticleGroup.deleteMany({
                 where: groupIds.length > 0 ? { id: { notIn: groupIds } } : {}
             });
@@ -315,9 +309,11 @@ export const saveShopSettings = async (req, res) => {
         !UUID_PATTERN.test(supplier?.id || "") ||
         !String(supplier?.name || "").trim() ||
         supplier?.procurementType && !SHOP_FETCH_TYPES.has(supplier.procurementType) ||
-        supplier?.procurementType === "av-firefox-extension" && !isHttpsUrl(supplier?.shopUrl)
+        supplier?.procurementType === "av-firefox-extension" && !shopWebUrl(supplier?.shopUrl) ||
+        supplier.shopDomains !== undefined && (!Array.isArray(supplier.shopDomains) ||
+            supplier.shopDomains.length > 12 || supplier.shopDomains.some(domain => !shopDomain(domain)))
     ))) {
-        return res.status(400).json({ error: "Every supplier needs a UUID, a name and a valid HTTPS shop URL for browser fetches" });
+        return res.status(400).json({ error: "Lieferant mit Name, gültiger HTTPS-Shopadresse für Firefox und bis zu zwölf gültigen Shopdomains erforderlich." });
     }
 
     const mappingEntries = LEGRABOX_VARIANTS.flatMap(variant => (
@@ -344,6 +340,7 @@ export const saveShopSettings = async (req, res) => {
                     name: String(supplier.name).trim(),
                     externalId: cleanOptionalString(supplier.externalId),
                     shopUrl: cleanOptionalString(supplier.shopUrl),
+                    ...(supplier.shopDomains === undefined ? {} : { shopDomains: [...new Set(supplier.shopDomains.map(shopDomain))] }),
                     procurementType: cleanOptionalString(supplier.procurementType)
                 };
                 await transaction.supplier.upsert({

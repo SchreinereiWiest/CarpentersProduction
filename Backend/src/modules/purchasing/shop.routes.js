@@ -26,6 +26,8 @@ import {
     saveArticleCatalog
 } from "./article-catalog.controller.js";
 import { uploadSupplierDatanorm } from "./datanorm/datanorm.controller.js";
+import { applyAssistantArticle, previewAssistantArticle, searchAssistantArticles } from "./shop-assistant.controller.js";
+import { addShopAttachment, listShopAttachments, receiveShopAttachment, removeShopAttachment } from "./shop-attachments.js";
 
 const datanormUpload = multer({
     storage: multer.memoryStorage(),
@@ -42,6 +44,12 @@ router.get("/article-catalog", getArticleCatalog);
 router.put("/article-catalog", authorizeRoles("admin", "manager"), saveArticleCatalog);
 router.post("/article-catalog/fetch", authorizeRoles("admin", "manager"), fetchArticleCatalog);
 router.post("/article-catalog/browser-results", authorizeRoles("admin", "manager"), saveBrowserArticleCatalogResults);
+router.get("/assistant/v1/articles", searchAssistantArticles);
+router.post("/assistant/v1/preview", previewAssistantArticle);
+router.post("/assistant/v1/apply", authorizeRoles("admin", "manager"), applyAssistantArticle);
+router.get("/articles/:id/attachments", listShopAttachments);
+router.post("/articles/:id/attachments", authorizeRoles("admin", "manager"), receiveShopAttachment, addShopAttachment);
+router.delete("/articles/:id/attachments/:attachmentId", authorizeRoles("admin", "manager"), removeShopAttachment);
 
 router.get("/settings", getShopSettings);
 router.put("/settings", authorizeRoles("admin"), saveShopSettings);
