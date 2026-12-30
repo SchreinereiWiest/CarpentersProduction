@@ -18,6 +18,10 @@ export async function integrationRequest(path, { method = "GET", data, params, s
 
 export function errorLabel(error) {
   const code = error.response?.data?.error;
+  if (code === "PAIRING_STATE_CONFLICT") return "Prüfe den aktuellen Status, die Verbindungsprüfung und die gewählten Scopes.";
+  if (code === "MANAGED_BY_PAIRING") return "Dieses Token wird über seine Online-Kopplung verwaltet.";
+  if (code === "LICENSE_REQUIRED") return "Die Lizenz enthält keinen API-Zugang für AI-Harness.";
+  if (code === "RATE_LIMITED") return "Das Kopplungslimit ist erreicht. Versuche es später erneut.";
   if (code === "VERSION_CONFLICT") return "Die Daten wurden inzwischen geändert. Lade die Seite neu und prüfe die Änderungen.";
   if (code === "APPROVAL_STALE") return "Der Entwurf ist abgelaufen oder seine Freigabegrundlage hat sich geändert.";
   if (code === "FINGERPRINT_MISMATCH") return "Die angezeigte Fassung stimmt nicht mit dem aktuellen Entwurf überein.";

@@ -11,7 +11,7 @@ import { assertActiveLicense, LicenseError } from "../modules/licensing/services
  * aus vertrauenswürdigen serverseitigen Quellen neu geprüft.
  */
 
-async function authenticateRequest(req, res) {
+async function authenticateRequest(req, res, { checkLicense = true } = {}) {
 
     try {
 
@@ -59,7 +59,7 @@ async function authenticateRequest(req, res) {
 
         // Diese Prüfung nutzt den mandantengetrennten Lizenzcache und verursacht
         // daher keinen Lizenzserver-Aufruf pro Datenbankabfrage.
-        req.license = await assertActiveLicense(membership.tenant);
+        if (checkLicense) req.license = await assertActiveLicense(membership.tenant);
 
         req.tenant = {
             id: membership.tenant.id,
@@ -109,6 +109,12 @@ export const authenticateAdmin = async (req, res, next) => {
         return res.status(403).json({ message: "Not authorized" });
     }
 
+    return runWithTenant({ tenantId: req.tenant.id, userId: req.user.id }, next);
+};
+
+export const authenticatePairingAdmin = async (req, res, next) => {
+    if (!await authenticateRequest(req, res, { checkLicense: false })) return;
+    if (req.user.role !== "admin") return res.status(403).json({ message: "Not authorized" });
     return runWithTenant({ tenantId: req.tenant.id, userId: req.user.id }, next);
 };
 

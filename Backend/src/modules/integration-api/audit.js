@@ -36,6 +36,11 @@ async function pruneIntegrationRecords() {
         await db.auditLog.deleteMany({
           where: { action: { in: ["integration.access", "integration.admin"] }, createdAt: { lt: cutoff } }
         });
+        await db.servicePairingNonce.deleteMany({ where: { expiresAt: { lte: now } } });
+        await db.servicePairing.updateMany({
+          where: { status: { in: ["open", "claimed", "approved", "provisioned"] }, exchangeDeadline: { lte: now } },
+          data: { status: "expired", codeVerifier: null }
+        });
         await db.serviceDelegationNonce.deleteMany({ where: { expiresAt: { lte: now } } });
         await db.serviceCancelledRun.deleteMany({ where: { expiresAt: { lte: now } } });
         await db.serviceMutation.deleteMany({ where: { retainUntil: { lte: now } } });

@@ -1,5 +1,6 @@
 import IntegrationApprovalsPanel from "./IntegrationApprovalsPanel.jsx";
 import IntegrationAccessPanel from "./IntegrationAccessPanel.jsx";
+import IntegrationPairingsPanel from "./IntegrationPairingsPanel.jsx";
 import IntegrationAuditPanel from "./IntegrationAuditPanel.jsx";
 import IntegrationDelegationsPanel from "./IntegrationDelegationsPanel.jsx";
 import { LoadState, ScopeCatalog } from "./integrationSettingsUi.jsx";
@@ -37,9 +38,10 @@ function Privacy({ configuration }) {
 }
 
 export default function IntegrationSettingsPanel({ section }) {
-  const resource = useIntegrationData("/configuration", 0);
+  const resource = useIntegrationData(section === "pairings" ? null : "/configuration", 0);
   const configuration = resource.data;
   return <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
+    {section === "pairings" && <IntegrationPairingsPanel />}
     <LoadState resource={resource} />
     {configuration && <>
       {section === "profiles" && <Profiles configuration={configuration} />}

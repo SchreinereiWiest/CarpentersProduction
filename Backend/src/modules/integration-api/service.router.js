@@ -4,6 +4,8 @@ import prisma from "../../infrastructure/database/prisma.js";
 import { runWithTenant } from "../../infrastructure/database/tenant-context.js";
 import { assertActiveLicense, LicenseError } from "../licensing/services/index.js";
 import { writeIntegrationAudit } from "./audit.js";
+import { getPrivatePeer } from "./pairing/protocol.js";
+import { pairedTransportAllows } from "./pairing/store.js";
 import { digest, parseCredential, verifyCredential, verifyDelegation } from "./credentials.js";
 import { dispatchBusinessOperation } from "./business.js";
 import { ARTIFACT_HEADER_BYTES, MAX_ARTIFACT_BYTES } from "./artifacts.js";
@@ -78,7 +80,7 @@ async function resolveActor(db, { service, token, proof, operation, bodyHash, no
   return { claims, actor, bindingId: binding.id };
 }
 
-async function execute(db, { credentials, operation, proof, bodyHash, body, signal, requestId }) {
+async function execute(db, { credentials, operation, proof, bodyHash, body, signal, requestId, privatePeer }) {
   const lookup = await db.apiToken.findUnique({
     where: { id: credentials.id }, select: { verifier: true, serviceAccountId: true }
   });
@@ -97,7 +99,7 @@ async function execute(db, { credentials, operation, proof, bodyHash, body, sign
   const token = await db.apiToken.findUnique({
     where: { id: credentials.id },
     select: { id: true, scopes: true, grantVersion: true, revokedAt: true, expiresAt: true,
-      requestsPerMinute: true, windowStartedAt: true, windowCount: true }
+      requestsPerMinute: true, windowStartedAt: true, windowCount: true, pairingId: true, peerFingerprint: true }
   });
   const now = new Date();
   let context = {};
@@ -109,6 +111,13 @@ async function execute(db, { credentials, operation, proof, bodyHash, body, sign
       || token.revokedAt || token.expiresAt <= now) {
     if (token && (await consumeTokenRequest(db, token, now, false)).newWindow) await audit("denied", "CREDENTIAL_INACTIVE");
     return denied(401, "INVALID_CREDENTIALS");
+  }
+
+  if (token.pairingId) {
+    const pairing = privatePeer && await db.servicePairing.findUnique({ where: { id: token.pairingId } });
+    if (pairing?.target !== "harness" || !pairedTransportAllows(pairing, service, token, privatePeer, now)) {
+      return denied(401, "INVALID_CREDENTIALS");
+    }
   }
 
   const rate = await consumeTokenRequest(db, token, now);
@@ -211,7 +220,7 @@ async function execute(db, { credentials, operation, proof, bodyHash, body, sign
   });
 }
 
-export function createServiceRouter() {
+export function createServiceRouter({ privateTransport = false } = {}) {
   const router = express.Router();
   const parseJson = express.json({
     limit: MAX_BODY_BYTES, inflate: false,
@@ -229,7 +238,11 @@ export function createServiceRouter() {
     res.locals.requestId = randomUUID();
     res.set({ "Cache-Control": "no-store", "X-Request-Id": res.locals.requestId });
     if (req.baseUrl !== "/api/service/v1") return errorResponse(res, 404, "OPERATION_NOT_FOUND");
-    if (!serviceEnabled()) return errorResponse(res, 404, "API_DISABLED");
+    if (!serviceEnabled() || (!privateTransport && process.env.SERVICE_API_REQUIRE_PRIVATE === "true")) {
+      return errorResponse(res, 404, "API_DISABLED");
+    }
+    const privatePeer = privateTransport ? getPrivatePeer(req) : null;
+    if (privateTransport && !privatePeer) return errorResponse(res, 401, "INVALID_CREDENTIALS");
     const trustedProxyTls = process.env.SERVICE_API_TRUST_TLS_PROXY === "true" && req.secure;
     if (process.env.NODE_ENV === "production" && !req.socket.encrypted && !trustedProxyTls) {
       return errorResponse(res, 426, "HTTPS_REQUIRED");
@@ -280,7 +293,7 @@ export function createServiceRouter() {
         }
         const result = await runWithTenant({ tenantId: credentials.tenantId }, () => prisma.$transaction(
           db => execute(db, {
-            credentials, operation, body: req.body, bodyHash: req.serviceBodyHash ?? digest(""),
+            credentials, operation, privatePeer, body: req.body, bodyHash: req.serviceBodyHash ?? digest(""),
             proof: req.get("x-cp-delegation"), signal: abort.signal, requestId: res.locals.requestId
           }),
           { maxWait: 1000, timeout: 4000 }

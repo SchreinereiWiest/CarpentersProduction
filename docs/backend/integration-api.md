@@ -2,6 +2,8 @@
 
 Die Dienstschnittstelle unter `/api/service/v1` stellt Verbindungstest, Capability-Discovery und delegierten Laufabbruch bereit. Vertragsstand 1.2 umfasst Aufgaben, CRM, Projekte, Kalender, Dokumente, Zeit, Personal, Kalkulation, Einkauf und Lager. Der [OpenAPI-Vertrag](integration-api.openapi.json) enthält die Methoden, strikten JSON-Schemas, Datenklassen und Scopes. Dienste im Maschinenmodus können weiterhin ausschließlich die technischen Verbindungsoperationen verwenden.
 
+Für Online-Kopplungen und den lizenzunabhängigen Membership-Resolver der Design Suite gilt der [private Kopplungs- und Membership-Vertrag](pairing.md). Die Browser-Administration und bereits eingerichtete Tokens behalten ihren Übergangspfad bis zur geprüften Umschaltung.
+
 ## Einordnung des Kundenauftrags
 
 | Schritt | Führender Arbeitsbereich | Übergabepunkt |

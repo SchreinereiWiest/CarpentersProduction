@@ -4,17 +4,18 @@ import { allowedSettings, resolveSettingsPage, searchSettings } from "../../src/
 const admin = { role: "admin", features: ["work-preparation", "business-management", "calculation", "shop", "crm"] };
 
 describe("Settings-Center", () => {
-  it("verteilt die bestehenden Einstellungen auf sechs Kategorien", () => {
+  it("stellt die Verwaltung von Kopplungen auch ohne das Fach-API-Modul bereit", () => {
     expect(allowedSettings(admin).map(group => group.id)).toEqual([
-      "personal", "company", "production", "office", "integrations", "system"
+      "personal", "company", "production", "office", "integrations", "security", "system"
     ]);
+    expect(allowedSettings(admin).find(group => group.id === "security").pages.map(page => page.id)).toEqual(["api-pairings"]);
   });
 
   it("zeigt API-Einstellungen lizenzierten Admins und trennt eingehende Zugänge von KI-Anbietern", () => {
     const licensed = { ...admin, features: [...admin.features, "service-api"] };
     const groups = allowedSettings(licensed);
     expect(groups.find(group => group.id === "security").pages.map(page => page.id)).toEqual([
-      "api-access", "api-profiles", "api-delegations", "api-privacy", "api-approvals", "api-audit"
+      "api-pairings", "api-access", "api-profiles", "api-delegations", "api-privacy", "api-approvals", "api-audit"
     ]);
     expect(searchSettings(groups, "hermes").map(page => page.id)).toEqual(["api-access"]);
     expect(resolveSettingsPage(new URLSearchParams("setting=api-audit"), licensed).id).toBe("api-audit");

@@ -4,9 +4,10 @@ import prisma from "../../infrastructure/database/prisma.js";
 import { authenticateAdmin } from "../../middleware/auth.middleware.js";
 import { assertActiveLicense, LicenseError } from "../licensing/services/index.js";
 import { auditCutoff, writeIntegrationAudit } from "./audit.js";
-import { createCredential, IDENTIFIER_PATTERN, normalizeDelegationKey, UUID_PATTERN } from "./credentials.js";
+import { IDENTIFIER_PATTERN, normalizeDelegationKey, UUID_PATTERN } from "./credentials.js";
 import { MUTATION_OPERATIONS } from "./contracts.js";
 import { decideMutation, inspectMutation, mutationReceipt } from "./mutations.js";
+import { issueIntegrationToken, tokenSelect } from "./token-issuance.js";
 import { ServiceError } from "./input.js";
 import {
   AUDIT_RETENTION_DAYS, DATA_CLASSES, OPERATIONS, POLICY_VERSION,
@@ -29,11 +30,6 @@ const invalid = () => { throw new AdminError(400, "INVALID_INPUT"); };
 const conflict = () => { throw new AdminError(409, "VERSION_CONFLICT"); };
 const missing = () => { throw new AdminError(404, "NOT_FOUND"); };
 
-const tokenSelect = {
-  id: true, name: true, prefix: true, scopes: true, grantVersion: true, requestsPerMinute: true,
-  expiresAt: true, revokedAt: true, rotatedAt: true, rotatedFromId: true, lastUsedAt: true,
-  lastVerifiedAt: true, createdAt: true, createdById: true
-};
 const accountSelect = {
   id: true, tenantId: true, name: true, purpose: true, mode: true, audience: true, active: true,
   scopes: true, grantVersion: true, issuer: true, keyId: true, createdById: true, createdAt: true, updatedAt: true
@@ -138,16 +134,15 @@ async function findToken(db, req, service) {
   return token;
 }
 
-async function issueToken(db, req, serviceId, { name, scopes: grants, requestsPerMinute, expiresInDays, rotatedFromId }) {
-  const credential = createCredential(req.tenant.id);
-  const token = await db.apiToken.create({
-    data: {
-      ...credential.data, serviceAccountId: serviceId, name, scopes: grants, requestsPerMinute,
-      expiresAt: new Date(Date.now() + expiresInDays * 86_400_000), rotatedFromId, createdById: req.user.id
-    },
-    select: tokenSelect
+function issueToken(db, req, serviceAccountId, input) {
+  return issueIntegrationToken(db, { ...input, serviceAccountId, tenantId: req.tenant.id, createdById: req.user.id });
+}
+
+async function ensureManualIssuance(db, service) {
+  const pairing = await db.servicePairing.findFirst({ where: { serviceAccountId: service.id },
+    select: { target: true, legacyTokenId: true, cutoverAt: true }
   });
-  return { token, secret: credential.raw };
+  if (pairing && (!pairing.legacyTokenId || pairing.cutoverAt)) throw new AdminError(409, "MANAGED_BY_PAIRING");
 }
 
 router.get("/configuration", (req, res) => res.json({
@@ -232,6 +227,12 @@ router.patch("/accounts/:accountId", async (req, res) => {
   if (Object.keys(input).length < 2 || (input.active !== undefined && typeof input.active !== "boolean")) invalid();
   const account = await withAccount(req, async (db, service) => {
     if (version(input.version) !== service.grantVersion) conflict();
+    const paired = await db.servicePairing.findFirst({ where: { serviceAccountId: service.id },
+      select: { target: true, status: true }
+    });
+    if (paired?.target === "design-suite" || (paired && input.publicKey !== undefined)) {
+      throw new AdminError(409, "MANAGED_BY_PAIRING");
+    }
     if (input.publicKey !== undefined && service.mode !== "delegated") invalid();
     const grants = input.scopes === undefined ? service.scopes : scopes(input.scopes, scopesByMode(service.mode));
     const data = {
@@ -261,6 +262,7 @@ router.post("/accounts/:accountId/tokens", async (req, res) => {
   const input = checkFields(req.body, ["version", "name", "scopes", "expiresInDays", "requestsPerMinute"]);
   const result = await withAccount(req, async (db, service) => {
     if (version(input.version) !== service.grantVersion) conflict();
+    await ensureManualIssuance(db, service);
     const issued = await issueToken(db, req, service.id, {
       name: text(input.name, 100), scopes: scopes(input.scopes, service.scopes),
       expiresInDays: integer(input.expiresInDays, 1, 90), requestsPerMinute: integer(input.requestsPerMinute, 1, 120)
@@ -275,6 +277,7 @@ router.patch("/accounts/:accountId/tokens/:tokenId", async (req, res) => {
   const input = checkFields(req.body, ["version", "scopes", "requestsPerMinute"]);
   const token = await withAccount(req, async (db, service) => {
     const current = await findToken(db, req, service);
+    if (current.pairingId) throw new AdminError(409, "MANAGED_BY_PAIRING");
     if (version(input.version) !== current.grantVersion || current.revokedAt || current.rotatedAt || current.expiresAt <= new Date()) conflict();
     const updated = await db.apiToken.update({
       where: { id: current.id }, data: {
@@ -293,6 +296,7 @@ router.post("/accounts/:accountId/tokens/:tokenId/rotate", async (req, res) => {
   const input = checkFields(req.body, ["version", "expiresInDays", "overlapMinutes"]);
   const result = await withAccount(req, async (db, service) => {
     const current = await findToken(db, req, service);
+    if (current.pairingId) throw new AdminError(409, "MANAGED_BY_PAIRING");
     const now = new Date();
     if (version(input.version) !== current.grantVersion || current.revokedAt || current.rotatedAt || current.expiresAt <= now) conflict();
     const overlap = integer(input.overlapMinutes, 0, 15);

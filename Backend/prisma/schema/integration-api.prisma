@@ -23,6 +23,7 @@ model ServiceAccount {
   tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   tokens          ApiToken[]
   bindings        ExternalIdentityBinding[]
+  pairing         ServicePairing?
 
   @@unique([tenantId, id])
   @@map("service_accounts")
@@ -32,6 +33,8 @@ model ApiToken {
   id               String   @id @db.Uuid
   tenantId         String   @map("tenant_id") @db.Uuid
   serviceAccountId String   @map("service_account_id") @db.Uuid
+  pairingId        String?  @map("pairing_id") @db.Uuid
+  peerFingerprint  String?  @map("peer_fingerprint") @db.Char(64)
   name             String   @db.VarChar(100)
   prefix           String   @db.VarChar(12)
   verifier         String   @db.Char(64)
@@ -50,6 +53,7 @@ model ApiToken {
   createdAt        DateTime @default(now()) @map("created_at")
 
   serviceAccount ServiceAccount @relation(fields: [tenantId, serviceAccountId], references: [tenantId, id], onDelete: Cascade)
+  pairing        ServicePairing? @relation(fields: [tenantId, pairingId], references: [tenantId, id], onDelete: NoAction)
   nonces         ServiceDelegationNonce[]
   mutations      ServiceMutation[]
   artifacts     ServiceArtifact[]
@@ -167,4 +171,65 @@ model ServiceArtifact {
   @@index([tenantId, expiresAt])
   @@index([tenantId, tokenId, status])
   @@map("service_artifacts")
+}
+
+model ServicePairing {
+  id                 String   @id @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  target             String   @db.VarChar(16)
+  instanceId         String   @map("instance_id") @db.Uuid
+  name               String   @db.VarChar(100)
+  purpose            String   @db.VarChar(300)
+  audience           String   @db.VarChar(100)
+  mode               ServiceAccountMode
+  scopes             String[]
+  status             String   @db.VarChar(16)
+  version            Int      @default(1)
+  exchangeDeadline   DateTime @map("exchange_deadline")
+  challenge          String   @db.VarChar(64)
+  codeVerifier       String?  @map("code_verifier") @db.Char(64)
+  attempts           Int      @default(0)
+  clientFingerprint  String?  @map("client_fingerprint") @db.Char(64)
+  proofKey           String?  @map("proof_key")
+  proofKeyId         String?  @map("proof_key_id") @db.Char(64)
+  delegationKey      String?  @map("delegation_key")
+  delegationKeyId    String?  @map("delegation_key_id") @db.Char(64)
+  legacyTokenId      String?  @map("legacy_token_id") @db.Uuid
+  serviceAccountId   String?  @map("service_account_id") @db.Uuid
+  currentTokenId     String?  @map("current_token_id") @db.Uuid
+  previousTokenId    String?  @map("previous_token_id") @db.Uuid
+  nextTokenId        String?  @map("next_token_id") @db.Uuid
+  nextDeadline       DateTime? @map("next_deadline")
+  nextOverlapMinutes Int?     @map("next_overlap_minutes")
+  nextDelegationKey  String?  @map("next_delegation_key")
+  nextDelegationKeyId String? @map("next_delegation_key_id") @db.Char(64)
+  activatedAt        DateTime? @map("activated_at")
+  cutoverAt          DateTime? @map("cutover_at")
+  approvedById       String?  @map("approved_by") @db.Uuid
+  createdById        String   @map("created_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  serviceAccount ServiceAccount?   @relation(fields: [tenantId, serviceAccountId], references: [tenantId, id], onDelete: NoAction)
+  tokens         ApiToken[]
+  nonces         ServicePairingNonce[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, serviceAccountId])
+  @@index([tenantId, createdAt, id])
+  @@index([tenantId, target, instanceId])
+  @@map("service_pairings")
+}
+
+model ServicePairingNonce {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  pairingId String   @map("pairing_id") @db.Uuid
+  nonce     String   @db.VarChar(64)
+  expiresAt DateTime @map("expires_at")
+
+  pairing ServicePairing @relation(fields: [tenantId, pairingId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, pairingId, nonce])
+  @@index([tenantId, expiresAt])
+  @@map("service_pairing_nonces")
 }

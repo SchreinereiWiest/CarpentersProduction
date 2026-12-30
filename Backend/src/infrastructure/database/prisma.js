@@ -22,6 +22,8 @@ export const systemPrisma = new PrismaClient({ adapter });
 const TENANT_DELEGATES = new Set([
     "auditLog",
     "serviceAccount",
+    "servicePairing",
+    "servicePairingNonce",
     "apiToken",
     "externalIdentityBinding",
     "serviceDelegationNonce",

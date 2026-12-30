@@ -43,6 +43,7 @@ export const SETTINGS_SECTIONS = [
     { id: "postprocessors", label: "CNC-Postprozessoren", panel: "cnc", view: "postprocessors", feature: "work-preparation", scope: technical, keywords: "Maschinenadapter CNC-Schnittstellen Plugins" }
   ] },
   { id: "security", label: "Sicherheit & API-Zugänge", pages: [
+    { id: "api-pairings", label: "Online-Kopplungen", panel: "integrationSecurity", view: "pairings", scope: technical, keywords: "Pairing Harness Design Suite Zertifikat Erneuerung" },
     { id: "api-access", label: "Service-Accounts & API-Tokens", panel: "integrationSecurity", view: "access", feature: "service-api", scope: technical, keywords: "Hermes Harness Dienstkonto Schlüssel Rotation" },
     { id: "api-profiles", label: "Berechtigungsprofile", panel: "integrationSecurity", view: "profiles", feature: "service-api", scope: technical, keywords: "Rollen Scopes effektive Rechte" },
     { id: "api-delegations", label: "Benutzerdelegationen", panel: "integrationSecurity", view: "delegations", feature: "service-api", scope: technical, keywords: "Identität Aussteller Benutzerbindung" },
