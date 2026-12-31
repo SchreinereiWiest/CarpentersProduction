@@ -12,10 +12,10 @@ import {
 } from "./protocol.js";
 import {
   lockPairing, lockService, meterToken, pairAudit, pairedTransportAllows, pairingTenant, publicStatus,
-  rememberNonce, retireNextToken, verifyPairToken
+  rememberNonce, retireNextToken, revokePairing, verifyPairToken
 } from "./store.js";
 
-const actions = new Set(["claim", "exchange", "reissue", "verify", "status", "rotate", "recover"]);
+const actions = new Set(["claim", "exchange", "reissue", "verify", "status", "rotate", "recover", "revoke"]);
 const reply = (status, error) => ({ status, error });
 const data = (body, status = 200) => ({ status, body });
 const proofKey = row => ({ publicKey: row.proofKey, keyId: row.proofKeyId });
@@ -206,6 +206,13 @@ async function exchangeOperation(db, row, op, context) {
   if (op === "status") {
     fields(context.body, []);
     return data(credentialDto(row, service, token));
+  }
+  if (op === "revoke") {
+    fields(context.body, []);
+    if (row.status !== "active" && row.status !== "provisioned") conflict();
+    const next = await revokePairing(db, row, "revoked");
+    await audit(db, { ...next, serviceAccountId: row.serviceAccountId }, "pairing.self-revoke", context, { tokenId: token.id });
+    return data({ version, pairingId: row.id, status: "revoked", revision: next.version });
   }
   if (row.status !== "active" || !service.active) conflict();
   if (op === "rotate") return rotate(db, row, service, token, context);

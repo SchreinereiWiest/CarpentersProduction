@@ -9,7 +9,7 @@ import {
   audienceFor, conflict, enrollmentMs, fields, instanceSan, integer, invalid, makeEnrollment,
   membershipScope, missing, PairingError, pairingEnabled, string, uuid, version
 } from "./protocol.js";
-import { lockPairing, lockService, pairAudit, pairingTenant, pendingStates, publicStatus, retireNextToken } from "./store.js";
+import { lockPairing, lockService, pairAudit, pairingTenant, pendingStates, publicStatus, retireNextToken, revokePairing } from "./store.js";
 
 export const pairingAdminRouter = express.Router();
 const router = pairingAdminRouter;
@@ -242,18 +242,8 @@ router.post("/:id/revoke", async (req, res) => {
   const result = await transact(req, async (db, row) => {
     checkVersion(row, input);
     if (["revoked", "lost"].includes(row.status)) return row;
-    const now = new Date();
     if (row.serviceAccountId) await lockService(db, row.tenantId, row.serviceAccountId);
-    await db.apiToken.updateMany({ where: { pairingId: row.id, revokedAt: null },
-      data: { revokedAt: now, grantVersion: { increment: 1 } } });
-    if (row.serviceAccountId && (!row.legacyTokenId || row.cutoverAt)) {
-      await db.serviceAccount.update({ where: { id: row.serviceAccountId },
-        data: { active: false, grantVersion: { increment: 1 } } });
-    }
-    const next = await db.servicePairing.update({ where: { id: row.id }, data: {
-      status: input.status, codeVerifier: null, serviceAccountId: row.legacyTokenId && !row.cutoverAt ? null : row.serviceAccountId,
-      ...await retireNextToken(db, row, now), version: { increment: 1 }
-    } });
+    const next = await revokePairing(db, row, input.status);
     await pairAudit(db, { ...next, serviceAccountId: row.serviceAccountId }, `pairing.${input.status}`, metadata(req));
     return next;
   });

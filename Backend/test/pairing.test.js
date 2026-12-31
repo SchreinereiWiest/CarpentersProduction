@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID, sign, X509Certificate } from "node:crypto";
@@ -79,7 +81,7 @@ test("Online pairing, TLS rotation, scoped membership, and legacy cutover", {
   }
   const caMain = await ca("trusted-test-ca");
   const caOther = await ca("separate-test-ca");
-  const serverLeaf = await leaf("cp-test", caMain, "IP:127.0.0.1", "serverAuth");
+  const serverLeaf = await leaf("cp-test", caMain, "IP:127.0.0.1,DNS:cp.fixture.test", "serverAuth");
   const harnessInstance = randomUUID();
   const dsInstance = randomUUID();
   const legacyInstance = randomUUID();
@@ -231,6 +233,64 @@ test("Online pairing, TLS rotation, scoped membership, and legacy cutover", {
     assert.equal(stored.verifier, digest(reissued.secret));
     return { row: active, credential: reissued };
   }
+
+  await t.test("AI-Harness adapter pairs and rotates against this private listener", {
+    skip: !process.env.AI_HARNESS_CHECKOUT && "AI_HARNESS_CHECKOUT fehlt"
+  }, async () => {
+    const { tsImport } = await import("tsx/esm/api");
+    const { pairedCpClient, cpStatus, cpReceipt } = await tsImport(
+      pathToFileURL(resolve(process.env.AI_HARNESS_CHECKOUT, "apps/backend/src/modules/security/pairing/cp-protocol.ts")).href,
+      import.meta.url
+    );
+    const instanceId = randomUUID();
+    const certificate = await peer("wire-initial", instanceId);
+    const replacement = await peer("wire-rotated", instanceId);
+    const wrongIdentity = { key: ds.key.toString(), certificate: ds.cert.toString() };
+    const firstTls = { key: certificate.key.toString(), certificate: certificate.cert.toString() };
+    const nextTls = { key: replacement.key.toString(), certificate: replacement.cert.toString() };
+    const { pairing: row, enrollment } = await open({ instanceId });
+    const key = generateKeyPairSync("ed25519");
+    const delegation = generateKeyPairSync("ed25519");
+    const target = { url: new URL(`https://cp.fixture.test:${privateServer.address().port}`),
+      address: ip => ip === "127.0.0.1" };
+    const identity = { aud: row.audience, instance: instanceId, pairing: row.id, tenant: row.tenantId };
+    const lookup = async () => [{ address: "127.0.0.1", family: 4 }];
+    const client = pairedCpClient(target, caMain.certificate.toString(), identity,
+      key.privateKey.export({ type: "pkcs8", format: "pem" }), lookup);
+    await client.discover(firstTls);
+    await assert.rejects(client.discover(wrongIdentity));
+    const input = { code: enrollment.code, challenge: enrollment.challenge, proofKey: pem(key.publicKey),
+      delegationKey: pem(delegation.publicKey) };
+    await assert.rejects(client.operation("claim", firstTls, 202, cpStatus, { ...input, code: "incorrect" }),
+      { code: "CP_PAIRING_DENIED" });
+    const claimed = await client.operation("claim", firstTls, 202, cpStatus, input);
+    assert.equal(claimed.status, "claimed");
+    await assert.rejects(client.operation("claim", firstTls, 202, cpStatus, input), { code: "CP_PAIRING_DENIED" });
+    await assert.rejects(client.operation("exchange", firstTls, 201, cpReceipt));
+    ok(await change({ ...row, version: claimed.revision }, "approve", { fingerprint: certificate.fingerprint }));
+    const firstIssue = await client.operation("exchange", firstTls, 201, cpReceipt);
+    client.checkReceipt(firstIssue);
+    const issued = await client.operation("reissue", firstTls, 201, cpReceipt);
+    client.checkReceipt(issued);
+    await assert.rejects(client.operation("verify", firstTls, 200, cpReceipt, {}, firstIssue.secret),
+      { code: "CP_PAIRING_DENIED" });
+    const verify = await client.operation("verify", firstTls, 200, cpReceipt, {}, issued.secret);
+    assert.equal(verify.status, "provisioned");
+    const active = ok(await change({ ...row, version: verify.revision }, "activate", {}));
+    const staged = await client.operation("rotate", firstTls, 201, cpReceipt, { revision: active.version,
+      fingerprint: replacement.fingerprint, expiresInDays: 30, overlapMinutes: 15 }, issued.secret);
+    client.checkReceipt(staged);
+    await assert.rejects(client.operation("verify", firstTls, 200, cpReceipt, {}, staged.secret),
+      { code: "CP_PAIRING_DENIED" });
+    const rotated = await client.operation("verify", nextTls, 200, cpReceipt, {}, staged.secret);
+    client.checkReceipt(rotated, staged.secret);
+    assert.equal(rotated.tokenId, staged.tokenId);
+    assert.equal((await client.operation("verify", nextTls, 200, cpReceipt, {}, staged.secret)).tokenId, staged.tokenId);
+    assert.equal((await client.operation("status", firstTls, 200, cpReceipt, {}, issued.secret)).tokenId, issued.tokenId);
+    const revoked = await client.operation("revoke", nextTls, 200, cpStatus, {}, staged.secret);
+    assert.equal(revoked.status, "revoked");
+    await assert.rejects(client.operation("status", nextTls, 200, cpReceipt, {}, staged.secret), { code: "CP_PAIRING_DENIED" });
+  });
 
   ok(await admin("/pairings", {}, first.member), 403);
   ok(await admin("/pairings", { target: "harness", targetUrl: "https://unverified.example.test" }), 400);

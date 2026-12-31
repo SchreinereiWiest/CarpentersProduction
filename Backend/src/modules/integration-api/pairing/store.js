@@ -96,3 +96,17 @@ export async function retireNextToken(db, pairing, now) {
     nextTokenId: null, nextDeadline: null, nextOverlapMinutes: null, nextDelegationKey: null, nextDelegationKeyId: null
   };
 }
+
+export async function revokePairing(db, row, status) {
+  const now = new Date();
+  await db.apiToken.updateMany({ where: { pairingId: row.id, revokedAt: null },
+    data: { revokedAt: now, grantVersion: { increment: 1 } } });
+  if (row.serviceAccountId && (!row.legacyTokenId || row.cutoverAt)) {
+    await db.serviceAccount.update({ where: { id: row.serviceAccountId },
+      data: { active: false, grantVersion: { increment: 1 } } });
+  }
+  return db.servicePairing.update({ where: { id: row.id }, data: {
+    status, codeVerifier: null, serviceAccountId: row.legacyTokenId && !row.cutoverAt ? null : row.serviceAccountId,
+    ...await retireNextToken(db, row, now), version: { increment: 1 }
+  } });
+}

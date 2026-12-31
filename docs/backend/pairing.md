@@ -59,6 +59,17 @@ Die Labels an die Installation anpassen. NetworkPolicies gelten additiv. Weitere
 
 ## Erstkopplung
 
+Im Harness-Panel eine CP-Integration mit TLS-Clientauthentifizierung und der UUID des CP-Mandanten registrieren. Die dort angezeigte Dienst-ID ist die Instanz-ID für die CP-Einladung. Das CA-Bundle des CP-Servers im Harness für diesen Dienst als `CA_TRUST` hinterlegen. Die CP-Einladung in der Betriebsart „delegated“ erstellen, die bestätigten Scopes in CP wählen und Code, Challenge und Audience an das Harness-Panel übergeben. Nach der CP-Freigabe die Kopplung im Harness fortsetzen. Nach erfolgreicher Verifikation in CP aktivieren und im Harness einen Fachtest ausführen. Die Freigabe der Benutzer-Subjects und Ressourcen bleibt erforderlich.
+
+Der gemeinsame Wire-Test verwendet den echten Harness-Transport, den privaten CP-Listener, temporäre Zertifikate und eine synthetische PostgreSQL-Datenbank. `AI_HARNESS_CHECKOUT` zeigt auf einen benachbarten Harness-Checkout mit installierten Backend-Abhängigkeiten.
+
+```sh
+cd Backend
+AI_HARNESS_CHECKOUT=/path/to/AI-Harness \
+  INTEGRATION_API_TEST_DATABASE_URL=postgresql://localhost/integration_api_test \
+  pnpm exec tsx --test test/pairing.test.js
+```
+
 `GET /api/pairing/v1/discovery` liefert nach mTLS die Audience, den Zweck und das CP-Profil für die im Zertifikat registrierte Instanz. Der CP-Adapter verwendet das Profil `cp-online-enrollment-v1` mit einem bereits von der externen PKI ausgestellten Client-Leaf. Der Betreiber legt die passenden Server-Vertrauensdaten im Zielsystem fest.
 
 1. Im Zielsystem pro Instanz eine stabile UUID und einen lokalen Client-Schlüssel mit CSR erzeugen. Das autorisierte Ausstellungsverfahren der privaten PKI stellt ein Clientzertifikat mit genau einem URI-SAN aus: `urn:cp-pairing:harness:<uuid>` oder `urn:cp-pairing:design-suite:<uuid>`. Die private PKI muss ausgestellte Client-Identitäten auf den jeweiligen Betreiber begrenzen. CP nimmt weder CA-Schlüssel noch frei konfigurierbare Ziele entgegen. Der Harness erzeugt getrennte Ed25519-Schlüssel für den Kopplungsnachweis und die Benutzerdelegation.
@@ -88,6 +99,8 @@ Nur POST mit JSON bis 4 KiB. Jede Rotation und Wiederholung erhält einen frisch
 - Nach Verlust der Rotationsantwort mit der bisherigen Generation `status` und gegebenenfalls `recover` aufrufen. `recover` widerruft eine noch nicht aktivierte Ausgabe. Ein nach bestätigter Rotation verlorener Verify-Response lässt sich mit dem neuen Token erneut prüfen. Bei Verlust aller nutzbaren Zugangsdaten meldet der Admin die Kopplung als verloren und richtet sie neu ein. Bereits gesperrte Kopplungen dürfen durch einen Datenbank-Rollback nicht wieder in Betrieb gehen. Nach einer Wiederherstellung vor Freigabe der Route Vault, Versionen und Widerrufe abgleichen.
 - Bei Wechsel des Delegationsschlüssels die betreffenden Läufe zuerst im Harness beenden oder auslaufen lassen und `overlapMinutes=0` verwenden. CP lässt den Wechsel bei offenen Freigabeentwürfen nicht zu. Die neue Rechteversion invalidiert alte Nachweise. Subjects und Benutzerbindungen bleiben erhalten.
 - Zur CP-Migration in der Kopplung die bestehende Token-ID auswählen. Der alte Token bleibt lesegeschützt in seinem ursprünglichen Ablauf aktiv. Der neue Token bekommt höchstens die Schnittmenge aus bisherigen Token- und Kontorechten sowie den bestätigten Scopes. Delegierte Migration verwendet den registrierten öffentlichen Schlüssel und die bestehenden Bindungen. Nach erfolgreichem fachlichem Test über den privaten Listener **Legacy-Zugänge abschalten** wählen. Der Schritt widerruft alle noch ungekoppelten Tokens des Dienstkontos. Gegenstellen müssen vor diesem Schritt einzeln geprüft sein.
+
+`POST .../revoke` mit leerem JSON-Objekt, aktuellem Bearer und frischem Proof für `operation:"revoke"` widerruft die eigene provisionierte oder aktive Kopplung. Die Antwort enthält `{version:"1",pairingId,status:"revoked",revision}`. Der Vorgang sperrt alle Generationen dieser Kopplung. Bei einem bereits verlorenen Zugang bleibt der Widerruf in der CP-Administration möglich.
 
 ## Design-Suite-Resolver
 
